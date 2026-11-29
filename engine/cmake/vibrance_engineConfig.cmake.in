@@ -123,70 +123,41 @@ if(NOT COMMAND vibrance_engine_copy_runtime_companions)
         set(_vibrance_engine_copy_target
             "${target_name}_vibrance_runtime_companions")
         if(NOT TARGET "${_vibrance_engine_copy_target}")
-            add_custom_target(
-                "${_vibrance_engine_copy_target}"
-                ALL)
-
-
-
-
-            add_custom_command(
-                TARGET "${_vibrance_engine_copy_target}"
-                POST_BUILD
-                COMMAND "${CMAKE_COMMAND}" -E copy_if_different
-                    "$<TARGET_FILE:vibrance::engine>"
-                    "$<TARGET_FILE_DIR:${target_name}>"
-                VERBATIM)
+            set(_runtime_files "$<TARGET_FILE:vibrance::engine>")
+            set(_runtime_arguments)
             if(NOT WIN32)
-
-
-                add_custom_command(TARGET "${_vibrance_engine_copy_target}" POST_BUILD
-                    COMMAND "${CMAKE_COMMAND}" -E copy_if_different
-                        "$<TARGET_FILE:vibrance::engine>"
-                        "$<TARGET_FILE_DIR:${target_name}>/$<TARGET_SONAME_FILE_NAME:vibrance::engine>"
-                    VERBATIM)
+                list(APPEND _runtime_arguments
+                    "-DVIBRANCE_ENGINE_SONAME=$<TARGET_SONAME_FILE_NAME:vibrance::engine>")
             endif()
             if(TARGET vibrance::glfw)
-                add_custom_command(TARGET "${_vibrance_engine_copy_target}" POST_BUILD
-                    COMMAND "${CMAKE_COMMAND}" -E copy_if_different
-                        "$<TARGET_FILE:vibrance::glfw>"
-                        "$<TARGET_FILE_DIR:${target_name}>/$<TARGET_SONAME_FILE_NAME:vibrance::glfw>"
-                    VERBATIM)
+                list(APPEND _runtime_arguments
+                    "-DVIBRANCE_GLFW_FILE=$<TARGET_FILE:vibrance::glfw>"
+                    "-DVIBRANCE_GLFW_SONAME=$<TARGET_SONAME_FILE_NAME:vibrance::glfw>")
             endif()
             if(APPLE)
-                add_custom_command(TARGET "${_vibrance_engine_copy_target}" POST_BUILD
-                    COMMAND /usr/bin/ditto
-                        "${vibrance_engine_MEDIAREMOTE_FRAMEWORK}"
-                        "$<TARGET_FILE_DIR:${target_name}>/VibranceMediaRemoteAdapter.framework"
-                    COMMAND "${CMAKE_COMMAND}" -E copy_if_different
-                        "${vibrance_engine_MEDIAREMOTE_SCRIPT}"
-                        "$<TARGET_FILE_DIR:${target_name}>"
-                    VERBATIM)
+                list(APPEND _runtime_files "${vibrance_engine_MEDIAREMOTE_SCRIPT}")
+                list(APPEND _runtime_arguments
+                    "-DVIBRANCE_MEDIAREMOTE_FRAMEWORK=${vibrance_engine_MEDIAREMOTE_FRAMEWORK}")
             endif()
             foreach(_vibrance_engine_companion IN LISTS vibrance_engine_RUNTIME_COMPANIONS)
                 if(_vibrance_engine_companion STREQUAL vibrance_engine_LIQUID_DWM_EXTENSION)
-                    add_custom_command(
-                        TARGET "${_vibrance_engine_copy_target}" POST_BUILD
-                        COMMAND "${CMAKE_COMMAND}"
-                            "-DVIBRANCE_RUNTIME_SOURCE=${_vibrance_engine_companion}"
-                            "-DVIBRANCE_RUNTIME_DESTINATION=$<TARGET_FILE_DIR:${target_name}>/vibrance_liquid_dwm_extension.dll"
-                            -P "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/VibranceLockedRuntime.cmake"
-                        VERBATIM)
-                    continue()
+                    list(APPEND _runtime_arguments
+                        "-DVIBRANCE_LOCKED_RUNTIME=${_vibrance_engine_companion}")
+                else()
+                    list(APPEND _runtime_files "${_vibrance_engine_companion}")
                 endif()
-                add_custom_command(
-                    TARGET "${_vibrance_engine_copy_target}"
-                    POST_BUILD
-                    COMMAND "${CMAKE_COMMAND}" -E copy_if_different
-                        "${_vibrance_engine_companion}"
-                        "$<TARGET_FILE_DIR:${target_name}>"
-                    VERBATIM)
             endforeach()
-            add_dependencies(
-                "${target_name}"
-                "${_vibrance_engine_copy_target}")
+            add_custom_target("${_vibrance_engine_copy_target}" ALL
+                COMMAND "${CMAKE_COMMAND}"
+                    "-DVIBRANCE_RUNTIME_DIRECTORY=$<TARGET_FILE_DIR:${target_name}>"
+                    "-DVIBRANCE_RUNTIME_LOCK_ROOT=${CMAKE_BINARY_DIR}/CMakeFiles/vibrance-runtime"
+                    "-DVIBRANCE_ENGINE_FILE=$<TARGET_FILE:vibrance::engine>"
+                    "-DVIBRANCE_RUNTIME_FILES=${_runtime_files}"
+                    ${_runtime_arguments}
+                    -P "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/VibranceRuntimeCompanions.cmake"
+                VERBATIM)
+            add_dependencies("${target_name}" "${_vibrance_engine_copy_target}")
         endif()
-        unset(_vibrance_engine_copy_target)
     endfunction()
 endif()
 

@@ -119,6 +119,7 @@ install(FILES
 
 install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/cmake/VibranceApplication.cmake"
     "${CMAKE_CURRENT_SOURCE_DIR}/cmake/VibranceLockedRuntime.cmake"
+    "${CMAKE_CURRENT_SOURCE_DIR}/cmake/VibranceRuntimeCompanions.cmake"
     DESTINATION "${CONFIG_INSTALL_DIR}")
 install(PROGRAMS
     "${PROJECT_SOURCE_DIR}/scripts/create-vibrance-app.sh"

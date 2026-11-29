@@ -6,6 +6,7 @@
 
 #import <AppKit/AppKit.h>
 #import <CoreText/CoreText.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
 namespace
 {
@@ -27,11 +28,17 @@ std::optional<std::filesystem::path> show_native_file_dialog(const NativeFileDia
         panel.canChooseFiles = YES;
         panel.canChooseDirectories = NO;
         panel.allowsMultipleSelection = NO;
-        NSMutableArray<NSString*>* types = [NSMutableArray array];
+        NSMutableArray<UTType*>* types = [NSMutableArray array];
         for (const auto& filter : options.filters)
+        {
             for (const auto& extension : filter.extensions)
-                [types addObject:[NSString stringWithUTF8String:extension.c_str()]];
-        if (types.count) panel.allowedFileTypes = types;
+            {
+                NSString* value = [NSString stringWithUTF8String:extension.c_str()];
+                UTType* type = value.length ? [UTType typeWithFilenameExtension:value] : nil;
+                if (type) [types addObject:type];
+            }
+        }
+        if (types.count) panel.allowedContentTypes = types;
         panel.allowsOtherFileTypes = options.allowAllFiles;
         if ([panel runModal] != NSModalResponseOK || !panel.URL)
         { error.clear(); return {}; }

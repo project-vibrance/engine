@@ -22,7 +22,7 @@ for argument in "$@"; do
     *) BUILD_ARGS+=("${argument}") ;;
   esac
 done
-set -- "${BUILD_ARGS[@]}"
+set -- ${BUILD_ARGS[@]+"${BUILD_ARGS[@]}"}
 
 case "${1:-Debug}" in
   Debug|debug) BUILD_TYPE=Debug ;;
@@ -100,7 +100,7 @@ for TARGET_ARCH in "${ARCHITECTURES[@]}"; do
     fi
     TARGET_DIR="build/${PLATFORM_NAME}/${BUILD_TYPE}"
     CONFIGURE_ARGS+=("-DCMAKE_OSX_SYSROOT=${MACOS_SDK}" "-DCMAKE_OSX_ARCHITECTURES=${CMAKE_ARCH}" "-DCMAKE_OSX_DEPLOYMENT_TARGET=${MACOSX_DEPLOYMENT_TARGET:-13.0}")
-    if [[ "${ARCH}" == all || ( $# -ge 3 && -z "${2:-}" ) ]]; then
+    if [[ "${ARCH}" == all || "${DEFAULT_INSTALL_DIR}" == 1 ]]; then
       PREFIX="${INSTALL_DIR}/${PLATFORM_NAME}"
     fi
   elif [[ "${PLATFORM}" == Linux ]]; then

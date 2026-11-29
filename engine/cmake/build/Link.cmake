@@ -51,7 +51,8 @@ elseif(APPLE)
         "-weak_framework ScreenCaptureKit"
         "-framework CoreVideo"
         "-framework QuartzCore"
-        "-framework Security")
+        "-framework Security"
+        "-framework UniformTypeIdentifiers")
 else()
     target_link_libraries(vibrance_engine PRIVATE Threads::Threads ${CMAKE_DL_LIBS} m)
 endif()

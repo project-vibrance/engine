@@ -78,7 +78,8 @@ Vulkan and MoltenVK are not required for a Metal engine build.
 ./unixBuild.sh Release '' all
 ```
 
-`all` builds separate Apple Silicon and Intel SDKs. Use dependency source trees or
+The default SDK prefixes are `install/macos-silicon` and `install/macos-intel`.
+`all` builds both SDKs. Use dependency source trees or
 architecture-specific installations. `GLFW_SILICON_PATH`, `GLFW_INTEL_PATH`,
 `FREETYPE_SILICON_PATH`, `FREETYPE_INTEL_PATH`, `FFMPEG_SILICON_PATH` and
 `FFMPEG_INTEL_PATH` override shared paths for the selected target.
