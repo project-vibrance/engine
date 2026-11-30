@@ -4,11 +4,12 @@
 #include <vibranceUI/audio/spectrum.h>
 
 #include <algorithm>
-#include <array>
+#include <bit>
 #include <cmath>
 #include <complex>
 #include <cstdint>
 #include <mutex>
+#include <numbers>
 #include <numeric>
 #include <utility>
 
@@ -17,6 +18,8 @@ namespace
     constexpr float kPi = 3.14159265358979323846f;
 
     constexpr std::size_t kHopLengthDivisor = 4u;
+    constexpr std::size_t kEnvelopeHopLengthDivisor = 16u;
+    constexpr float kEnvelopeReferenceWindowSeconds = 4096.0f / 48000.0f;
 
     constexpr float kRmsContribution = 0.76f;
     constexpr float kPeakContribution = 0.24f;
@@ -206,10 +209,10 @@ namespace
         return reversed;
     }
 
-    AudioSpectrumOptions normalise_options(AudioSpectrumOptions options)
+    AudioSpectrumOptions normalise_options(AudioSpectrumOptions options, std::size_t envelopeBandCount)
     {
         options.bandCount = std::clamp<std::size_t>(
-            options.bandCount,
+            envelopeBandCount > 0u ? envelopeBandCount : options.bandCount,
             1u,
             AudioSpectrumProcessor::kFftLength / 2u);
         options.minimumFrequencyHz = std::max(options.minimumFrequencyHz, 1.0f);
@@ -244,12 +247,22 @@ namespace
 
 struct AudioSpectrumProcessor::Impl
 {
-    static constexpr std::size_t kMagnitudeCount = kFftLength / 2u;
-    static constexpr std::size_t kHopLength =
-        std::max<std::size_t>(kFftLength / kHopLengthDivisor, 1u);
+    struct BandEnvelope
+    {
+        AudioSpectrumBandEnvelope response;
+        std::size_t firstBin = 0u;
+        std::vector<float> binWeights;
+        float energy = 0.0f;
+        float energyAlpha = 1.0f;
+        float attackAlpha = 1.0f;
+        float releaseAlpha = 1.0f;
+    };
 
-    explicit Impl(AudioSpectrumOptions requestedOptions, float requestedSampleRate) :
-        options(normalise_options(std::move(requestedOptions))),
+    Impl(AudioSpectrumOptions requestedOptions, AudioSpectrumEnvelopeOptions envelope,
+        float requestedSampleRate) :
+        options(normalise_options(std::move(requestedOptions), envelope.bands.size())),
+        delaySeconds(std::isfinite(envelope.delaySeconds) ?
+            std::clamp(envelope.delaySeconds, 0.0f, 0.25f) : 0.0f),
         bandBins(options.bandCount),
         bandBinCounts(options.bandCount, 1u),
         pendingBandSumSquares(options.bandCount, 0.0f),
@@ -268,19 +281,47 @@ struct AudioSpectrumProcessor::Impl
         displayedLevels(options.bandCount, 0.0f),
         displayVelocities(options.bandCount, 0.0f)
     {
+        const auto bands = envelope.bands.first(std::min(options.bandCount, envelope.bands.size()));
+        envelopes.reserve(bands.size());
+        for (const auto& band : bands)
+            envelopes.push_back(BandEnvelope { .response = band, .binWeights = {} });
         initialise_fft_unlocked(requestedSampleRate);
     }
 
     void initialise_fft_unlocked(float requestedSampleRate)
     {
-        sampleRateHz = std::max(requestedSampleRate, 1.0f);
-        constexpr std::uint32_t log2Length = 10u;
-        for (std::size_t i = 0; i < kFftLength; ++i)
+        sampleRateHz = std::isfinite(requestedSampleRate) ?
+            std::clamp(requestedSampleRate, 1.0f, 768000.0f) : 44100.0f;
+        const float nearestWindowLength = sampleRateHz * kEnvelopeReferenceWindowSeconds *
+            std::numbers::sqrt2_v<float>;
+        fftLength = envelopes.empty() ? kFftLength : std::bit_floor(static_cast<std::size_t>(
+            std::clamp(nearestWindowLength, 1024.0f, 16384.0f)));
+        hopLength = fftLength / (envelopes.empty() ? kHopLengthDivisor : kEnvelopeHopLengthDivisor);
+        const std::size_t delaySamples = envelopes.empty() ? 0u :
+            static_cast<std::size_t>(std::round(delaySeconds * sampleRateHz));
+        sampleBlock.resize(fftLength + delaySamples);
+        normalisedSampleBlock.resize(sampleBlock.size());
+        fftBuffer.resize(fftLength);
+        window.resize(fftLength);
+        bitReversal.resize(fftLength);
+        fftRotations.resize(fftLength / 2u);
+        magnitudes.resize(fftLength / 2u);
+        previousMagnitudes.resize(magnitudes.size());
+        const auto log2Length = static_cast<std::uint32_t>(std::bit_width(fftLength) - 1u);
+        for (std::size_t i = 0; i < fftLength; ++i)
         {
             const float position = static_cast<float>(i) /
-                static_cast<float>(kFftLength - 1u);
+                static_cast<float>(fftLength - 1u);
             window[i] = 0.5f * (1.0f - std::cos(2.0f * kPi * position));
             bitReversal[i] = bit_reverse(static_cast<std::uint32_t>(i), log2Length);
+        }
+        for (std::size_t i = 0; i < fftRotations.size(); ++i)
+            fftRotations[i] = std::polar(1.0f, -2.0f * kPi * static_cast<float>(i) / static_cast<float>(fftLength));
+
+        if (!envelopes.empty())
+        {
+            initialise_envelopes_unlocked();
+            return;
         }
 
         const double logMinimum = std::log10(
@@ -299,11 +340,11 @@ struct AudioSpectrumProcessor::Impl
             const float highFrequency = static_cast<float>(std::pow(10.0, bandEnd));
             const auto frequency_to_bin = [this](float frequency) {
                 const float exact = frequency / sampleRateHz *
-                    static_cast<float>(kFftLength);
+                    static_cast<float>(fftLength);
                 return static_cast<std::uint32_t>(std::clamp(
                     exact,
                     0.0f,
-                    static_cast<float>(kMagnitudeCount - 1u)));
+                    static_cast<float>(magnitudes.size() - 1u)));
             };
             const std::uint32_t lowIndex = frequency_to_bin(lowFrequency);
             const std::uint32_t highIndex = std::max(
@@ -320,6 +361,39 @@ struct AudioSpectrumProcessor::Impl
         }
     }
 
+    void initialise_envelopes_unlocked()
+    {
+        const float binsPerHz = static_cast<float>(fftLength) / sampleRateHz;
+        const float hopSeconds = static_cast<float>(hopLength) / sampleRateHz;
+        const auto alpha = [hopSeconds](float seconds) {
+            return seconds > 0.0f ? -std::expm1(-hopSeconds / seconds) : 1.0f;
+        };
+        const auto edge = [&](float frequency) {
+            return std::isfinite(frequency) ?
+                std::clamp(frequency * binsPerHz + 0.5f, 1.0f, static_cast<float>(magnitudes.size())) : 1.0f;
+        };
+        for (auto& envelope : envelopes)
+        {
+            auto& response = envelope.response;
+            response.decibelFloor = std::isfinite(response.decibelFloor) ?
+                std::clamp(response.decibelFloor, -120.0f, 0.0f) : -70.0f;
+            response.decibelRange = std::isfinite(response.decibelRange) ?
+                std::max(response.decibelRange, 1.0f) : 60.0f;
+            response.responseExponent = std::isfinite(response.responseExponent) ?
+                std::max(response.responseExponent, 0.01f) : 1.0f;
+            const float first = edge(response.minimumFrequencyHz);
+            const float end = std::max(edge(response.maximumFrequencyHz), first);
+            envelope.firstBin = static_cast<std::size_t>(first);
+            envelope.binWeights.clear();
+            for (std::size_t bin = envelope.firstBin; static_cast<float>(bin) < end; ++bin)
+                envelope.binWeights.push_back(std::max(0.0f,
+                    std::min(end, static_cast<float>(bin + 1u)) - std::max(first, static_cast<float>(bin))));
+            envelope.energyAlpha = alpha(response.energySmoothingSeconds);
+            envelope.attackAlpha = alpha(response.attackSeconds);
+            envelope.releaseAlpha = alpha(response.releaseSeconds);
+        }
+    }
+
     void push_sample_unlocked(float sample)
     {
 
@@ -329,12 +403,12 @@ struct AudioSpectrumProcessor::Impl
 
         normalisedSampleBlock[sampleCursor] = sourceVolume > 0.0f ?
             rawSample / sourceVolume : 0.0f;
-        sampleCursor = (sampleCursor + 1u) % kFftLength;
+        sampleCursor = (sampleCursor + 1u) % sampleBlock.size();
 
-        if (samplesCollected < kFftLength)
+        if (samplesCollected < sampleBlock.size())
         {
             ++samplesCollected;
-            if (samplesCollected == kFftLength)
+            if (samplesCollected == sampleBlock.size())
             {
                 samplesSinceFft = 0u;
                 process_block_unlocked();
@@ -343,7 +417,7 @@ struct AudioSpectrumProcessor::Impl
         }
 
         ++samplesSinceFft;
-        if (samplesSinceFft < kHopLength)
+        if (samplesSinceFft < hopLength)
         {
             return;
         }
@@ -355,14 +429,15 @@ struct AudioSpectrumProcessor::Impl
     void process_block_unlocked()
     {
         float signalPeak = 0.0f;
-        for (std::size_t i = 0; i < kFftLength; ++i)
+        std::size_t sourceIndex = sampleCursor;
+        for (std::size_t i = 0; i < fftLength; ++i)
         {
-            const std::size_t sourceIndex = (sampleCursor + i) % kFftLength;
             const float sample = normalisationEnabled ?
                 normalisedSampleBlock[sourceIndex] : sampleBlock[sourceIndex];
-            fftBuffer[i] = { sample * window[i], 0.0f };
+            fftBuffer[bitReversal[i]] = { sample * window[i], 0.0f };
             if (options.normalisationPeakTarget > 0.0f)
                 signalPeak = std::max(signalPeak, std::abs(normalisedSampleBlock[sourceIndex]));
+            if (++sourceIndex == sampleBlock.size()) sourceIndex = 0u;
         }
 
         float signalGain = 1.0f;
@@ -370,7 +445,7 @@ struct AudioSpectrumProcessor::Impl
         {
 
 
-            const float release = std::exp(-static_cast<float>(kHopLength) /
+            const float release = std::exp(-static_cast<float>(hopLength) /
                 (sampleRateHz * 5.0f));
             normalisationPeak = std::max(signalPeak, normalisationPeak * release);
             if (normalisationEnabled && signalPeak >= 1.0e-5f)
@@ -380,12 +455,18 @@ struct AudioSpectrumProcessor::Impl
 
         fft_unlocked();
 
-        const float magnitudeScale = signalGain * 2.0f / static_cast<float>(kFftLength);
+        const float magnitudeScale = signalGain * 2.0f / static_cast<float>(fftLength);
         for (std::size_t i = 0; i < magnitudes.size(); ++i)
         {
 
             const float magnitude = std::abs(fftBuffer[i]) * magnitudeScale;
             magnitudes[i] = magnitude < 1.0e-12f ? 0.0f : magnitude;
+        }
+
+        if (!envelopes.empty())
+        {
+            process_envelopes_unlocked();
+            return;
         }
 
         std::fill(
@@ -445,35 +526,47 @@ struct AudioSpectrumProcessor::Impl
         ++spectrumRevision;
     }
 
+    void process_envelopes_unlocked()
+    {
+        std::lock_guard outputLock(outputMutex);
+        for (std::size_t band = 0; band < envelopes.size(); ++band)
+        {
+            auto& envelope = envelopes[band];
+            float energy = 0.0f;
+            for (std::size_t i = 0; i < envelope.binWeights.size(); ++i)
+            {
+                const float magnitude = magnitudes[envelope.firstBin + i];
+                energy += magnitude * magnitude * envelope.binWeights[i];
+            }
+            envelope.energy += (energy - envelope.energy) * envelope.energyAlpha;
+            const auto& response = envelope.response;
+            const float decibels = 10.0f * std::log10(std::max(envelope.energy, 1.0e-14f));
+            const float target = std::pow(std::clamp(
+                (decibels - response.decibelFloor) / response.decibelRange, 0.0f, 1.0f),
+                response.responseExponent);
+            float& level = displayedLevels[band];
+            level += (target - level) * (target > level ? envelope.attackAlpha : envelope.releaseAlpha);
+            if (level < 1.0e-5f) level = 0.0f;
+        }
+    }
+
     void fft_unlocked()
     {
-        for (std::size_t i = 0; i < kFftLength; ++i)
-        {
-            const std::size_t reversed = bitReversal[i];
-            if (reversed > i)
-            {
-                std::swap(fftBuffer[i], fftBuffer[reversed]);
-            }
-        }
-
-        for (std::size_t length = 2u; length <= kFftLength; length <<= 1u)
+        for (std::size_t length = 2u; length <= fftLength; length <<= 1u)
         {
             const std::size_t half = length >> 1u;
-            const float theta = -2.0f * kPi / static_cast<float>(length);
-            const std::complex<float> step(std::cos(theta), std::sin(theta));
+            const std::size_t stride = fftLength / length;
             for (std::size_t blockStart = 0u;
-                 blockStart < kFftLength;
+                 blockStart < fftLength;
                  blockStart += length)
             {
-                std::complex<float> rotation(1.0f, 0.0f);
                 for (std::size_t offset = 0u; offset < half; ++offset)
                 {
                     const std::complex<float> even = fftBuffer[blockStart + offset];
-                    const std::complex<float> odd = rotation *
+                    const std::complex<float> odd = fftRotations[offset * stride] *
                         fftBuffer[blockStart + offset + half];
                     fftBuffer[blockStart + offset] = even + odd;
                     fftBuffer[blockStart + offset + half] = even - odd;
-                    rotation *= step;
                 }
             }
         }
@@ -481,6 +574,8 @@ struct AudioSpectrumProcessor::Impl
 
     void clear_levels_unlocked()
     {
+        for (auto& envelope : envelopes)
+            envelope.energy = 0.0f;
         std::fill(bandSumSquares.begin(), bandSumSquares.end(), 0.0f);
         std::fill(bandPeaks.begin(), bandPeaks.end(), 0.0f);
         std::fill(bandPositiveFlux.begin(), bandPositiveFlux.end(), 0.0f);
@@ -507,17 +602,33 @@ struct AudioSpectrumProcessor::Impl
         lastCrestSpectrumRevision = spectrumRevision;
     }
 
+    void reset_samples_unlocked()
+    {
+        sampleCursor = 0u;
+        samplesCollected = 0u;
+        samplesSinceFft = 0u;
+        normalisationPeak = 0.0f;
+        hasPreviousMagnitudeSpectrum = false;
+        std::fill(sampleBlock.begin(), sampleBlock.end(), 0.0f);
+        std::fill(normalisedSampleBlock.begin(), normalisedSampleBlock.end(), 0.0f);
+    }
+
     bool normalisationEnabled = false;
     float sourceVolume = 1.0f;
     float normalisationPeak = 0.0f;
     AudioSpectrumOptions options;
-    std::array<std::complex<float>, kFftLength> fftBuffer {};
-    std::array<float, kFftLength> window {};
-    std::array<float, kMagnitudeCount> magnitudes {};
-    std::array<float, kMagnitudeCount> previousMagnitudes {};
-    std::array<float, kFftLength> sampleBlock {};
-    std::array<float, kFftLength> normalisedSampleBlock {};
-    std::array<std::uint32_t, kFftLength> bitReversal {};
+    float delaySeconds;
+    std::size_t fftLength = 0u;
+    std::size_t hopLength = 0u;
+    std::vector<std::complex<float>> fftBuffer;
+    std::vector<std::complex<float>> fftRotations;
+    std::vector<float> window;
+    std::vector<float> magnitudes;
+    std::vector<float> previousMagnitudes;
+    std::vector<float> sampleBlock;
+    std::vector<float> normalisedSampleBlock;
+    std::vector<std::uint32_t> bitReversal;
+    std::vector<BandEnvelope> envelopes;
     std::vector<std::vector<std::uint32_t>> bandBins;
     std::vector<std::size_t> bandBinCounts;
     std::vector<float> pendingBandSumSquares;
@@ -560,7 +671,13 @@ struct AudioSpectrumProcessor::Impl
 AudioSpectrumProcessor::AudioSpectrumProcessor(
     AudioSpectrumOptions options,
     float sampleRateHz) :
-    impl(std::make_unique<Impl>(std::move(options), sampleRateHz))
+    AudioSpectrumProcessor(std::move(options), {}, sampleRateHz)
+{
+}
+
+AudioSpectrumProcessor::AudioSpectrumProcessor(AudioSpectrumOptions options,
+    AudioSpectrumEnvelopeOptions envelope, float sampleRateHz) :
+    impl(std::make_unique<Impl>(std::move(options), envelope, sampleRateHz))
 {
 }
 
@@ -574,7 +691,7 @@ void AudioSpectrumProcessor::set_normalisation_enabled(bool enabled)
     if (impl->normalisationEnabled == enabled) return;
     impl->normalisationEnabled = enabled;
     if (enabled) impl->normalisationPeak = 0.0f;
-    if (impl->samplesCollected == kFftLength)
+    if (impl->envelopes.empty() && impl->samplesCollected == impl->sampleBlock.size())
     {
         impl->process_block_unlocked();
     }
@@ -591,27 +708,7 @@ void AudioSpectrumProcessor::set_sample_rate(float sampleRateHz)
     std::lock_guard inputLock(impl->inputMutex);
     std::lock_guard outputLock(impl->outputMutex);
     impl->initialise_fft_unlocked(sampleRateHz);
-    impl->sampleCursor = 0u;
-    impl->samplesCollected = 0u;
-    impl->samplesSinceFft = 0u;
-    impl->sampleBlock.fill(0.0f);
-    impl->normalisedSampleBlock.fill(0.0f);
-    impl->normalisationPeak = 0.0f;
-    impl->magnitudes.fill(0.0f);
-    impl->previousMagnitudes.fill(0.0f);
-    impl->hasPreviousMagnitudeSpectrum = false;
-    std::fill(
-        impl->pendingBandSumSquares.begin(),
-        impl->pendingBandSumSquares.end(),
-        0.0f);
-    std::fill(
-        impl->pendingBandPeaks.begin(),
-        impl->pendingBandPeaks.end(),
-        0.0f);
-    std::fill(
-        impl->pendingBandPositiveFlux.begin(),
-        impl->pendingBandPositiveFlux.end(),
-        0.0f);
+    impl->reset_samples_unlocked();
     impl->clear_levels_unlocked();
 }
 
@@ -643,6 +740,7 @@ void AudioSpectrumProcessor::push_samples(std::span<const float> monoSamples)
 
 void AudioSpectrumProcessor::update(double deltaSeconds)
 {
+    if (!impl->envelopes.empty()) return;
     const float delta = static_cast<float>(std::clamp(
         deltaSeconds,
         0.0,
@@ -1647,26 +1745,6 @@ void AudioSpectrumProcessor::reset()
 {
     std::lock_guard inputLock(impl->inputMutex);
     std::lock_guard outputLock(impl->outputMutex);
-    impl->sampleCursor = 0u;
-    impl->samplesCollected = 0u;
-    impl->samplesSinceFft = 0u;
-    impl->sampleBlock.fill(0.0f);
-    impl->normalisedSampleBlock.fill(0.0f);
-    impl->normalisationPeak = 0.0f;
-    impl->magnitudes.fill(0.0f);
-    impl->previousMagnitudes.fill(0.0f);
-    impl->hasPreviousMagnitudeSpectrum = false;
-    std::fill(
-        impl->pendingBandSumSquares.begin(),
-        impl->pendingBandSumSquares.end(),
-        0.0f);
-    std::fill(
-        impl->pendingBandPeaks.begin(),
-        impl->pendingBandPeaks.end(),
-        0.0f);
-    std::fill(
-        impl->pendingBandPositiveFlux.begin(),
-        impl->pendingBandPositiveFlux.end(),
-        0.0f);
+    impl->reset_samples_unlocked();
     impl->clear_levels_unlocked();
 }
