@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include "window_metadata.h"
+#include <vibranceUI/glfw/application_identity.h>
+#include <vibranceUI/platform/image_services.h>
 
 #ifdef VIBRANCE_HAS_X11_WINDOW_SHAPE
 #define GLFW_EXPOSE_NATIVE_X11
@@ -17,17 +19,24 @@
 #include <array>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
+#include <utility>
 #include <vector>
 
 #ifdef VIBRANCE_HAS_WAYLAND_WINDOW_ACTIONS
 extern "C" int glfwVibranceWaylandWindowAction(GLFWwindow* window, int horizontal, int vertical);
 extern "C" int glfwVibranceWaylandOverlay(GLFWwindow* window, int x, int y, int above);
+extern "C" int glfwVibranceWaylandPopup(GLFWwindow* window, int x, int y);
 extern "C" int glfwVibranceWaylandOverlayPosition(GLFWwindow* window, int* x, int* y, int set);
 extern "C" int glfwVibranceWaylandOverlayAbove(GLFWwindow* window, int above);
 #endif
 
 namespace
 {
+    std::string applicationDesktopId;
+    colour_palette::Image applicationIcon;
+    std::unordered_set<GLFWwindow*> desktopPopups;
+
 #ifdef VIBRANCE_HAS_WAYLAND_WINDOW_METADATA
     struct WaylandWindow
     {
@@ -95,6 +104,24 @@ namespace
 #endif
 
 #ifdef VIBRANCE_HAS_X11_WINDOW_SHAPE
+    bool configure_x11_popup(GLFWwindow* window)
+    {
+        auto* display = glfwGetX11Display();
+        const auto handle = glfwGetX11Window(window);
+        if (!display || !handle) return false;
+        XSetWindowAttributes attributes {};
+        attributes.override_redirect = True;
+        XChangeWindowAttributes(display, handle, CWOverrideRedirect, &attributes);
+        const Atom type = XInternAtom(display, "_NET_WM_WINDOW_TYPE", False);
+        const std::array<Atom, 2> types {
+            XInternAtom(display, "_NET_WM_WINDOW_TYPE_POPUP_MENU", False),
+            XInternAtom(display, "_NET_WM_WINDOW_TYPE_NORMAL", False)
+        };
+        XChangeProperty(display, handle, type, XA_ATOM, 32, PropModeReplace,
+            reinterpret_cast<const unsigned char*>(types.data()), static_cast<int>(types.size()));
+        return true;
+    }
+
     void set_x11_presence(GLFWwindow* window, bool showInTaskbar, bool showInAltTab)
     {
         Display* display = glfwGetX11Display();
@@ -152,11 +179,59 @@ namespace
 #endif
 }
 
+void set_glfw_application_identity(std::string desktopId, const std::filesystem::path& iconPath)
+{
+    applicationDesktopId = std::move(desktopId);
+    std::string error;
+    applicationIcon = iconPath.empty() ? colour_palette::Image {} :
+        colour_palette::decode_image({.path = iconPath}, error);
+}
+
+void vibrance::unix_window::apply_application_hints()
+{
+    if (applicationDesktopId.empty()) return;
+#ifdef GLFW_WAYLAND_APP_ID
+    glfwWindowHintString(GLFW_WAYLAND_APP_ID, applicationDesktopId.c_str());
+#endif
+#ifdef GLFW_X11_CLASS_NAME
+    glfwWindowHintString(GLFW_X11_CLASS_NAME, applicationDesktopId.c_str());
+    glfwWindowHintString(GLFW_X11_INSTANCE_NAME, applicationDesktopId.c_str());
+#endif
+}
+
 void vibrance::unix_window::configure([[maybe_unused]] GLFWwindow* window,
     [[maybe_unused]] const GlfwWindowCreateInfo& options, [[maybe_unused]] bool useDesktopLayer)
 {
-    if (!options.position || options.focusOnShow || options.showInTaskbar || options.showInAltTab)
+    if (options.showInTaskbar || options.showInAltTab)
+    {
+#ifdef GLFW_PLATFORM_X11
+        if (glfwGetPlatform() == GLFW_PLATFORM_X11 && applicationIcon.valid())
+        {
+            const GLFWimage icon {static_cast<int>(applicationIcon.width),
+                static_cast<int>(applicationIcon.height), applicationIcon.rgba.data()};
+            glfwSetWindowIcon(window, 1, &icon);
+        }
+#endif
         return;
+    }
+    if (options.desktopPopup)
+    {
+#ifdef VIBRANCE_HAS_X11_WINDOW_SHAPE
+        if (glfwGetPlatform() == GLFW_PLATFORM_X11 && configure_x11_popup(window))
+        {
+            desktopPopups.insert(window);
+            return;
+        }
+#endif
+#ifdef VIBRANCE_HAS_WAYLAND_WINDOW_ACTIONS
+        if (options.position && glfwVibranceWaylandPopup(window, options.position->x, options.position->y))
+        {
+            desktopPopups.insert(window);
+            return;
+        }
+#endif
+    }
+    if (!options.position || (options.focusOnShow && !options.desktopPopup)) return;
 #ifdef VIBRANCE_HAS_WAYLAND_WINDOW_ACTIONS
     if (useDesktopLayer && !options.decorated && glfwVibranceWaylandOverlay(
             window, options.position->x, options.position->y, options.alwaysOnTop))
@@ -165,6 +240,36 @@ void vibrance::unix_window::configure([[maybe_unused]] GLFWwindow* window,
 #ifdef VIBRANCE_HAS_WAYLAND_WINDOW_METADATA
     if (auto* native = wayland_window(window)) native->fixedPlacement = true;
 #endif
+}
+
+bool vibrance::unix_window::show_popup(GLFWwindow* window)
+{
+#ifdef VIBRANCE_HAS_X11_WINDOW_SHAPE
+    if (desktopPopups.contains(window) && glfwGetPlatform() == GLFW_PLATFORM_X11)
+    {
+        auto* display = glfwGetX11Display();
+        XMapRaised(display, glfwGetX11Window(window));
+        XFlush(display);
+        return true;
+    }
+#else
+    (void)window;
+#endif
+    return false;
+}
+
+bool vibrance::unix_window::focus_popup(GLFWwindow* window)
+{
+    if (!desktopPopups.contains(window)) return false;
+#ifdef VIBRANCE_HAS_X11_WINDOW_SHAPE
+    if (show_popup(window))
+    {
+        auto* display = glfwGetX11Display();
+        XSetInputFocus(display, glfwGetX11Window(window), RevertToPointerRoot, CurrentTime);
+        XFlush(display);
+    }
+#endif
+    return true;
 }
 
 void vibrance::unix_window::set_presence([[maybe_unused]] GLFWwindow* window,
@@ -263,6 +368,7 @@ bool vibrance::unix_window::begin_resize([[maybe_unused]] GLFWwindow* window,
 
 void vibrance::unix_window::forget([[maybe_unused]] GLFWwindow* window)
 {
+    desktopPopups.erase(window);
 #ifdef VIBRANCE_HAS_WAYLAND_WINDOW_METADATA
     const auto found = waylandWindows.find(window);
     if (found != waylandWindows.end())
@@ -275,6 +381,7 @@ void vibrance::unix_window::forget([[maybe_unused]] GLFWwindow* window)
 
 void vibrance::unix_window::shutdown()
 {
+    desktopPopups.clear();
 #ifdef VIBRANCE_HAS_WAYLAND_WINDOW_METADATA
     for (const auto& [window, native] : waylandWindows)
         org_kde_plasma_surface_destroy(native.metadata);

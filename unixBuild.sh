@@ -70,15 +70,27 @@ if [[ "${PLATFORM}" == Darwin ]]; then
     all) ARCHITECTURES=(silicon intel) ;;
     *) echo "Expected native, silicon, intel, or all as the platform." >&2; exit 1 ;;
   esac
-elif [[ "${PLATFORM}" == Linux && "${ARCH}" == native ]]; then
-  case "${VIBRANCE_LINUX_ARCH:-$(uname -m)}" in
-    x86_64) ARCHITECTURES=(x86_64) ;;
-    aarch64|arm64) ARCHITECTURES=(aarch64) ;;
-    *) echo "Expected x86_64 or aarch64 for VIBRANCE_LINUX_ARCH." >&2; exit 1 ;;
+elif [[ "${PLATFORM}" == Linux ]]; then
+  case "${ARCH}" in
+    native)
+      case "${VIBRANCE_LINUX_ARCH:-$(uname -m)}" in
+        x86_64) ARCHITECTURES=(x86_64) ;;
+        aarch64|arm64) ARCHITECTURES=(aarch64) ;;
+        *) echo "Expected x86_64 or aarch64 for VIBRANCE_LINUX_ARCH." >&2; exit 1 ;;
+      esac
+      ;;
+    all)
+      case "$(uname -m)" in
+        x86_64) LINUX_HOST_ARCH=x86_64; ARCHITECTURES=(x86_64 aarch64) ;;
+        aarch64|arm64) LINUX_HOST_ARCH=aarch64; ARCHITECTURES=(aarch64 x86_64) ;;
+        *) echo "Linux all builds require an x86-64 or ARM64 host." >&2; exit 1 ;;
+      esac
+      ;;
+    *) echo "Expected native or all as the Linux platform." >&2; exit 1 ;;
   esac
 else
   if [[ "${ARCH}" != native ]]; then
-    echo "Platform selection is currently supported only on macOS." >&2
+    echo "Platform selection is supported on Linux and macOS." >&2
     exit 1
   fi
   ARCHITECTURES=(native)
@@ -86,7 +98,7 @@ fi
 
 mkdir -p build
 echo "${BUILD_TYPE}" > build/.active_build
-for TARGET_ARCH in "${ARCHITECTURES[@]}"; do
+for TARGET_ARCH in "${ARCHITECTURES[@]}"; do (
   CONFIGURE_ARGS=()
   TARGET_DIR="build/${BUILD_TYPE}"
   PREFIX="${INSTALL_DIR}"
@@ -107,8 +119,11 @@ for TARGET_ARCH in "${ARCHITECTURES[@]}"; do
     if [[ "${TARGET_ARCH}" == aarch64 ]]; then
       TARGET_DIR="build/aarch64/${BUILD_TYPE}"
     fi
-    if [[ "${DEFAULT_INSTALL_DIR}" == 1 ]]; then
+    if [[ "${ARCH}" == all || "${DEFAULT_INSTALL_DIR}" == 1 ]]; then
       PREFIX="${INSTALL_DIR}/linux-${TARGET_ARCH}"
+    fi
+    if [[ "${ARCH}" == all && "${TARGET_ARCH}" == "${LINUX_HOST_ARCH}" ]]; then
+      unset CMAKE_TOOLCHAIN_FILE
     fi
     CONFIGURE_ARGS+=("-DVIBRANCE_EXPECTED_LINUX_PLATFORM=linux-${TARGET_ARCH}")
   fi
@@ -120,7 +135,7 @@ for TARGET_ARCH in "${ARCHITECTURES[@]}"; do
     ${CONFIGURE_ARGS[@]+"${CONFIGURE_ARGS[@]}"}
   cmake --build "${TARGET_DIR}" --config "${BUILD_TYPE}" --parallel "${CMAKE_BUILD_PARALLEL_LEVEL:-4}" --verbose
   cmake --install "${TARGET_DIR}" --prefix "${PREFIX}" --config "${BUILD_TYPE}"
-  if [[ -n "${KWIN_GLASS}" ]]; then
+  if [[ -n "${KWIN_GLASS}" && ( "${ARCH}" != all || "${TARGET_ARCH}" == "${LINUX_HOST_ARCH}" ) ]]; then
     bash "${SCRIPT_DIR}/scripts/build-kwin-liquid-glass.sh" "${PREFIX}" "${SCRIPT_DIR}/${TARGET_DIR}/kwin-liquid-glass" "${KWIN_GLASS}"
   fi
-done
+); done

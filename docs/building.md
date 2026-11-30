@@ -130,11 +130,27 @@ ctest --test-dir build/Release --output-on-failure
 The script installs x86-64 builds into `install/linux-x86_64` and ARM64 builds
 into `install/linux-aarch64`, with the CMake package under `lib/cmake/vibrance_engine`
 in each prefix. Pass a path as the second argument to select another SDK
-prefix. For an ARM64 cross-build, set `VIBRANCE_LINUX_ARCH=aarch64` and
-`CMAKE_TOOLCHAIN_FILE` to your Linux ARM64 toolchain file before running
-`unixBuild.sh`. Use `build/aarch64/Release` for ARM64 release tests. For desktop
-integrations, see the
-[native feature table](platforms.md#native-services).
+prefix.
+
+Use `all` to build both Linux SDKs in one invocation. Set `CMAKE_TOOLCHAIN_FILE`
+to the toolchain for the other architecture on the first cross-build. The
+script uses that toolchain for the cross-build and the native compiler for the
+host build. The cross-build also needs its target libraries or sysroot.
+Once both CMake build trees are configured, `./unixBuild.sh Release all`
+reuses them.
+
+```sh
+CMAKE_TOOLCHAIN_FILE=/path/to/arm64-toolchain.cmake ./unixBuild.sh Release all
+```
+
+For a custom prefix, run `./unixBuild.sh Release /path/to/sdk all`. This
+installs the two SDKs under `/path/to/sdk/linux-x86_64` and
+`/path/to/sdk/linux-aarch64`. With `all`, the KWin options build the module for
+the host architecture.
+
+For a single ARM64 cross-build, set `VIBRANCE_LINUX_ARCH=aarch64` along with
+`CMAKE_TOOLCHAIN_FILE`. Use `build/aarch64/Release` for ARM64 release tests.
+For desktop integrations, see the [native feature table](platforms.md#native-services).
 
 ## Direct CMake and tests
 

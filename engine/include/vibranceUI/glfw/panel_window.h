@@ -366,6 +366,7 @@ struct GlfwPanelWindowHostOptions
     std::string title = "vibranceUI panel window";
     GlfwPanelWindowEngineConfigurator configureEngine;
     GlfwPanelWindowTemplateFactory makeTemplateOptions;
+    bool desktopPopup = false;
 };
 
 class VIBRANCE_GLFW_API GlfwPanelWindowHost

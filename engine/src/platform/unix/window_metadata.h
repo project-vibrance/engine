@@ -7,7 +7,10 @@
 
 namespace vibrance::unix_window
 {
+    void apply_application_hints();
     void configure(GLFWwindow* window, const GlfwWindowCreateInfo& options, bool useDesktopLayer);
+    bool show_popup(GLFWwindow* window);
+    bool focus_popup(GLFWwindow* window);
     void set_presence(GLFWwindow* window, bool showInTaskbar, bool showInAltTab);
     void set_position(GLFWwindow* window, glm::ivec2 position);
     void set_above(GLFWwindow* window, bool above);

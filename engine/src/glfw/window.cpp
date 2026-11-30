@@ -309,6 +309,7 @@ static GLFWwindow* build_glfw_window_impl(const GlfwWindowCreateInfo& createInfo
         createInfo.focusOnShow ? GLFW_TRUE : GLFW_FALSE);
 #endif
     const bool deferInitialShow =
+        createInfo.desktopPopup ||
         !createInfo.focusOnShow ||
         !createInfo.showInTaskbar ||
         !createInfo.showInAltTab ||
@@ -350,6 +351,10 @@ static GLFWwindow* build_glfw_window_impl(const GlfwWindowCreateInfo& createInfo
     CompositionWindowCreationScope compositionCreation(
         createInfo.windowsCompositionSurface);
 #endif
+#if defined(__unix__) && !defined(__APPLE__)
+    if (createInfo.showInTaskbar || createInfo.showInAltTab)
+        vibrance::unix_window::apply_application_hints();
+#endif
     GLFWwindow* window = glfwCreateWindow(createInfo.width, createInfo.height, createInfo.name, nullptr, nullptr);
     if (window)
     {
@@ -388,7 +393,10 @@ static GLFWwindow* build_glfw_window_impl(const GlfwWindowCreateInfo& createInfo
             createInfo.showInAltTab);
         if (deferInitialShow)
         {
-            glfwShowWindow(window);
+#if defined(__unix__) && !defined(__APPLE__)
+            if (!vibrance::unix_window::show_popup(window))
+#endif
+                glfwShowWindow(window);
 
             set_glfw_window_application_presence(
                 window,
@@ -1197,6 +1205,9 @@ void focus_glfw_window(GLFWwindow* window)
     {
         return;
     }
+#if defined(__unix__) && !defined(__APPLE__)
+    if (vibrance::unix_window::focus_popup(window)) return;
+#endif
     glfwShowWindow(window);
 #if defined(__APPLE__)
     glfw_macos_refresh_application_presence();

@@ -2235,6 +2235,7 @@ bool GlfwPanelWindowHost::open()
     windowCreateInfo.focusOnShow = hostOptions.focusOnShow;
     windowCreateInfo.showInTaskbar = hostOptions.showInTaskbar;
     windowCreateInfo.showInAltTab = hostOptions.showInAltTab;
+    windowCreateInfo.desktopPopup = hostOptions.desktopPopup;
     if (hostOptions.positioning)
     {
         windowCreateInfo.position = resolve_glfw_window_position(

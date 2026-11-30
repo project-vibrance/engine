@@ -14,6 +14,7 @@ typedef struct VibranceOverlay
     int x, y;
     int width, height;
     GLFWbool above;
+    GLFWbool popup;
 } VibranceOverlay;
 
 static VibranceOverlay* vibranceOverlays;
@@ -72,6 +73,7 @@ static void vibranceOverlayClosed(void* data, struct zwlr_layer_surface_v1* laye
 
 static uint32_t vibranceOverlayLayer(const VibranceOverlay* overlay)
 {
+    if (overlay->popup) return ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY;
     return overlay->above ? ZWLR_LAYER_SHELL_V1_LAYER_TOP : ZWLR_LAYER_SHELL_V1_LAYER_BOTTOM;
 }
 
@@ -116,7 +118,8 @@ static GLFWbool vibranceShowOverlay(VibranceOverlay* overlay)
         ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP | ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT);
     zwlr_layer_surface_v1_set_exclusive_zone(overlay->layer, -1);
     zwlr_layer_surface_v1_set_keyboard_interactivity(overlay->layer,
-        ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE);
+        overlay->popup ? ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE :
+            ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE);
     vibranceCommitOverlay(overlay);
     return wl_display_roundtrip(_glfw.wl.display) >= 0;
 }
@@ -145,7 +148,7 @@ static void vibranceForgetOverlay(_GLFWwindow* window)
     }
 }
 
-GLFWAPI int glfwVibranceWaylandOverlay(GLFWwindow* handle, int x, int y, int above)
+static int vibranceCreateOverlay(GLFWwindow* handle, int x, int y, int above, GLFWbool popup)
 {
     _GLFW_REQUIRE_INIT_OR_RETURN(GLFW_FALSE);
     if (_glfw.platform.platformID != GLFW_PLATFORM_WAYLAND || !handle)
@@ -182,9 +185,20 @@ GLFWAPI int glfwVibranceWaylandOverlay(GLFWwindow* handle, int x, int y, int abo
     overlay->width = window->wl.width;
     overlay->height = window->wl.height;
     overlay->above = above;
+    overlay->popup = popup;
     overlay->next = vibranceOverlays;
     vibranceOverlays = overlay;
     return GLFW_TRUE;
+}
+
+GLFWAPI int glfwVibranceWaylandOverlay(GLFWwindow* handle, int x, int y, int above)
+{
+    return vibranceCreateOverlay(handle, x, y, above, GLFW_FALSE);
+}
+
+GLFWAPI int glfwVibranceWaylandPopup(GLFWwindow* handle, int x, int y)
+{
+    return vibranceCreateOverlay(handle, x, y, GLFW_TRUE, GLFW_TRUE);
 }
 
 GLFWAPI int glfwVibranceWaylandOverlayPosition(GLFWwindow* handle, int* x, int* y, int set)
@@ -220,7 +234,7 @@ GLFWAPI int glfwVibranceWaylandOverlayAbove(GLFWwindow* handle, int above)
     VibranceOverlay* overlay = vibranceFindOverlay((_GLFWwindow*) handle);
     if (!overlay)
         return GLFW_FALSE;
-    if (overlay->above != above)
+    if (!overlay->popup && overlay->above != above)
     {
         overlay->above = above;
         if (overlay->layer)
