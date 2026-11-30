@@ -1119,11 +1119,11 @@ void GlfwPanelWindow::build_scene()
             TrafficLightKind::eMinimise,
             TrafficLightKind::eMaximise
         };
+        const auto themedLights = UiPanelAppearance::traffic_lights(options.theme);
         for (std::size_t i = 0; i < lights.size(); ++i)
         {
             const TrafficLightKind kind = lights[i];
             const bool enabled = traffic_light_enabled(kind);
-            const auto themedLights = UiPanelAppearance::traffic_lights(options.theme);
             const auto resolveColour = [](const std::string& authored, const std::string& fallback) -> const std::string& {
                 return authored.empty() ? fallback : authored;
             };
@@ -1133,18 +1133,9 @@ void GlfwPanelWindow::build_scene()
                     resolveColour(options.trafficLights.minimiseColor, themedLights.minimiseColor) :
                     resolveColour(options.trafficLights.maximiseColor, themedLights.maximiseColor);
 
-            const glm::vec4 outlineColor = renderer2d_hex_color(
-                options.trafficLights.outlineColor,
-                glm::vec4(0.0f));
-            const float outlineWidth = outlineColor.a > 0.001f ?
-                std::max(scaled_scalar(options.trafficLights.outlineWidth, ui.scale()), 0.0f) :
-                0.0f;
-            ShapeStyleComponent dotStyle = make_solid_style(
-                renderer2d_hex_color(enabled ? color : resolveColour(options.trafficLights.disabledColor, themedLights.disabledColor)),
-                outlineColor,
-                outlineWidth,
-                enabled ? 1.0f : 0.58f);
-            dotStyle.edgeSoftness = std::max(scaled_scalar(options.trafficLights.edgeSoftness, ui.scale()), 0.0f);
+            const auto dotStyle = UiPanelAppearance::traffic_light_style(options.trafficLights, i,
+                enabled ? color : resolveColour(options.trafficLights.disabledColor, themedLights.disabledColor),
+                enabled, ui.scale());
             const float lightRadius = std::max(scaled_scalar(options.trafficLights.radius, ui.scale()), 1.0f);
 
             entt::entity dot = scene.create_shape(
@@ -1191,8 +1182,10 @@ void GlfwPanelWindow::build_scene()
                     {
                         if (options.trafficLights.matchIconTintToButton)
                         {
-                            auto tint = renderer2d_hex_color(color);
-                            tint *= glm::vec4(0.35f, 0.35f, 0.35f, 1.0f);
+                            const auto& defaults = kUiTrafficLightColours[i];
+                            const auto tint = dotStyle.color0 == renderer2d_hex_color(defaults.fill) ?
+                                renderer2d_hex_color(defaults.symbol) :
+                                dotStyle.color0 * glm::vec4(0.35f, 0.35f, 0.35f, 1.0f);
                             media->set_tint(tint);
                             media->set_tint_as_mask(true);
                         }

@@ -64,8 +64,8 @@ struct GlfwPanelWindowTrafficLightOptions
     std::string minimiseColor {};
     std::string maximiseColor {};
     std::string disabledColor {};
-    std::string outlineColor = "rgba(0, 0, 0, 0)";
-    float outlineWidth = 0.0f;
+    std::string outlineColor {};
+    float outlineWidth = 0.65f;
     float edgeSoftness = 0.5f;
 
     bool showIconsOnHover = true;
@@ -121,6 +121,21 @@ struct UiPanelAppearance
         options.disabledColor = theme.disabled;
         options.iconTint = theme.trafficLightIcon;
         return options;
+    }
+
+    static ShapeStyleComponent traffic_light_style(const GlfwPanelWindowTrafficLightOptions& options,
+        std::size_t index, std::string_view colour, bool enabled, const LayoutScale& scale)
+    {
+        const auto fill = renderer2d_hex_color(colour);
+        const auto& defaults = kUiTrafficLightColours[index];
+        const auto outline = options.outlineColor.empty() && enabled && fill == renderer2d_hex_color(defaults.fill) ?
+            defaults.outline : std::string_view(options.outlineColor);
+        const auto border = renderer2d_hex_color(outline, glm::vec4(0.0f));
+        auto style = make_solid_style(fill, border,
+            border.a > 0.001f ? std::max(scaled_scalar(options.outlineWidth, scale), 0.0f) : 0.0f,
+            enabled ? 1.0f : 0.58f);
+        style.edgeSoftness = std::max(scaled_scalar(options.edgeSoftness, scale), 0.0f);
+        return style;
     }
 };
 

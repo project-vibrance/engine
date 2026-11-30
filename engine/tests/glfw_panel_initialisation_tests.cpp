@@ -457,9 +457,18 @@ int main(int argc, char** argv)
         for (auto theme : { ui_light_theme(), ui_dark_theme() })
         {
             const auto lights = UiPanelAppearance::traffic_lights(theme);
-            require(lights.closeColor == "#FC6F5FFF" && lights.minimiseColor == "#FFC73FFF" &&
-                lights.maximiseColor == "#88D454FF",
-                "Both appearances must share the coral, gold and green window-control palette");
+            require(lights.closeColor == "#ED6A5FFF" && lights.minimiseColor == "#F6BE50FF" &&
+                lights.maximiseColor == "#61C555FF",
+                "Both appearances must share the calibrated window-control fills");
+            const std::array<std::string_view, 3> fills { lights.closeColor, lights.minimiseColor, lights.maximiseColor };
+            const std::array<std::string_view, 3> borders { "#E24B41FF", "#E1A73EFF", "#2DAC2FFF" };
+            for (std::size_t index = 0; index < fills.size(); ++index)
+            {
+                const auto style = UiPanelAppearance::traffic_light_style(lights, index, fills[index], true, LayoutScale {});
+                require(style.color0 == renderer2d_hex_color(fills[index]) &&
+                    style.outlineColor == renderer2d_hex_color(borders[index]) && style.outlineWidth > 0.0f,
+                    "The default traffic lights must use the matching calibrated borders");
+            }
             theme.danger = "#010203FF";
             theme.warning = "#040506FF";
             theme.success = "#070809FF";

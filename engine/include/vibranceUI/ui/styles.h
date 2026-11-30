@@ -5,6 +5,7 @@
 #include <vibranceUI/core/path_utf8.h>
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cstdint>
 #include <filesystem>
@@ -190,6 +191,19 @@ struct UiSystemAccentPalette
 VIBRANCE_ENGINE_API UiSystemAccentPalette ui_system_accent_palette(
     float lowerTone = 0.84f);
 
+struct UiTrafficLightColours
+{
+    std::string_view fill;
+    std::string_view outline;
+    std::string_view symbol;
+};
+
+inline constexpr std::array<UiTrafficLightColours, 3> kUiTrafficLightColours {{
+    { "#ED6A5FFF", "#E24B41FF", "#460804FF" },
+    { "#F6BE50FF", "#E1A73EFF", "#90591DFF" },
+    { "#61C555FF", "#2DAC2FFF", "#2A6218FF" }
+}};
+
 struct UiTheme
 {
 
@@ -238,9 +252,9 @@ struct UiTheme
     std::string text = "rgba(29, 29, 31, 1)";
     std::string textMuted = "rgba(112, 112, 117, 0.91)";
     std::string trafficLightIcon = "rgba(17, 17, 17, 1)";
-    std::string trafficLightClose = "#FC6F5FFF";
-    std::string trafficLightMinimise = "#FFC73FFF";
-    std::string trafficLightMaximise = "#88D454FF";
+    std::string trafficLightClose { kUiTrafficLightColours[0].fill };
+    std::string trafficLightMinimise { kUiTrafficLightColours[1].fill };
+    std::string trafficLightMaximise { kUiTrafficLightColours[2].fill };
     std::string icon = "rgba(29, 29, 31, 0.85)";
     std::string islandNavigationCluster = "rgba(255, 255, 255, 0.035)";
     std::string islandNavigationSelected = "rgba(248, 248, 248, 0.94)";
