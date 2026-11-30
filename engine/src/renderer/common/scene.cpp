@@ -671,7 +671,7 @@ entt::entity Renderer2DScene::entity_at(glm::vec2 point)
         if (rectangularHit ? point_in_rect(rect, point) : point_in_primitive(
             shape.primitive,
             expand_rect(rect, edgePadding),
-            ui_layout_corner_radii(registry_, entity, shape, edgePadding),
+            ui_layout_corner_radii(registry_, entity, shape, { rect.z, rect.w }, edgePadding),
             point))
         {
             consider_hit_candidate(topmost, registry_, entity, Renderer2DRenderOpType::eShape);
@@ -846,7 +846,7 @@ bool Renderer2DScene::hit_test(glm::vec2 point)
             if (rectangularHit ? point_in_rect(rect, point) : point_in_primitive(
                 shape.primitive,
                 expand_rect(rect, edgePadding),
-                ui_layout_corner_radii(registry_, entity, shape, edgePadding),
+                ui_layout_corner_radii(registry_, entity, shape, { rect.z, rect.w }, edgePadding),
                 point))
             {
                 return true;
@@ -865,7 +865,7 @@ bool Renderer2DScene::hit_test(glm::vec2 point)
             if (point_in_primitive(
                 shape.primitive,
                 expand_rect(shadowRect, shadowPadding),
-                ui_layout_corner_radii(registry_, entity, shape, shadow->spread + shadowPadding),
+                ui_layout_corner_radii(registry_, entity, shape, { rect.z, rect.w }, shadow->spread + shadowPadding),
                 point))
             {
                 return true;
@@ -873,7 +873,8 @@ bool Renderer2DScene::hit_test(glm::vec2 point)
         }
 
         if (const BlurComponent* blur = registry_.try_get<BlurComponent>(entity);
-            blur && alpha_visible(blur->opacity) && point_in_primitive(shape.primitive, rect, ui_layout_corner_radii(registry_, entity, shape), point))
+            blur && alpha_visible(blur->opacity) && point_in_primitive(shape.primitive, rect,
+                ui_layout_corner_radii(registry_, entity, shape, { rect.z, rect.w }), point))
         {
             return true;
         }
@@ -1290,8 +1291,10 @@ void Renderer2DScene::build_render_plan_impl(
         const float transitionShapeBlur = std::max(
             displayTransition.blurRadius,
             interactiveEffects.x);
+        const glm::vec2 visualSize { batch.rect.z, batch.rect.w };
+        const float cornerRadius = shape.corner_radius_for_size(visualSize);
         batch.effect0 = {
-            shape.cornerRadius,
+            cornerRadius,
             style.outlineWidth,
             std::max(std::max(style.edgeSoftness, 0.5f), transitionShapeBlur),
             style.opacity * visualOpacity
@@ -1425,9 +1428,9 @@ void Renderer2DScene::build_render_plan_impl(
             shadowBatch.rect.w += 2.0f * shadow->spread;
             shadowBatch.color0 = shadow->color;
             shadowBatch.color1 = sourceRect;
-            shadowBatch.color2 = ui_layout_corner_radii(registry_, entity, shape);
+            shadowBatch.color2 = ui_layout_corner_radii(registry_, entity, shape, visualSize);
             shadowBatch.effect0 = {
-                shape.cornerRadius + shadow->spread,
+                cornerRadius + shadow->spread,
                 shadow->blurRadius,
                 shadow->spread,
                 shadow->opacity * visualOpacity

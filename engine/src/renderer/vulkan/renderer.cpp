@@ -2294,12 +2294,12 @@ Engine::Impl::collect_system_backdrop_regions(double renderTimeSeconds)
 		const float shapeScale = std::max(outputScaleX, outputScaleY);
 		if (region.deriveShapeFromEntity)
 		{
-			const glm::vec4 radii = ui_layout_corner_radii(registry, entity, shape) * shapeScale;
+			const glm::vec4 radii = ui_layout_corner_radii(registry, entity, shape, framebufferSize) * shapeScale;
 
 
 			region.cornerRadius = shape.customCornerRadii ?
 				0.0f :
-				shape.cornerRadius * shapeScale;
+				shape.corner_radius_for_size(framebufferSize) * shapeScale;
 			region.topLeftRadius = radii.x;
 			region.topRightRadius = radii.y;
 			region.bottomRightRadius = radii.z;
@@ -2377,9 +2377,10 @@ Engine::Impl::collect_system_backdrop_regions(double renderTimeSeconds)
         source.width = visual->rect.z * outputScaleX;
         source.height = visual->rect.w * outputScaleY;
         const float scale = std::max(outputScaleX, outputScaleY);
-        const auto radii = ui_layout_corner_radii(registry, entity, *shape) * scale;
+        const glm::vec2 visualSize { visual->rect.z, visual->rect.w };
+        const auto radii = ui_layout_corner_radii(registry, entity, *shape, visualSize) * scale;
         source.cornerRadius = shape->customCornerRadii ? 0.0f :
-            shape->cornerRadius * scale;
+            shape->corner_radius_for_size(visualSize) * scale;
         source.topLeftRadius = radii.x;
         source.topRightRadius = radii.y;
         source.bottomRightRadius = radii.z;

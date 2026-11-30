@@ -759,6 +759,18 @@ struct ShapeComponent
     {
         return customCornerRadii ? cornerRadii : glm::vec4(std::max(cornerRadius, 0.0f));
     }
+
+    bool has_pill_corners() const
+    {
+        const float halfShortSide = 0.5f * std::min(size.x, size.y);
+        return primitive == Renderer2DPrimitive::eRoundedRectangle && !customCornerRadii &&
+            halfShortSide > 0.0f && cornerRadius >= halfShortSide - 0.001f;
+    }
+
+    float corner_radius_for_size(glm::vec2 visualSize) const
+    {
+        return has_pill_corners() ? 0.5f * std::min(visualSize.x, visualSize.y) : cornerRadius;
+    }
 };
 
 struct SystemBackdropComponent
