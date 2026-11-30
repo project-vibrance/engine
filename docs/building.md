@@ -37,8 +37,8 @@ shared system library, that library must also be available at runtime.
 ## Windows
 
 Use a UCRT LLVM-MinGW installation when building ARM64. Set `LLVM_MINGW_PATH` and,
-where required by your local setup, `MINGW_PATH`. The engine, application and
-installer must use compatible toolchains and architectures.
+where required by your local setup, `MINGW_PATH`. Build downstream projects
+with a compatible toolchain for the SDK's target architecture.
 
 The native Windows Composition and WinRT companions are built with MSVC. Install
 the x64 C++ tools and the ARM64 tools when targeting ARM64. The Composition module
@@ -87,69 +87,104 @@ CMake path expressions use `$ENV{HOME}`; shell `~` is not expanded in a CMake va
 
 ## Linux
 
-On Fedora, install the development packages from a host terminal.
+Install a C++20 compiler, CMake, a build tool such as Ninja or Make, and
+`pkg-config`. Install development headers and libraries for GLM, FreeType,
+HarfBuzz, simdjson and Vulkan, along with the `glslc` shader compiler. Provide
+GLFW, EnTT, stb and Vulkan Memory Allocator from your distribution or from
+source. Package names vary by distribution.
 
-```sh
-sudo dnf install cmake gcc-c++ glfw-devel glm-devel freetype-devel harfbuzz-devel \
-  simdjson-devel stb_image-devel stb_image_resize2-devel vulkan-headers \
-  vulkan-loader-devel glslc VulkanMemoryAllocator-devel nanosvg-devel
-```
+Copy `envUnixExample.cmake` to `.env.cmake` and set the paths for any
+dependencies you supply from source. For example, set `ENTT_PATH` to the EnTT
+checkout. When using a standalone Vulkan SDK, set `VULKAN_SDK_PATH` to the
+SDK directory for the target architecture containing `include`, `lib` and
+`bin`.
 
-Copy `envUnixExample.cmake` to `.env.cmake` and set `ENTT_PATH` to the EnTT checkout.
-The example also picks up fastgltf and SoLoud checkouts under `~/dev` when present.
-NanoSVG is optional for the engine and required by the starter application's SVG
-smoke test. Local source trees can override system packages with the paths above.
-For example, when using a standalone Vulkan SDK, set `VULKAN_SDK_PATH` to its
-architecture directory containing `include`, `lib` and `bin`.
+| Integration | Dependencies |
+| --- | --- |
+| MPRIS, system tray and desktop portals | GLib and GIO |
+| Album artwork from HTTP(S) URLs | libcurl |
+| Media probing and codec detection | FFmpeg libraries |
+| Audio capture | PulseAudio client library |
+| Desktop credential storage | libsecret |
+| X11 fullscreen detection and window shaping | XCB, Xext and Xrandr |
+| Wayland desktop effects | Wayland client library, Wayland protocols and `wayland-scanner` |
+| PNG clipboard output and SVG support | stb_image_write and NanoSVG, respectively |
 
-Build with `glib2-devel` for MPRIS, the tray and desktop portal integration.
-`libcurl-devel` enables album artwork from HTTP(S) URLs such as Spotify's.
-FFmpeg development libraries, available in Fedora's `ffmpeg-free-devel`
-package, let MPRIS verify the codec of local audio files.
-`pulseaudio-libs-devel` enables audio capture, `libsecret-devel` enables secure
-credential storage, and `libxcb-devel` enables X11 fullscreen detection.
-`libXext-devel` and `libXrandr-devel` enable window shaping for X11 Vulkan
-surfaces that cannot display transparency.
-`wayland-devel` and `wayland-protocols-devel` enable native Wayland desktop
-blur when the background effect protocol and `wayland-scanner` are available.
-`stb_image_write-devel` supplies the PNG encoder for copying palette images.
+For per-pixel transparency on X11 and XWayland, set `GLFW_PATH` to a GLFW 3.4
+source tree. The source build uses the X11 and Wayland development libraries
+for its enabled backends. For X11, these include Xcursor, Xi, Xinerama,
+Xrandr and xkbcommon. The SDK includes the GLFW library with the engine's X11
+visual change. Stock GLFW can use the shaped-window fallback.
 
-To enable X11 and XWayland desktop glass with per-pixel transparency, set
-`GLFW_PATH` to a GLFW 3.4 source tree. The example picks up
-`~/dev/glfw-3.4` when present. On Fedora, this also requires `libXcursor-devel`,
-`libXi-devel`, `libXinerama-devel`, `libXrandr-devel` and `libxkbcommon-devel`.
-The engine applies the X11 visual change to a build-tree copy of the GLFW
-source. The SDK includes the modified GLFW library. Builds using stock GLFW
-can use the shaped-window fallback.
+### Native builds
+
+Run the native Release build from the engine checkout.
 
 ```sh
 ./unixBuild.sh Release
-ctest --test-dir build/Release --output-on-failure
 ```
 
-The script installs x86-64 builds into `install/linux-x86_64` and ARM64 builds
-into `install/linux-aarch64`, with the CMake package under `lib/cmake/vibrance_engine`
-in each prefix. Pass a path as the second argument to select another SDK
-prefix.
+| Target | Build directory | Default SDK directory |
+| --- | --- | --- |
+| x86-64 | `build/x86_64/Release` | `install/linux-x86_64` |
+| ARM64 | `build/aarch64/Release` | `install/linux-aarch64` |
 
-Use `all` to build both Linux SDKs in one invocation. Set `CMAKE_TOOLCHAIN_FILE`
-to the toolchain for the other architecture on the first cross-build. The
-script uses that toolchain for the cross-build and the native compiler for the
-host build. The cross-build also needs its target libraries or sysroot.
-Once both CMake build trees are configured, `./unixBuild.sh Release all`
-reuses them.
+Run `ctest --test-dir build/x86_64/Release --output-on-failure` on x86-64, or use
+`build/aarch64/Release` on ARM64. The SDK has its CMake package under
+`lib/cmake/vibrance_engine`. Pass an install prefix as the second argument to
+choose a different destination. Upgrading from an older x86-64 layout creates
+a fresh architecture-specific build directory. Reapply any local CMake
+settings from the previous build when configuring it.
+
+### First ARM64 build on x86-64 Linux
+
+Provide a CMake toolchain file for a compiler that runs on x86-64 and targets
+ARM64 Linux, plus an ARM64 sysroot with the development libraries and headers
+listed above. Choose a target sysroot that matches your intended runtime
+baseline. Build tools such as `glslc` and `wayland-scanner` run on the host.
+
+For example, with an ARM64 GCC cross-compiler on `PATH`, use the following as
+a starting point. Adjust the compiler names, sysroot and pkg-config directories
+to match your toolchain. [CMake toolchains](https://cmake.org/cmake/help/latest/manual/cmake-toolchains.7.html#cross-compiling-for-linux)
+
+```cmake
+set(CMAKE_SYSTEM_NAME Linux)
+set(CMAKE_SYSTEM_PROCESSOR aarch64)
+set(CMAKE_C_COMPILER aarch64-linux-gnu-gcc)
+set(CMAKE_CXX_COMPILER aarch64-linux-gnu-g++)
+set(CMAKE_SYSROOT "/path/to/arm64-sysroot")
+
+set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
+set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)
+set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)
+set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE ONLY)
+
+set(ENV{PKG_CONFIG_SYSROOT_DIR} "${CMAKE_SYSROOT}")
+set(ENV{PKG_CONFIG_LIBDIR} "${CMAKE_SYSROOT}/usr/lib/pkgconfig:${CMAKE_SYSROOT}/usr/share/pkgconfig")
+set(ENV{PKG_CONFIG_PATH} "")
+```
+
+If a source dependency is outside the sysroot, set its include and source paths
+explicitly when necessary. For SoLoud, use `SOLOUD_INCLUDE_DIR` and
+`SOLOUD_SOURCE_DIR` in `.env.cmake`.
+
+Build both SDKs from the engine checkout. The native build uses the host
+compiler, and the ARM64 build uses the selected toolchain.
 
 ```sh
 CMAKE_TOOLCHAIN_FILE=/path/to/arm64-toolchain.cmake ./unixBuild.sh Release all
 ```
 
-For a custom prefix, run `./unixBuild.sh Release /path/to/sdk all`. This
-installs the two SDKs under `/path/to/sdk/linux-x86_64` and
-`/path/to/sdk/linux-aarch64`. With `all`, the KWin options build the module for
-the host architecture.
+CMake saves the toolchain path in `build/aarch64/Release/CMakeCache.txt`.
+Subsequent builds can use `./unixBuild.sh Release all`. Use a fresh ARM64
+build directory when changing toolchains.
 
-For a single ARM64 cross-build, set `VIBRANCE_LINUX_ARCH=aarch64` along with
-`CMAKE_TOOLCHAIN_FILE`. Use `build/aarch64/Release` for ARM64 release tests.
+For an ARM64-only build on x86-64, set `VIBRANCE_LINUX_ARCH=aarch64`, supply the
+same toolchain file and run `./unixBuild.sh Release`. For a custom SDK base,
+use `./unixBuild.sh Release /path/to/sdk all`. The SDKs are installed under
+`/path/to/sdk/linux-x86_64` and `/path/to/sdk/linux-aarch64`. With `all`, the
+KWin options build the module for the host architecture.
+
 For desktop integrations, see the [native feature table](platforms.md#native-services).
 
 ## Direct CMake and tests

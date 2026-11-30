@@ -116,9 +116,7 @@ for TARGET_ARCH in "${ARCHITECTURES[@]}"; do (
       PREFIX="${INSTALL_DIR}/${PLATFORM_NAME}"
     fi
   elif [[ "${PLATFORM}" == Linux ]]; then
-    if [[ "${TARGET_ARCH}" == aarch64 ]]; then
-      TARGET_DIR="build/aarch64/${BUILD_TYPE}"
-    fi
+    TARGET_DIR="build/${TARGET_ARCH}/${BUILD_TYPE}"
     if [[ "${ARCH}" == all || "${DEFAULT_INSTALL_DIR}" == 1 ]]; then
       PREFIX="${INSTALL_DIR}/linux-${TARGET_ARCH}"
     fi
