@@ -71,6 +71,7 @@ if [[ "${PLATFORM}" == Darwin ]]; then
     *) echo "Expected native, silicon, intel, or all as the platform." >&2; exit 1 ;;
   esac
 elif [[ "${PLATFORM}" == Linux ]]; then
+  source "${SCRIPT_DIR}/scripts/linux-arm64-toolchain.sh"
   case "${ARCH}" in
     native)
       case "${VIBRANCE_LINUX_ARCH:-$(uname -m)}" in
@@ -123,7 +124,8 @@ for TARGET_ARCH in "${ARCHITECTURES[@]}"; do (
     if [[ "${ARCH}" == all && "${TARGET_ARCH}" == "${LINUX_HOST_ARCH}" ]]; then
       unset CMAKE_TOOLCHAIN_FILE
     fi
-    CONFIGURE_ARGS+=("-DVIBRANCE_EXPECTED_LINUX_PLATFORM=linux-${TARGET_ARCH}")
+    vibrance_select_arm64_toolchain "${TARGET_ARCH}" "${TARGET_DIR}"
+    CONFIGURE_ARGS+=("-DVIBRANCE_EXPECTED_LINUX_PLATFORM=linux-${TARGET_ARCH}" "${linux_cross_args[@]}")
   fi
   echo "Building vibrance-engine ${BUILD_TYPE} (${TARGET_ARCH})"
   echo "Installing vibrance-engine SDK to: ${PREFIX}"

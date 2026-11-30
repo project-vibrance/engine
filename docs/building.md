@@ -164,20 +164,27 @@ set(ENV{PKG_CONFIG_LIBDIR} "${CMAKE_SYSROOT}/usr/lib/pkgconfig:${CMAKE_SYSROOT}/
 set(ENV{PKG_CONFIG_PATH} "")
 ```
 
-If a source dependency is outside the sysroot, set its include and source paths
-explicitly when necessary. For SoLoud, use `SOLOUD_INCLUDE_DIR` and
-`SOLOUD_SOURCE_DIR` in `.env.cmake`.
+Set the paths to source dependencies in `.env.cmake`. For example, set
+`SOLOUD_PATH` to the SoLoud checkout used for both architectures.
 
 Build both SDKs from the engine checkout. The native build uses the host
-compiler, and the ARM64 build uses the selected toolchain.
+compiler, and the ARM64 build uses the selected toolchain. On a fresh ARM64
+build tree, the script discovers `~/dev/vibrance-arm64/toolchain.cmake` on an
+x86-64 host. If the directory is absent, it can unpack a compatible kit from
+`~/vibrance-arm64.tar.gz`. Use `VIBRANCE_ARM64_TOOLCHAIN_ROOT` or
+`VIBRANCE_ARM64_TOOLCHAIN_ARCHIVE` to select another location.
+
+With a saved kit, run `./unixBuild.sh Release all`. To select a custom
+toolchain for the first configure, supply its path explicitly.
 
 ```sh
 CMAKE_TOOLCHAIN_FILE=/path/to/arm64-toolchain.cmake ./unixBuild.sh Release all
 ```
 
 CMake saves the toolchain path in `build/aarch64/Release/CMakeCache.txt`.
-Subsequent builds can use `./unixBuild.sh Release all`. Use a fresh ARM64
-build directory when changing toolchains.
+Subsequent builds reuse a valid cache. When a replacement toolchain is
+available, the script moves an incompatible build tree aside before
+configuring a fresh one.
 
 For an ARM64-only build on x86-64, set `VIBRANCE_LINUX_ARCH=aarch64`, supply the
 same toolchain file and run `./unixBuild.sh Release`. For a custom SDK base,

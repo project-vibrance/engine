@@ -135,6 +135,9 @@ install(DIRECTORY "${PROJECT_SOURCE_DIR}/docs/"
     DESTINATION "${CMAKE_INSTALL_DATADIR}/vibrance_engine/docs"
     FILES_MATCHING PATTERN "*.md")
 if(UNIX AND NOT APPLE)
+    install(FILES "${PROJECT_SOURCE_DIR}/scripts/linux-arm64-toolchain.sh"
+        "${PROJECT_SOURCE_DIR}/scripts/linux-arm64-sdk.cmake"
+        DESTINATION "${CMAKE_INSTALL_DATADIR}/vibrance_engine/tools")
     install(FILES "${PROJECT_SOURCE_DIR}/patches/vibrance-kwin-liquid-glass-6.8.patch"
         DESTINATION "${CMAKE_INSTALL_DATADIR}/vibrance_engine/patches")
     install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/protocols/vibrance-liquid-glass-v1.xml"

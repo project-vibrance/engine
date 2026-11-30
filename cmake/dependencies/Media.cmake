@@ -71,11 +71,12 @@ endif()
 
 set(SOLOUD_FOUND OFF)
 if(DEFINED SOLOUD_PATH)
-    find_path(SOLOUD_INCLUDE_DIR NAMES soloud.h HINTS "${SOLOUD_PATH}/include" "${SOLOUD_PATH}" NO_DEFAULT_PATH)
+    find_path(SOLOUD_INCLUDE_DIR NAMES soloud.h HINTS "${SOLOUD_PATH}/include" "${SOLOUD_PATH}"
+        NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH)
     find_path(SOLOUD_SOURCE_DIR
         NAMES core/soloud.cpp audiosource/wav/soloud_wav.cpp backend/miniaudio/soloud_miniaudio.cpp
         HINTS "${SOLOUD_PATH}/src"
-        NO_DEFAULT_PATH)
+        NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH)
 else()
     find_path(SOLOUD_INCLUDE_DIR NAMES soloud.h)
     find_path(SOLOUD_SOURCE_DIR NAMES core/soloud.cpp audiosource/wav/soloud_wav.cpp backend/miniaudio/soloud_miniaudio.cpp)

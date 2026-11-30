@@ -1,6 +1,11 @@
 # Copyright 2026 59xa
 # SPDX-License-Identifier: Apache-2.0
 
+if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_HOST_SYSTEM_PROCESSOR STREQUAL "x86_64")
+    add_test(NAME vibrance_linux_arm64_toolchain
+        COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/linux_arm64_toolchain_tests.sh")
+endif()
+
 add_executable(vibrance_notification_record_cache_tests notification_record_cache_tests.cpp)
 target_compile_features(vibrance_notification_record_cache_tests PRIVATE cxx_std_20)
 target_include_directories(vibrance_notification_record_cache_tests PRIVATE ../include)
