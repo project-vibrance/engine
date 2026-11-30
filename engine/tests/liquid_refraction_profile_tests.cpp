@@ -18,6 +18,13 @@ int main()
             strength, nx, ny, x, y, width, height, result[0], result[1]);
         return result;
     };
+    for (const float radius : { 0.0f, 1.0f, 6.0f, 18.0f, 40.0f })
+    {
+        const float face = vibrance::glass::glass_rim_diffusion(radius, 0.0f);
+        const float rim = vibrance::glass::glass_rim_diffusion(radius, 1.0f);
+        expect(radius == 0.0f ? face == 0.0f && rim == 0.0f : rim < face * 0.25f,
+            "The lens must retain detail at the rim and preserve zero blur across the entire surface");
+    }
     for (const float size : { 12.0f, 24.0f, 48.0f, 80.0f, 160.0f, 300.0f, 640.0f })
     for (const float aspect : { 1.0f, 2.0f, 4.0f })
     for (const float strength : { 0.0f, 8.0f, 56.0f, 112.0f, 176.0f })

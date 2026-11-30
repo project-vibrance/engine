@@ -638,6 +638,22 @@ inline void ui_update_drop_target_visual(Renderer2DScene& scene, entt::entity en
     scene.mark_dirty(entity);
 }
 
+inline float ui_slider_visual_thumb_position(float trackWidth, float restingWidth, float visibleWidth, float value)
+{
+    const float restingInset = ui_slider_thumb_inset(trackWidth, restingWidth);
+    const float visibleInset = ui_slider_thumb_inset(trackWidth, visibleWidth);
+    const float position = ui_slider_thumb_position(trackWidth, restingWidth, value);
+    const float halfTravel = trackWidth * 0.5f - restingInset;
+    const float blendLength = std::min(std::max(restingInset, visibleInset), halfTravel);
+    if (blendLength <= 0.0f) return ui_slider_thumb_position(trackWidth, visibleWidth, value);
+
+    const float fromCentre = position - trackWidth * 0.5f;
+    const float fromEndpoint = halfTravel - std::abs(fromCentre);
+    const float amount = std::clamp(1.0f - fromEndpoint / blendLength, 0.0f, 1.0f);
+    const float shift = (visibleInset - restingInset) * amount;
+    return position + (fromCentre <= 0.0f ? shift : -shift);
+}
+
 inline void ui_update_slider_visual_impl(
     Renderer2DScene& scene,
     const Renderer2DFontAtlas* fontAtlas,
@@ -658,6 +674,8 @@ inline void ui_update_slider_visual_impl(
     DisabledVisualComponent* disabledVisual = registry.try_get<DisabledVisualComponent>(entity);
     const bool dimWhen = disabledVisual ? disabledVisual->dimWhenDisabled : slider->dimWhenDisabled;
     const float normalized = ui_slider_visual_normalized_value(*slider);
+    const bool atMaximum = ui_slider_at_maximum(*slider);
+    if (!atMaximum) slider->endFillProgress = 0.0f;
     const float expansion = std::clamp(slider->hoverExpansion, 0.0f, 1.0f);
     const float desiredTrackHeight = glm::mix(
         slider->trackHeight,
@@ -752,6 +770,13 @@ inline void ui_update_slider_visual_impl(
     const glm::vec4 rect = ui_entity_framebuffer_rect(registry, entity);
     const glm::vec2 minPos = glm::vec2(rect.x, rect.y);
     const glm::vec2 size = glm::vec2(rect.z, rect.w);
+    desiredThumbSize.x = std::min(desiredThumbSize.x, size.x);
+    const bool visibleThumb = ui_slider_has_visible_thumb(registry, *slider);
+    const float restingWidth = ui_slider_resting_thumb_width(*slider, visibleThumb);
+    const float visibleWidth = visibleThumb ?
+        std::max(desiredThumbSize.x, slider->insetThumb ? desiredTrackHeight : 0.0f) :
+        restingWidth;
+    const float thumbPosition = ui_slider_visual_thumb_position(size.x, restingWidth, visibleWidth, normalized);
 
     if (slider->fillEntity != entt::null && registry.valid(slider->fillEntity))
     {
@@ -759,17 +784,10 @@ inline void ui_update_slider_visual_impl(
         Layout2DComponent* fillLayout = registry.try_get<Layout2DComponent>(slider->fillEntity);
         if (ShapeComponent* trackShape = registry.try_get<ShapeComponent>(entity))
         {
-            const auto* thumbPaint = registry.try_get<ShapeStyleComponent>(slider->thumbEntity);
-            const auto* thumbGlass = registry.try_get<LiquidGlassComponent>(slider->thumbEntity);
-            const bool visibleThumb = thumbPaint &&
-                thumbPaint->opacity > 0.001f &&
-                (std::max(thumbPaint->color0.a, thumbPaint->color1.a) > 0.001f ||
-                 (thumbGlass && thumbGlass->material == GlassMaterial::eLiquid));
-
-
-            const float desiredWidth = visibleThumb ?
-                ui_slider_thumb_position(trackShape->size.x, ui_slider_thumb_reserved_width(*slider), normalized) :
-                trackShape->size.x * normalized;
+            const float insetWidth = visibleThumb ? thumbPosition : trackShape->size.x * normalized;
+            const float desiredWidth = atMaximum && normalized >= 1.0f ?
+                glm::mix(insetWidth, trackShape->size.x, glm::smoothstep(0.0f, 1.0f, slider->endFillProgress)) :
+                insetWidth;
             if (fillShape)
             {
                 fillShape->size.x = desiredWidth;
@@ -791,9 +809,6 @@ inline void ui_update_slider_visual_impl(
 
     if (slider->thumbEntity != entt::null && registry.valid(slider->thumbEntity))
     {
-        desiredThumbSize.x = std::min(desiredThumbSize.x, size.x);
-        const float thumbPosition = ui_slider_thumb_position(size.x,
-            ui_slider_thumb_reserved_width(*slider), normalized);
         resize_shape(slider->thumbEntity, desiredThumbSize);
         if (Layout2DComponent* thumbLayout = registry.try_get<Layout2DComponent>(slider->thumbEntity))
         {
@@ -803,7 +818,8 @@ inline void ui_update_slider_visual_impl(
         }
         else if (Transform2DComponent* thumbTransform = registry.try_get<Transform2DComponent>(slider->thumbEntity))
         {
-            thumbTransform->position.x = minPos.x + thumbPosition;
+            thumbTransform->position.x = minPos.x +
+                (ui_layout_is_rtl(registry, entity) ? size.x - thumbPosition : thumbPosition);
             thumbTransform->position.y = minPos.y + size.y * 0.5f;
             scene.mark_dirty(slider->thumbEntity);
         }
@@ -873,6 +889,12 @@ inline void ui_update_slider_smoothing(
             slider.visualValue = target;
         }
 
+        const float previousEndFill = slider.endFillProgress;
+        if (!ui_slider_at_maximum(slider))
+            slider.endFillProgress = 0.0f;
+        else if (slider.visualValue >= slider.maxValue)
+            slider.endFillProgress = std::min(1.0f, previousEndFill + deltaSeconds / 0.15f);
+
         const float previousExpansion = slider.hoverExpansion;
         const float previousThumbScale = slider.liquidThumbScale;
         const float previousStretch = slider.liquidDrag.stretch;
@@ -900,7 +922,8 @@ inline void ui_update_slider_smoothing(
             slider.hoverExpansion = expansionTarget;
         }
 
-        if (std::abs(slider.visualValue - previous) > 0.00001f ||
+        if (slider.endFillProgress != previousEndFill ||
+            std::abs(slider.visualValue - previous) > 0.00001f ||
             std::abs(slider.hoverExpansion - previousExpansion) > 0.0001f ||
             std::abs(slider.liquidThumbScale - previousThumbScale) > 0.00001f ||
             std::abs(slider.liquidDrag.stretch - previousStretch) > 0.00001f)

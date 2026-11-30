@@ -86,8 +86,35 @@ inline glm::vec2 ui_switch_target_offset(const UiSwitchControlComponent& control
     return control.checked ? control.onOffset : control.offOffset;
 }
 
+inline void ui_update_switch_track_visual(Renderer2DScene& scene, entt::entity entity,
+    const UiSwitchControlComponent& control)
+{
+    auto* visual = scene.registry().try_get<ButtonVisualComponent>(entity);
+    if (!visual) return;
+
+    const float travel = control.onOffset.x - control.offOffset.x;
+    const float position = (control.dragging || control.animating) && travel > 0.0f ?
+        std::clamp((control.currentOffset.x - control.offOffset.x) / travel, 0.0f, 1.0f) :
+        (control.checked ? 1.0f : 0.0f);
+    const auto blend = [position](const ShapeStyleComponent& off, const ShapeStyleComponent& on) {
+        if (position <= 0.0f) return off;
+        if (position >= 1.0f) return on;
+        auto paint = off;
+        paint.color0 = glm::mix(off.color0, on.color0, position);
+        paint.color1 = glm::mix(off.color1, on.color1, position);
+        paint.outlineColor = glm::mix(off.outlineColor, on.outlineColor, position);
+        return paint;
+    };
+    visual->idle = blend(control.offIdle, control.onIdle);
+    visual->hovered = blend(control.offHovered, control.onHovered);
+    visual->pressed = control.dragging && control.dragMoved ? visual->idle :
+        blend(control.offPressed, control.onPressed);
+    ui_update_button_visual(scene, entity);
+}
+
 inline void ui_apply_switch_knob_offset(
     Renderer2DScene& scene,
+    entt::entity entity,
     UiSwitchControlComponent& control,
     glm::vec2 offset)
 {
@@ -110,6 +137,8 @@ inline void ui_apply_switch_knob_offset(
     }
     control.currentOffset = offset;
     scene.mark_dirty(control.knob);
+    if (control.dragging || control.animating)
+        ui_update_switch_track_visual(scene, entity, control);
 }
 
 inline void ui_start_switch_knob_animation(Renderer2DScene& scene, entt::entity entity)
@@ -135,8 +164,8 @@ inline void ui_start_switch_knob_animation(Renderer2DScene& scene, entt::entity 
     {
         control->animating = false;
         control->animationPendingStart = false;
-        ui_apply_switch_knob_offset(scene, *control, targetOffset);
-        scene.mark_dirty(entity);
+        ui_apply_switch_knob_offset(scene, entity, *control, targetOffset);
+        ui_update_switch_track_visual(scene, entity, *control);
         return;
     }
 
@@ -168,7 +197,7 @@ inline void ui_update_switch_geometry(Renderer2DScene& scene, entt::entity entit
         shape->size = size;
         shape->set_corner_radius(std::min(size.x, size.y) * 0.5f);
         if (auto* layout = registry.try_get<Layout2DComponent>(control.knob)) layout->size = size;
-        ui_apply_switch_knob_offset(scene, control, control.currentOffset);
+        ui_apply_switch_knob_offset(scene, entity, control, control.currentOffset);
         ui_mark_direct_manipulation_dirty(scene, control.knob);
     }
     const auto* gesture = registry.try_get<StretchDynamicsComponent>(entity);
@@ -193,22 +222,18 @@ inline void ui_update_switch_visual(Renderer2DScene& scene, entt::entity entity)
 {
     entt::registry& registry = scene.registry();
     UiSwitchControlComponent* control = registry.try_get<UiSwitchControlComponent>(entity);
-    ButtonVisualComponent* visual = registry.try_get<ButtonVisualComponent>(entity);
-    if (!control || !visual)
+    if (!control)
     {
         return;
     }
 
-    visual->idle = control->checked ? control->onIdle : control->offIdle;
-    visual->hovered = control->checked ? control->onHovered : control->offHovered;
-    visual->pressed = control->checked ? control->onPressed : control->offPressed;
-    ui_update_button_visual(scene, entity);
+    ui_update_switch_track_visual(scene, entity, *control);
 
     if (control->knob != entt::null && registry.valid(control->knob))
     {
         if (!control->animating && !control->dragging)
         {
-            ui_apply_switch_knob_offset(scene, *control, ui_switch_target_offset(*control));
+            ui_apply_switch_knob_offset(scene, entity, *control, ui_switch_target_offset(*control));
         }
         scene.mark_dirty(control->knob);
     }
@@ -262,13 +287,14 @@ inline void ui_update_switch_animations(Renderer2DScene& scene, double currentTi
             std::clamp((currentTimeSeconds - control.animationStartSeconds) / static_cast<double>(duration), 0.0, 1.0));
         const float eased = ui_control_ease_out(progress);
         const glm::vec2 offset = glm::mix(control.animationStartOffset, control.animationTargetOffset, eased);
-        ui_apply_switch_knob_offset(scene, control, offset);
+        ui_apply_switch_knob_offset(scene, entity, control, offset);
 
         if (progress >= 1.0f)
         {
             control.animating = false;
             control.animationPendingStart = false;
-            ui_apply_switch_knob_offset(scene, control, ui_switch_target_offset(control));
+            ui_apply_switch_knob_offset(scene, entity, control, ui_switch_target_offset(control));
+            ui_update_switch_track_visual(scene, entity, control);
         }
         else
         {
@@ -288,7 +314,7 @@ inline void ui_finish_switch_drag(Renderer2DScene& scene, entt::entity entity, g
     if (!control || !control->dragging) return;
     const float displacement = point.x - control->dragPressPoint.x;
     control->dragMoved = control->dragMoved || std::abs(displacement) > 2.0f;
-    ui_apply_switch_knob_offset(scene, *control, {
+    ui_apply_switch_knob_offset(scene, entity, *control, {
         std::clamp(control->dragStartOffset.x + displacement, control->offOffset.x, control->onOffset.x),
         control->currentOffset.y });
     control->dragging = false;
@@ -333,7 +359,7 @@ inline void ui_update_switch_drag(Renderer2DScene& scene, UiInputState& state,
 
     const float displacement = point.x - control->dragPressPoint.x;
     control->dragMoved = control->dragMoved || std::abs(displacement) > 2.0f;
-    ui_apply_switch_knob_offset(scene, *control, {
+    ui_apply_switch_knob_offset(scene, entity, *control, {
         std::clamp(control->dragStartOffset.x + displacement, control->offOffset.x, control->onOffset.x),
         control->currentOffset.y });
 }
@@ -460,7 +486,7 @@ inline UiControlHandle ui_create_switch(
         captured.dragMoved = captured.dragMoved || std::abs(event.displacement.x) > 2.0f;
         const float offset = std::clamp(captured.dragStartOffset.x + event.displacement.x,
             captured.offOffset.x, captured.onOffset.x);
-        ui_apply_switch_knob_offset(*scenePtr, captured, { offset, captured.currentOffset.y });
+        ui_apply_switch_knob_offset(*scenePtr, entity, captured, { offset, captured.currentOffset.y });
     };
     gesture.onRelease = [scenePtr = &scene, entity = handle.root](const StretchDynamicsEvent& event) {
         ui_finish_switch_drag(*scenePtr, entity, event.framebufferPosition);

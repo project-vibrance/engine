@@ -90,12 +90,17 @@ inline UiControlHandle ui_create_slider(
     const float thumbExpansionReserve = visibleThumb ? 1.52f : 1.32f;
     const float reservedThumbWidth = options.insetThumb ? trackHeight :
         std::max(thumbSize.x * thumbExpansionReserve, hoveredThumbSize.x);
-    const float initialNormalized = options.maxValue > options.minValue ?
-        std::clamp((options.value - options.minValue) / (options.maxValue - options.minValue), 0.0f, 1.0f) :
+    const float layoutThumbWidth = visibleThumb ?
+        std::max(thumbSize.x, options.insetThumb ? trackHeight : 0.0f) : reservedThumbWidth;
+    const float minValue = std::min(options.minValue, options.maxValue);
+    const float maxValue = std::max(options.minValue, options.maxValue);
+    const float initialNormalized = maxValue > minValue ?
+        std::clamp((options.value - minValue) / (maxValue - minValue), 0.0f, 1.0f) :
         0.0f;
     const bool flatFill = options.fillStyle == UiSliderFillStyle::eFlatFillClippedByTrack;
-    const float initialFillWidth = visibleThumb ?
-        ui_slider_thumb_position(size.x, reservedThumbWidth, initialNormalized) :
+    const float initialThumbPosition = ui_slider_thumb_position(size.x, layoutThumbWidth, initialNormalized);
+    const float initialFillWidth = visibleThumb && initialNormalized < 1.0f ?
+        initialThumbPosition :
         std::max(size.x * initialNormalized, 0.0f);
 
     handle.root = scene.create_shape(
@@ -164,8 +169,7 @@ inline UiControlHandle ui_create_slider(
         handle.root,
         { 0.0f, 0.5f },
         { 0.5f, 0.5f },
-        scaled_offset(ui_slider_thumb_position(size.x,
-            reservedThumbWidth, initialNormalized), 0.0f, ui.scale()),
+        scaled_offset(initialThumbPosition, 0.0f, ui.scale()),
         scaled_size(thumbSize.x, thumbSize.y, ui.scale()));
         
     if (options.renderThumbShadow)
@@ -185,10 +189,11 @@ inline UiControlHandle ui_create_slider(
     slider.thumbEntity = handle.knob;
     slider.enabled = options.enabled;
     slider.dimWhenDisabled = options.dimWhenDisabled;
-    slider.minValue = std::min(options.minValue, options.maxValue);
-    slider.maxValue = std::max(options.minValue, options.maxValue);
+    slider.minValue = minValue;
+    slider.maxValue = maxValue;
     slider.value = std::clamp(options.value, slider.minValue, slider.maxValue);
     slider.visualValue = slider.value;
+    slider.endFillProgress = initialNormalized >= 1.0f ? 1.0f : 0.0f;
     slider.step = std::max(options.step, 0.0f);
     const float rawSnapPercentage = options.snapPercentage > 1.0f ?
         options.snapPercentage / 100.0f :

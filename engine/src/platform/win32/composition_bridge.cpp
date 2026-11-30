@@ -3154,7 +3154,6 @@ private:
         const float top = region.viewportRect[1], bottom = top + region.viewportRect[3];
         const auto opacity = [&](float y) {
             if (!enabled) return 1.0f;
-            if (y < top || y >= bottom) return 0.0f;
             const auto smooth = [](float distance, float extent) {
                 if (extent <= 0.0f) return 1.0f;
                 const float t = std::clamp(distance / extent, 0.0f, 1.0f);

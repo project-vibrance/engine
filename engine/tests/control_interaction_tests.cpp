@@ -367,7 +367,7 @@ int main()
                 ui_update_liquid_controls(scene, true, optics, desktop);
                 const auto& glass = registry.get<LiquidGlassComponent>(slider.thumbEntity);
                 const auto& paint = registry.get<ShapeStyleComponent>(slider.thumbEntity);
-                passed &= expect(glass.blur == 0.0f && glass.preserveBackdropColour &&
+                passed &= expect(glass.blur == 0.0f && glass.preserveBackdropColour && glass.compactLens && glass.sliderLens &&
                     paint.color0.a == 0.0f && paint.color1.a == 0.0f &&
                     paint.outlineWidth == 0.0f,
                     "Slider thumbs must use clear glass independently of panel tint, diffusion and resting colour");
@@ -386,7 +386,8 @@ int main()
                 const auto neutralLens = [&](const auto& batches) {
                     return std::any_of(batches.begin(), batches.end(), [&](const auto& batch) {
                         return batch.entity == slider.thumbEntity &&
-                            (batch.flags & eRenderer2DStyleLiquidPreserveBackdropColour) != 0u;
+                            (batch.flags & eRenderer2DStyleLiquidPreserveBackdropColour) != 0u &&
+                            (batch.flags & eRenderer2DStyleLiquidSliderLens) != 0u;
                     });
                 };
                 passed &= expect((neutralLens(plan.blurs) || neutralLens(plan.cachedBlurs)) &&
@@ -396,9 +397,10 @@ int main()
                 const auto track = ui_entity_framebuffer_rect(registry, handle.root);
                 const auto thumb = ui_entity_framebuffer_rect(registry, slider.thumbEntity);
                 const auto fill = ui_entity_framebuffer_rect(registry, slider.fillEntity);
-                passed &= expect(thumb.x >= track.x - 0.01f && thumb.x + thumb.z <= track.x + track.z + 0.01f &&
+                const float gap = value == 0.0f ? thumb.x - track.x : track.x + track.z - thumb.x - thumb.z;
+                passed &= expect(std::abs(gap) < 0.01f &&
                     std::abs(fill.x + fill.z - thumb.x - thumb.z * 0.5f) < 0.01f,
-                    "A clear, stretched thumb must stay inside both endpoints and retain the inset fill beneath its centre");
+                    "A clear, stretched thumb must sit flush at either endpoint and retain the fill beneath its centre");
             }
             auto resting = make_solid_style("#22CC88FF", "#FFFFFFFF", 2.0f);
             ui_set_liquid_thumb_resting_style(scene, slider.thumbEntity, resting);
@@ -1104,6 +1106,10 @@ int main()
             UiAlignment::eTopLeft, { 20.0f, 50.0f }, { 500.0f, 7.0f }, 2, 0u, sliderOptions);
         auto& sliderRegistry = sliderScene.registry();
         auto& slider = sliderRegistry.get<SliderInputComponent>(sliderHandle.root);
+        sliderScene.build_render_plan(0.0, 0u);
+        passed &= expect(std::abs(ui_entity_framebuffer_rect(sliderRegistry, sliderHandle.knob).x -
+            ui_entity_framebuffer_rect(sliderRegistry, sliderHandle.root).x) < 0.02f,
+            "A slider that starts at zero must lay its thumb flush with the track immediately");
         for (float expansion : { 0.0f, 0.5f, 1.0f })
         {
             slider.hoverExpansion = expansion;
@@ -1118,23 +1124,44 @@ int main()
                 passed &= expect(thumb.x >= track.x - 0.01f &&
                     thumb.x + thumb.z <= track.x + track.z + 0.01f,
                     "slider thumb must remain inside both track ends at every hover size and DPI");
+                if (value == 0.0f || value == 100.0f)
+                {
+                    const float gap = value == 0.0f ? thumb.x - track.x : track.x + track.z - thumb.x - thumb.z;
+                    passed &= expect(std::abs(gap) < 0.02f, "Slider endpoints must use the visible thumb width");
+                }
                 const auto fill = ui_entity_framebuffer_rect(sliderRegistry, sliderHandle.indicator);
                 passed &= expect(std::abs(fill.x + fill.z - thumb.x - thumb.z * 0.5f) < 0.02f,
                     "the slider fill must reach its thumb centre even at the left endpoint and low values");
             }
         }
         const auto track = ui_entity_framebuffer_rect(sliderRegistry, sliderHandle.root);
-        const float inset = ui_slider_thumb_inset(track.z, ui_slider_thumb_reserved_width(slider));
+        const float inset = ui_slider_thumb_inset(track.z, slider.thumbSize.x);
         ui_set_slider_value_from_point(sliderScene, sliderHandle.root,
             { track.x + inset, track.y });
         passed &= expect(slider.value == 0.0f, "left thumb endpoint must select the minimum");
         ui_set_slider_value_from_point(sliderScene, sliderHandle.root,
             { track.x + track.z - inset, track.y });
         passed &= expect(slider.value == 100.0f, "right thumb endpoint must select the maximum");
+        const auto fill_width = [&] {
+            return sliderRegistry.get<ShapeComponent>(slider.fillEntity).size.x;
+        };
+        ui_update_slider_smoothing(sliderScene, fontAtlas, 1.0);
+        const float initialWidth = fill_width();
+        ui_update_slider_smoothing(sliderScene, fontAtlas, 1.05);
+        passed &= expect(fill_width() > initialWidth && fill_width() < track.z,
+            "At maximum the unfilled tail must animate beyond the thumb without jumping to the end");
+        for (int frame = 2; frame <= 5; ++frame)
+            ui_update_slider_smoothing(sliderScene, fontAtlas, 1.0 + frame * 0.05);
+        passed &= expect(std::abs(fill_width() - track.z) < 0.01f,
+            "The completion animation must fill the full track");
         ui_set_slider_value_from_point(sliderScene, sliderHandle.root,
             { track.x + inset + (track.z - 2.0f * inset) * 0.25f, track.y });
         passed &= expect(std::abs(slider.value - 25.0f) < 0.01f,
             "slider hit mapping must use the thumb travel range");
+        ui_update_slider_visual(sliderScene, fontAtlas, sliderHandle.root);
+        passed &= expect(slider.endFillProgress == 0.0f &&
+            std::abs(fill_width() - (inset + (track.z - 2.0f * inset) * 0.25f)) < 0.01f,
+            "Leaving maximum must immediately remove the tail fill");
         const auto groupEntity = sliderScene.create_shape({}, { 600.0f * dpi, 200.0f * dpi },
             make_solid_style("#00000000"));
         sliderRegistry.emplace_or_replace<Parent2DComponent>(sliderHandle.root, groupEntity);
@@ -1159,6 +1186,14 @@ int main()
                     "Slider input must follow its visually scaled menu, including thumb travel and translation");
             }
         }
+        const auto visibleTrack = ui_entity_visual_framebuffer_rect(sliderRegistry, sliderHandle.root);
+        slider.step = 3.0f;
+        ui_set_slider_value_from_point(sliderScene, sliderHandle.root, { visibleTrack.x + visibleTrack.z, visibleTrack.y });
+        passed &= expect(slider.value == 100.0f, "Absolute snapping must allow the exact maximum");
+        slider.normalisedStep = 0.3f;
+        slider.value = 50.0f;
+        ui_set_slider_value_from_point(sliderScene, sliderHandle.root, { visibleTrack.x + visibleTrack.z, visibleTrack.y });
+        passed &= expect(slider.value == 100.0f, "Percentage snapping must allow the exact maximum");
     }
 
     for (float dpi : { 1.0f, 1.5f, 2.0f })
@@ -1286,8 +1321,9 @@ int main()
             glassScene.build_render_plan(2.0, 0u);
             const auto track = ui_entity_framebuffer_rect(glassRegistry, sliderHandle.root);
             const auto thumb = ui_entity_framebuffer_rect(glassRegistry, slider.thumbEntity);
-            passed &= expect(thumb.x >= track.x - 0.01f && thumb.x + thumb.z <= track.x + track.z + 0.01f,
-                "a bouncing glass thumb must stay inside both slider endpoints");
+            const float gap = value == 0.0f ? thumb.x - track.x : track.x + track.z - thumb.x - thumb.z;
+            passed &= expect(std::abs(gap) < 0.01f,
+                "a bouncing glass thumb must remain flush with the selected endpoint");
             const auto fill = ui_entity_framebuffer_rect(glassRegistry, slider.fillEntity);
             passed &= expect(std::abs(fill.x + fill.z - (thumb.x + thumb.z * 0.5f)) < 0.01f,
                 "a native thumb's transparent Metal paint must not change the slider fill's inset travel");
@@ -1334,6 +1370,21 @@ int main()
             { 20.0f, 20.0f }, { 260.0f, 30.0f }, 2, 0u);
         const auto nav = ui_create_nav_cluster(ui, fontAtlas, ui.root(), UiAlignment::eTopLeft,
             { 20.0f, 70.0f }, { 90.0f, 32.0f }, 2, 0u);
+        auto& navInput = registry.get<ButtonInputComponent>(nav.label);
+        const auto& navVisual = registry.get<ButtonVisualComponent>(nav.label);
+        navInput.hovered = true;
+        ui_update_button_visual(controlsScene, nav.label);
+        navInput.onHoverChanged(true);
+        passed &= expect(navVisual.hovered.color0.a > navVisual.idle.color0.a &&
+            registry.get<ShapeStyleComponent>(nav.label).color0 == navVisual.hovered.color0 &&
+            registry.get<ShapeStyleComponent>(nav.indicator).opacity == 0.0f,
+            "Enabled navigation buttons must show a hover highlight and fade their divider");
+        navInput.hovered = false;
+        ui_update_button_visual(controlsScene, nav.label);
+        navInput.onHoverChanged(false);
+        passed &= expect(registry.get<ShapeStyleComponent>(nav.label).color0 == navVisual.idle.color0 &&
+            registry.get<ShapeStyleComponent>(nav.indicator).opacity == 1.0f,
+            "Moving off navigation buttons must restore their resting paint and divider");
         const auto originalSearch = registry.get<TextInputVisualComponent>(search.root);
         for (auto entity : { search.root, nav.root })
         {
@@ -1700,6 +1751,13 @@ int main()
                 "an expanded switch thumb must keep a full pill radius rather than rounded rectangle corners");
             passed &= expect(switchRegistry.get<ScrollInputComponent>(switchRoot).offset == 0.0f,
                 "dragging a switch must not start a competing viewport scroll");
+            const bool checked = control.checked;
+            const float halfway = (control.onOffset.x - control.offOffset.x) * (checked ? -0.5f : 0.5f);
+            ui_update_switch_drag(switchScene, gestureState, true, true, point + glm::vec2(halfway, 0.0f));
+            const auto& trackPaint = switchRegistry.get<ShapeStyleComponent>(toggle.root);
+            passed &= expect(control.checked == checked &&
+                glm::length(trackPaint.color0 - glm::mix(control.offIdle.color0, control.onIdle.color0, 0.5f)) < 0.001f,
+                "Dragging in either direction must fade the track with the thumb before committing the value");
             const glm::vec2 end = point + glm::vec2(displacement, 0.0f);
             ui_update_switch_drag(switchScene, gestureState, true, true, end);
             ui_update_stretch_dynamics_drag(switchScene, gestureState, true, true, end);

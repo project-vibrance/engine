@@ -449,6 +449,28 @@ int main(int argc, char** argv)
 {
     try
     {
+        for (const float factor : { 0.75f, 1.0f, 1.50f, 2.0f })
+        {
+            Renderer2DScene scene;
+            LayoutScale scale;
+            scale.factor = glm::vec2(factor);
+            UiBuilder ui(scene, scale);
+            const auto panel = scene.create_shape({}, scaled_size(480.0f, 320.0f, scale));
+            ui.set_shape(panel, 24.0f);
+            auto sidebar = UiPanelBackgroundLayer::fixed_left(make_solid_style("#FFFFFFFF"), 160.0f);
+            SystemBackdropRegion blur;
+            blur.material = GlassMaterial::eSystemGlass;
+            blur.shape = SystemBackdropShape::eSquircle;
+            blur.deriveShapeFromEntity = false;
+            blur.topLeftRadius = blur.bottomLeftRadius = 24.0f;
+            sidebar.systemBackdrop = blur;
+            const auto background = ui_create_panel_background_layer(ui, panel, sidebar, -4, 0u);
+            const auto& mask = scene.registry().get<SystemBackdropComponent>(background).region;
+            const float corner = scene.registry().get<ShapeComponent>(panel).cornerRadius;
+            require(mask.topLeftRadius == corner && mask.bottomLeftRadius == corner &&
+                mask.topRightRadius == 0.0f && mask.bottomRightRadius == 0.0f,
+                "The sidebar blur must scale with the panel contour and retain its square inner edge");
+        }
         const GlfwPanelWindowTemplateOptions defaults;
         require(defaults.panelInset == glm::vec4(20.0f) && defaults.panelShadow &&
             defaults.panelShadow->blurRadius == 18.0f && defaults.fontWeight == 450 &&

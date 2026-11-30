@@ -86,9 +86,18 @@ int main()
         ui_set_slider_value_from_point(scene, slider.root, { sliderRect.x, sliderRect.y });
         expect(close(registry.get<SliderInputComponent>(slider.root).value, 100),
             "RTL slider maximum must be at the left pointer endpoint");
+        ui_update_slider_geometry(scene, slider.root);
+        scene.build_render_plan(0, 0);
+        expect(close(ui_entity_framebuffer_rect(registry, slider.knob).x, sliderRect.x),
+            "RTL slider maximum must place the visible thumb flush with the left track edge");
         ui_set_slider_value_from_point(scene, slider.root, { sliderRect.x + sliderRect.z, sliderRect.y });
         expect(close(registry.get<SliderInputComponent>(slider.root).value, 0),
             "RTL slider minimum must be at the right pointer endpoint");
+        ui_update_slider_geometry(scene, slider.root);
+        scene.build_render_plan(0, 0);
+        const auto minimumThumb = ui_entity_framebuffer_rect(registry, slider.knob);
+        expect(close(minimumThumb.x + minimumThumb.z, sliderRect.x + sliderRect.z),
+            "RTL slider minimum must place the visible thumb flush with the right track edge");
 
         const Renderer2DFontAtlas atlas;
         const auto search = ui_create_search_field(ui, atlas, root, UiAlignment::eTopLeft,

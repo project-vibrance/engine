@@ -225,17 +225,16 @@ float2 surface_normal(float2 pixelPosition)
     return normal * rsqrt(max(dot(normal, normal), 0.0001));
 }
 
-float3 sample_glass(float2 uv, float2 normal, float footprint)
+float3 sample_glass(float2 uv, float2 normal, float footprint, float diffusion)
 {
     float3 result = 0.0;
 
 
-    [branch] if (blurRadius <= 0.0 || (refractionStrength == 0.0 && blurRadius <= 0.5))
+    [branch] if (diffusion <= 0.0)
         result = sharpBackdrop.SampleLevel(backdropSampler, uv, 0.0).rgb;
     else
     {
         float3 wide = blurredBackdrop.SampleLevel(backdropSampler, uv, 0.0).rgb;
-        float diffusion = smoothstep(0.5, 18.0, blurRadius);
         result = wide;
         [branch] if (diffusion < 0.999)
         {
@@ -246,7 +245,7 @@ float3 sample_glass(float2 uv, float2 normal, float footprint)
                 sharpBackdrop.SampleLevel(backdropSampler, uv - across + along, 0.0).rgb +
                 sharpBackdrop.SampleLevel(backdropSampler, uv - across - along, 0.0).rgb) * 0.25;
             if ((paintCapGradient & 2u) == 0u)
-                detail = lerp(detail, min(detail, wide), 0.70);
+                detail = lerp(detail, min(detail, wide), lerp(0.16, 0.70, diffusion));
             result = lerp(detail, wide, diffusion);
         }
     }
@@ -302,18 +301,18 @@ float4 main(PixelInput input) : SV_Target
         }
     }
     float rimVisibility = 1.0 - capOpacity;
-    float frost = sqrt(saturate(blurRadius / 30.0));
     float shortSide = min(panelSize.x, panelSize.y);
-    float rimWidth = clamp(shortSide / 96.0, 0.75, 1.5);
+    float rimWidth = glass_rim_width(shortSide);
 
 
     float2 normal = float2(0.0, -1.0);
     [branch]
-    if ((glass_lens_band(distance, edgeThickness, panelSize.x, panelSize.y, 1.0) > 0.0 && (refractionStrength != 0.0 ||
-            (dispersionStrength != 0.0 && frost < 1.0))) ||
+    if ((glass_lens_band(distance, edgeThickness, panelSize.x, panelSize.y, 1.0) > 0.0 &&
+            (refractionStrength != 0.0 || dispersionStrength != 0.0 || blurRadius > 0.5)) ||
         (distance > -5.0 * rimWidth && rimStrength > 0.0 && rimVisibility > 0.001))
         normal = surface_normal(pixelPosition);
     float band = glass_lens_band(distance, edgeThickness, panelSize.x, panelSize.y, normal.x);
+    float diffusion = glass_rim_diffusion(blurRadius, band);
     float2 lensOffset;
     glass_lens_offset(distance, edgeThickness, refractionStrength,
         normal.x, normal.y, pixelPosition.x, pixelPosition.y, panelSize.x, panelSize.y,
@@ -325,22 +324,22 @@ float4 main(PixelInput input) : SV_Target
         distance, edgeThickness, refractionStrength, normal.x, normal.y,
         pixelPosition.x, pixelPosition.y, panelSize.x, panelSize.y) : 1.0;
     float2 dispersion = opticalNormal * min(dispersionStrength, 0.65) * band *
-        (1.0 - frost * 0.75) * backdropTexelSize;
+        (1.0 - diffusion * 0.75) * backdropTexelSize;
 
 
 
-    float3 centre = sample_glass(refractedUv, opticalNormal, footprint);
+    float3 centre = sample_glass(refractedUv, opticalNormal, footprint, diffusion);
     float3 refracted = centre;
     [branch]
-    if (band > 0.0 && dispersionStrength != 0.0 && frost < 1.0)
+    if (band > 0.0 && dispersionStrength != 0.0)
     {
-        refracted.r = sample_glass(refractedUv + dispersion, opticalNormal, footprint).r;
-        refracted.b = sample_glass(refractedUv - dispersion, opticalNormal, footprint).b;
+        refracted.r = sample_glass(refractedUv + dispersion, opticalNormal, footprint, diffusion).r;
+        refracted.b = sample_glass(refractedUv - dispersion, opticalNormal, footprint, diffusion).b;
     }
 
 
     float3 colour = (paintCapGradient & 2u) == 0u && (refractionStrength > 0.0 || blurRadius > 0.5) ?
-        liquid_tone(refracted) : refracted;
+        lerp(refracted, liquid_tone(refracted), 1.0 - 0.5 * band * band) : refracted;
     float tintAmount = saturate(tintStrength);
 
 
@@ -353,13 +352,8 @@ float4 main(PixelInput input) : SV_Target
     {
         float light = lightPhase < 0.0 ? 1.0 : 0.7 + 0.3 *
             cos(lightPhase + pixelPosition.x / max(panelSize.x, 1.0) * 3.14159265 + normal.y * 0.8);
-        float edgeDistance = distance / rimWidth;
-        float brightCore = exp(-(edgeDistance + 0.35) * (edgeDistance + 0.35) / 0.55);
-        float soft = exp(-(edgeDistance + 1.4) * (edgeDistance + 1.4) / 3.0);
-        float vertical = pow(abs(normal.y), 3.5);
-        rimShade = rimStrength * 0.32 * pow(abs(normal.x), 3.0) *
-            exp(-(edgeDistance + 0.15) * (edgeDistance + 0.15) / 0.40);
-        rimHighlight = rimStrength * (0.17 * brightCore + 0.018 * soft) * vertical * light;
+        glass_rim_response(distance, rimWidth, normal.x, normal.y, rimStrength, light,
+            false, rimHighlight, rimShade);
         [branch]
         if (rimHighlight > 0.001)
         {

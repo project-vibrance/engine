@@ -390,6 +390,7 @@ struct SliderInputComponent
 
 
     std::function<void(const SliderInputEvent&)> onCommitted;
+    float endFillProgress = 0.0f;
 };
 
 
@@ -1319,6 +1320,11 @@ inline float ui_slider_normalized_value(const SliderInputComponent& slider)
         (slider.value - slider.minValue) / (slider.maxValue - slider.minValue) : 0.0f;
 }
 
+inline bool ui_slider_at_maximum(const SliderInputComponent& slider)
+{
+    return slider.maxValue > slider.minValue && slider.value >= slider.maxValue;
+}
+
 inline float ui_slider_visual_normalized_value(const SliderInputComponent& slider)
 {
     const float value = slider.smoothScrubbing ? slider.visualValue : slider.value;
@@ -1347,6 +1353,21 @@ inline float ui_slider_thumb_reserved_width(const SliderInputComponent& slider)
     return std::max(slider.thumbSize.x * slider.thumbExpansionReserve, slider.hoveredThumbSize.x);
 }
 
+inline bool ui_slider_has_visible_thumb(const entt::registry& registry, const SliderInputComponent& slider)
+{
+    const auto* paint = registry.try_get<ShapeStyleComponent>(slider.thumbEntity);
+    const auto* glass = registry.try_get<LiquidGlassComponent>(slider.thumbEntity);
+    return paint && paint->opacity > 0.001f &&
+        (std::max(paint->color0.a, paint->color1.a) > 0.001f ||
+            (glass && glass->material == GlassMaterial::eLiquid));
+}
+
+inline float ui_slider_resting_thumb_width(const SliderInputComponent& slider, bool visible)
+{
+    return visible ? std::max(slider.thumbSize.x, slider.insetThumb ? slider.trackHeight : 0.0f) :
+        ui_slider_thumb_reserved_width(slider);
+}
+
 inline bool ui_set_slider_value_from_point(Renderer2DScene& scene, entt::entity entity, glm::vec2 point)
 {
     if (entity == entt::null)
@@ -1370,8 +1391,8 @@ inline bool ui_set_slider_value_from_point(Renderer2DScene& scene, entt::entity 
 
 
 
-    const float inset = ui_slider_thumb_inset(authoredRect.z,
-        ui_slider_thumb_reserved_width(*slider)) * (rect.z / authoredRect.z);
+    const float inputThumbWidth = ui_slider_resting_thumb_width(*slider, ui_slider_has_visible_thumb(registry, *slider));
+    const float inset = ui_slider_thumb_inset(authoredRect.z, inputThumbWidth) * (rect.z / authoredRect.z);
     const float left = rect.x + inset;
     const float right = rect.x + rect.z - inset;
     const float travel = right - left;
@@ -1381,15 +1402,18 @@ inline bool ui_set_slider_value_from_point(Renderer2DScene& scene, entt::entity 
 
     if (ui_layout_is_rtl(registry, entity)) normalized = 1.0f - normalized;
 
-    if (slider->normalisedStep > 0.0f)
+    const bool atEndpoint = normalized <= 0.0f || normalized >= 1.0f;
+    if (!atEndpoint && slider->normalisedStep > 0.0f)
     {
         const float snap = std::clamp(slider->normalisedStep, 0.0001f, 1.0f);
         normalized = std::round(normalized / snap) * snap;
         normalized = glm::clamp(normalized, 0.0f, 1.0f);
     }
 
-    float newValue = slider->minValue + normalized * (slider->maxValue - slider->minValue);
-    if (slider->normalisedStep <= 0.0f && slider->step > 0.0f)
+    float newValue = normalized <= 0.0f ? slider->minValue :
+        normalized >= 1.0f ? slider->maxValue :
+        slider->minValue + normalized * (slider->maxValue - slider->minValue);
+    if (!atEndpoint && slider->normalisedStep <= 0.0f && slider->step > 0.0f)
     {
         const float steps = std::round((newValue - slider->minValue) / slider->step);
         newValue = slider->minValue + steps * slider->step;

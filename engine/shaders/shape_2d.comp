@@ -2,9 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #version 450
+#extension GL_GOOGLE_include_directive : require
 #if defined(VIBRANCE_VULKAN_SAMPLE_LOOPS)
 #extension GL_EXT_control_flow_attributes : require
 #endif
+#include "../include/vibranceUI/graphics/liquid_glass_refraction.h"
 
 const uint STYLE_GRADIENT = 1u << 0;
 const uint STYLE_OUTLINE = 1u << 1;
@@ -518,7 +520,7 @@ vec4 compose_shape_layers(vec4 body, float bodyCoverage, vec4 outline, float out
 }
 
 vec4 desktop_liquid_rim(vec4 body, vec2 pixel, float distance) {
-    float width = clamp(min(pc.rect.z, pc.rect.w) / 96.0, 0.75, 1.5);
+    float width = glass_rim_width(min(pc.rect.z, pc.rect.w));
     if (distance < -5.0 * width) {
         return body;
     }
@@ -533,13 +535,9 @@ vec4 desktop_liquid_rim(vec4 body, vec2 pixel, float distance) {
     normal /= max(length(normal), 0.0001);
     float light = phase == 0u ? 1.0 : 0.7 + 0.3 * cos(
         float(phase - 1u) * TWO_PI / 255.0 + (pixel.x - pc.rect.x) / pc.rect.z * 3.14159265 + normal.y * 0.8);
-    float edge = distance / width;
-    float core = edge + 0.35;
-    float soft = edge + 1.4;
-    float side = edge + 0.15;
-    float highlight = strength * (0.374 * exp(-core * core / 0.55) + 0.0396 * exp(-soft * soft / 3.0)) *
-        pow(abs(normal.y), 3.5) * light;
-    float shade = strength * 0.32 * pow(abs(normal.x), 3.0) * exp(-side * side / 0.40);
+    float highlight, shade;
+    glass_rim_response(distance, width, normal.x, normal.y, strength, light, false, highlight, shade);
+    highlight *= 2.2;
     float base = body.a * (1.0 - highlight - shade);
     float alpha = base + highlight + shade;
     return vec4((body.rgb * base + highlight) / max(alpha, 0.0001), alpha);

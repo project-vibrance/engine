@@ -1573,6 +1573,10 @@ void Renderer2DScene::build_render_plan_impl(
                 blurBatch.flags |= eRenderer2DStyleLiquidGlass;
                 if (liquid->preserveBackdropColour)
                     blurBatch.flags |= eRenderer2DStyleLiquidPreserveBackdropColour;
+                if (liquid->compactLens)
+                    blurBatch.flags |= eRenderer2DStyleLiquidCompactLens;
+                if (liquid->sliderLens)
+                    blurBatch.flags |= eRenderer2DStyleLiquidSliderLens;
 
 
                 if (!liquid->rimAnimated) blurBatch.flags |= eRenderer2DStyleLiquidStaticRim;

@@ -100,6 +100,7 @@ enum Renderer2DStyleFlags : uint32_t
     eRenderer2DStyleColourGlyph = 1u << 10,
     eRenderer2DStyleBlurComposite = 1u << 9,
     eRenderer2DStyleMedia = 1u << 10,
+    eRenderer2DStyleLiquidSliderLens = 1u << 10,
     eRenderer2DStyleRadialGradient = 1u << 11,
     eRenderer2DStyleTransform2_5D = 1u << 12,
     eRenderer2DStyleMediaColorAdjust = 1u << 13,
@@ -138,6 +139,7 @@ enum Renderer2DStyleFlags : uint32_t
 
 
     eRenderer2DStyleLiquidOuterStroke = 1u << 27,
+    eRenderer2DStyleLiquidCompactLens = 1u << 27,
     eRenderer2DStyleMediaBlurVertical = 1u << 28,
     eRenderer2DStyleLiquidPreserveBackdropColour = 1u << 28,
     eRenderer2DStyleShapeCutout = 1u << 29,
@@ -795,6 +797,8 @@ struct LiquidGlassComponent
     bool rimAnimated = true;
     bool sampleOwnPaint = false;
     bool preserveBackdropColour = false;
+    bool compactLens = false;
+    bool sliderLens = false;
 };
 
 struct LiquidGlassContact2DComponent
