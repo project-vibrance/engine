@@ -20,6 +20,8 @@ namespace
     constexpr std::size_t kHopLengthDivisor = 4u;
     constexpr std::size_t kEnvelopeHopLengthDivisor = 16u;
     constexpr float kEnvelopeReferenceWindowSeconds = 4096.0f / 48000.0f;
+    constexpr float kNormalisationPeakHoldSeconds = 2.0f;
+    constexpr float kNormalisationPeakReleaseSeconds = 12.0f;
 
     constexpr float kRmsContribution = 0.76f;
     constexpr float kPeakContribution = 0.24f;
@@ -428,34 +430,43 @@ struct AudioSpectrumProcessor::Impl
 
     void process_block_unlocked()
     {
-        float signalPeak = 0.0f;
+        float signalGain = 1.0f;
+        const bool estimateGain = options.normalisationPeakTarget > 0.0f;
+        if (estimateGain)
+        {
+            float signalPeak = 0.0f;
+            for (const float sample : normalisedSampleBlock)
+                signalPeak = std::max(signalPeak, std::abs(sample));
+            if (signalPeak >= 1.0e-5f)
+            {
+                const float elapsed = static_cast<float>(hopLength) / sampleRateHz;
+                if (signalPeak >= normalisationPeak)
+                {
+                    normalisationPeak = signalPeak;
+                    normalisationPeakHoldSeconds = kNormalisationPeakHoldSeconds;
+                }
+                else if (normalisationPeakHoldSeconds > 0.0f)
+                    normalisationPeakHoldSeconds -= elapsed;
+                else
+                    normalisationPeak = std::max(signalPeak,
+                        normalisationPeak * std::exp(-elapsed / kNormalisationPeakReleaseSeconds));
+                signalGain = std::clamp(options.normalisationPeakTarget / normalisationPeak, 1.0f, 1000.0f);
+            }
+        }
+
+        const bool limitCompensatedSignal = normalisationEnabled && estimateGain;
         std::size_t sourceIndex = sampleCursor;
         for (std::size_t i = 0; i < fftLength; ++i)
         {
-            const float sample = normalisationEnabled ?
-                normalisedSampleBlock[sourceIndex] : sampleBlock[sourceIndex];
+            float sample = normalisationEnabled ? normalisedSampleBlock[sourceIndex] : sampleBlock[sourceIndex];
+            if (limitCompensatedSignal) sample = std::clamp(sample * signalGain, -1.0f, 1.0f);
             fftBuffer[bitReversal[i]] = { sample * window[i], 0.0f };
-            if (options.normalisationPeakTarget > 0.0f)
-                signalPeak = std::max(signalPeak, std::abs(normalisedSampleBlock[sourceIndex]));
             if (++sourceIndex == sampleBlock.size()) sourceIndex = 0u;
-        }
-
-        float signalGain = 1.0f;
-        if (options.normalisationPeakTarget > 0.0f)
-        {
-
-
-            const float release = std::exp(-static_cast<float>(hopLength) /
-                (sampleRateHz * 5.0f));
-            normalisationPeak = std::max(signalPeak, normalisationPeak * release);
-            if (normalisationEnabled && signalPeak >= 1.0e-5f)
-                signalGain = std::clamp(options.normalisationPeakTarget /
-                    std::max(normalisationPeak, 1.0e-5f), 1.0f, 1000.0f);
         }
 
         fft_unlocked();
 
-        const float magnitudeScale = signalGain * 2.0f / static_cast<float>(fftLength);
+        const float magnitudeScale = 2.0f / static_cast<float>(fftLength);
         for (std::size_t i = 0; i < magnitudes.size(); ++i)
         {
 
@@ -608,6 +619,7 @@ struct AudioSpectrumProcessor::Impl
         samplesCollected = 0u;
         samplesSinceFft = 0u;
         normalisationPeak = 0.0f;
+        normalisationPeakHoldSeconds = 0.0f;
         hasPreviousMagnitudeSpectrum = false;
         std::fill(sampleBlock.begin(), sampleBlock.end(), 0.0f);
         std::fill(normalisedSampleBlock.begin(), normalisedSampleBlock.end(), 0.0f);
@@ -616,6 +628,7 @@ struct AudioSpectrumProcessor::Impl
     bool normalisationEnabled = false;
     float sourceVolume = 1.0f;
     float normalisationPeak = 0.0f;
+    float normalisationPeakHoldSeconds = 0.0f;
     AudioSpectrumOptions options;
     float delaySeconds;
     std::size_t fftLength = 0u;
@@ -690,7 +703,6 @@ void AudioSpectrumProcessor::set_normalisation_enabled(bool enabled)
     std::lock_guard lock(impl->inputMutex);
     if (impl->normalisationEnabled == enabled) return;
     impl->normalisationEnabled = enabled;
-    if (enabled) impl->normalisationPeak = 0.0f;
     if (impl->envelopes.empty() && impl->samplesCollected == impl->sampleBlock.size())
     {
         impl->process_block_unlocked();
