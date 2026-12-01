@@ -7,9 +7,8 @@
 #include <oleauto.h>
 #include <UIAutomation.h>
 #include <winrt/base.h>
-#include "../../media/playback_quality_detection.h"
+#include "../../media/playback_volume.h"
 #include <chrono>
-#include <cmath>
 #include <condition_variable>
 #include <functional>
 #include <mutex>
@@ -74,20 +73,6 @@ public:
     }
 
 private:
-    static bool spotify_source(std::wstring_view source)
-    {
-        const auto separator = source.find_last_of(L"\\/");
-        if (separator != source.npos) source.remove_prefix(separator + 1u);
-        constexpr std::wstring_view desktop = L"spotify.exe";
-        constexpr std::wstring_view store = L"SpotifyAB.SpotifyMusic_";
-        const auto equals = [](std::wstring_view left, std::wstring_view right) {
-            return left.size() == right.size() &&
-                CompareStringOrdinal(left.data(), static_cast<int>(left.size()),
-                    right.data(), static_cast<int>(right.size()), TRUE) == CSTR_EQUAL;
-        };
-        return equals(source, desktop) || equals(source.substr(0, store.size()), store);
-    }
-
     static std::optional<float> sample_player_gain(IUIAutomation2* automation,
         IUIAutomationCondition* sliderCondition, IUIAutomationCacheRequest* cache, HWND window)
     {
@@ -99,25 +84,32 @@ private:
             FAILED(root->FindAllBuildCache(TreeScope_Descendants, sliderCondition, cache, sliders.put())) ||
             FAILED(sliders->get_Length(&count))) return std::nullopt;
 
-        std::optional<float> gain;
+        playback_volume::PlayerVolume volume;
         for (int index = 0; index < count; ++index)
         {
             winrt::com_ptr<IUIAutomationElement> slider;
             winrt::com_ptr<IUIAutomationRangeValuePattern> range;
-            BOOL enabled = FALSE;
+            BOOL enabled = FALSE, offscreen = TRUE;
             double minimum = 0.0, maximum = 0.0, value = 0.0;
             if (FAILED(sliders->GetElement(index, slider.put())) ||
                 FAILED(slider->get_CachedIsEnabled(&enabled)) || !enabled ||
+                FAILED(slider->get_CachedIsOffscreen(&offscreen)) || offscreen ||
                 FAILED(slider->GetCachedPatternAs(UIA_RangeValuePatternId, IID_PPV_ARGS(range.put()))) ||
                 !range ||
-                FAILED(range->get_CachedMinimum(&minimum)) || minimum != 0.0 ||
-                FAILED(range->get_CachedMaximum(&maximum)) || maximum != 1.0 ||
-                FAILED(range->get_CachedValue(&value)) || !(value >= 0.0 && value <= 1.0))
+                FAILED(range->get_CachedMinimum(&minimum)) || FAILED(range->get_CachedMaximum(&maximum)) ||
+                FAILED(range->get_CachedValue(&value)))
                 continue;
-            if (gain) return std::nullopt;
-            gain = value == 0.0 ? 0.0f : static_cast<float>(std::pow(10.0, 2.5 * (value - 1.0)));
+            BSTR name = nullptr, identifier = nullptr;
+            const bool identified =
+                (SUCCEEDED(slider->get_CachedName(&name)) && name &&
+                    playback_volume::volume_label({ name, SysStringLen(name) })) ||
+                (SUCCEEDED(slider->get_CachedAutomationId(&identifier)) && identifier &&
+                    playback_volume::volume_identifier({ identifier, SysStringLen(identifier) }));
+            SysFreeString(name);
+            SysFreeString(identifier);
+            if (identified) volume.read(minimum, maximum, value);
         }
-        return gain;
+        return volume.value().value_or(1.0f);
     }
 
     static media_quality_detection::Role role(CONTROLTYPEID type)
@@ -234,7 +226,8 @@ private:
                 SUCCEEDED(automation->CreateCacheRequest(sliderCache.put())) &&
                 SUCCEEDED(sliderCache->put_AutomationElementMode(AutomationElementMode_None)) &&
                 SUCCEEDED(sliderCache->AddPattern(UIA_RangeValuePatternId));
-            for (const PROPERTYID property : { UIA_IsEnabledPropertyId, UIA_RangeValueMinimumPropertyId,
+            for (const PROPERTYID property : { UIA_NamePropertyId, UIA_AutomationIdPropertyId,
+                UIA_IsOffscreenPropertyId, UIA_IsEnabledPropertyId, UIA_RangeValueMinimumPropertyId,
                 UIA_RangeValueMaximumPropertyId, UIA_RangeValueValuePropertyId })
                 canReadGain = canReadGain && SUCCEEDED(sliderCache->AddProperty(property));
 
@@ -253,9 +246,8 @@ private:
                 const bool hasIdentity =
                     !media_quality_detection::normalise(current.title).empty() &&
                     !media_quality_detection::normalise(current.artist).empty();
-                const bool readGain = canReadGain && spotify_source(current.sourceApp);
-                const HWND window = hasIdentity || readGain ? resolveWindow(current) : nullptr;
-                const auto gain = readGain ?
+                const HWND window = hasIdentity || canReadGain ? resolveWindow(current) : nullptr;
+                const auto gain = canReadGain ?
                     sample_player_gain(automation.get(), sliderCondition.get(), sliderCache.get(), window) :
                     std::nullopt;
                 const auto detected = hasIdentity ?
