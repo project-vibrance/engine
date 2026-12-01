@@ -3,8 +3,21 @@
 
 if(DEFINED GLFW_PATH AND GLFW_PATH)
     if(NOT EXISTS "${GLFW_PATH}")
-        message(STATUS "GLFW_PATH does not exist at '${GLFW_PATH}'; falling back to the system-installed GLFW.")
+        message(STATUS "Ignoring GLFW_PATH '${GLFW_PATH}' because it does not exist.")
         unset(GLFW_PATH)
+    endif()
+endif()
+
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    option(VIBRANCE_USE_SYSTEM_GLFW "Use the installed GLFW instead of building GLFW with the Vibrance patches" OFF)
+    if(NOT GLFW_PATH AND NOT VIBRANCE_USE_SYSTEM_GLFW)
+        include(FetchContent)
+        FetchContent_Declare(vibrance_glfw
+            URL https://codeload.github.com/glfw/glfw/tar.gz/refs/tags/3.4
+            URL_HASH SHA256=c038d34200234d071fae9345bc455e4a8f2f544ab60150765d7704e08f3dac01
+            SOURCE_SUBDIR vibrance)
+        FetchContent_MakeAvailable(vibrance_glfw)
+        set(GLFW_PATH "${vibrance_glfw_SOURCE_DIR}")
     endif()
 endif()
 

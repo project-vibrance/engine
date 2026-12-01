@@ -44,27 +44,38 @@ setting of zero preserves sharp detail through the lens.
 Without the effect, a compositor that offers standard blur can provide a
 blurred backdrop for translucent surfaces.
 
-With the KWin 6.8 development packages installed, build and update the effect
-from the engine directory.
+On Linux, `./unixBuild.sh Release` stages the effect in the native engine
+SDK when the installed KWin Wayland 6.8 and its development package match.
+With `Release all`, the module is staged only for the host architecture. Use
+`--no-kwin-glass` to skip the effect or `--kwin-glass` to require a staged
+module on a build machine with the KWin 6.8 development packages. Building
+the effect also uses Extra CMake Modules, the Qt 6 and KDE Frameworks
+development files, KDecoration3, XCB, and the Wayland headers and scanner.
+
+To install and enable the effect for your Plasma session, run this as your
+desktop user from the engine directory.
 
 ```sh
 ./unixBuild.sh Release --install-kwin-glass
 ```
 
 The script downloads and verifies the pinned [KWin Glass release](https://github.com/4v3ngR/kwin-effects-glass/releases/tag/20261016-6.8.0-support),
-applies the Vibrance patch and stages the module in the engine SDK. It uses
-`sudo` to copy a changed module into Qt's system plug-in directory and
-keeps a numbered backup when replacing it. Use `--kwin-glass` to stage the
-module in the SDK for packaging. For an offline build, point
-`VIBRANCE_KWIN_GLASS_ARCHIVE` at the cached release archive. If the KDE
-development packages are in a separate prefix, set
-`VIBRANCE_KWIN_GLASS_CMAKE_PREFIX_PATH` to that prefix.
+applies the Vibrance patch and stages the module in the engine SDK. The
+install option discovers Qt's system plug-in directory, uses `sudo` to copy
+a changed module and keeps a numbered backup when replacing it. It enables
+the effect in `kwinrc` and asks the running KWin to load it. If the effect
+was already loaded when its module was replaced, sign out and back in to
+load the update.
 
-Enable **Vibrance Liquid Glass** in Plasma's Desktop Effects settings on
-first use. After replacing a loaded module, sign out and back in so KWin
-loads the update. The effect runs alongside stock Blur using requests for
-Vibrance surfaces only.
-Use the [GLFW source option](building.md#linux) for per-pixel transparency
+The KWin Wayland module covers both Wayland and X11 app windows in a Plasma
+Wayland session. A native Plasma X11 session uses a separate compositor ABI.
+The effect runs alongside stock Blur using requests for Vibrance surfaces only.
+
+For an offline build, point `VIBRANCE_KWIN_GLASS_ARCHIVE` at the cached
+release archive. If the KDE development packages are in a separate prefix,
+set `VIBRANCE_KWIN_GLASS_CMAKE_PREFIX_PATH` to that prefix.
+
+The [Linux GLFW build](building.md#linux) supplies per-pixel transparency
 on XWayland.
 
 ## Runtime and validation

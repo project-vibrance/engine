@@ -110,11 +110,16 @@ SDK directory for the target architecture containing `include`, `lib` and
 | Wayland desktop effects | Wayland client library, Wayland protocols and `wayland-scanner` |
 | PNG clipboard output and SVG support | stb_image_write and NanoSVG, respectively |
 
-For per-pixel transparency on X11 and XWayland, set `GLFW_PATH` to a GLFW 3.4
-source tree. The source build uses the X11 and Wayland development libraries
-for its enabled backends. For X11, these include Xcursor, Xi, Xinerama,
-Xrandr and xkbcommon. The SDK includes the GLFW library with the engine's X11
-visual change. Stock GLFW can use the shaped-window fallback.
+Linux builds download the pinned GLFW 3.4 source and package the patched
+library with the SDK. The patches provide Wayland overlay placement and
+panel dragging, and per-pixel transparency on X11 and XWayland. Set
+`GLFW_PATH` to a local GLFW 3.4 source tree for offline builds.
+`VIBRANCE_USE_SYSTEM_GLFW=ON` selects the installed GLFW when no source path
+is configured.
+
+The source build uses the development files for its enabled backends.
+Install Xcursor, Xi, Xinerama, Xrandr and Xext for X11, and the Wayland
+client, cursor and EGL headers, xkbcommon and `wayland-scanner` for Wayland.
 
 ### Native builds
 
@@ -189,8 +194,9 @@ configuring a fresh one.
 For an ARM64-only build on x86-64, set `VIBRANCE_LINUX_ARCH=aarch64`, supply the
 same toolchain file and run `./unixBuild.sh Release`. For a custom SDK base,
 use `./unixBuild.sh Release /path/to/sdk all`. The SDKs are installed under
-`/path/to/sdk/linux-x86_64` and `/path/to/sdk/linux-aarch64`. With `all`, the
-KWin options build the module for the host architecture.
+`/path/to/sdk/linux-x86_64` and `/path/to/sdk/linux-aarch64`. The [KWin Liquid
+Glass effect](liquid-glass.md#linux-desktop-backdrop) builds for the host
+architecture when the matching development packages are available.
 
 For desktop integrations, see the [native feature table](platforms.md#native-services).
 

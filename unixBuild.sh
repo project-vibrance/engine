@@ -13,12 +13,13 @@ cd "${SCRIPT_DIR}"
 
 
 
-KWIN_GLASS=
+KWIN_GLASS=auto
 BUILD_ARGS=()
 for argument in "$@"; do
   case "${argument}" in
-    --kwin-glass) KWIN_GLASS=${KWIN_GLASS:-build} ;;
+    --kwin-glass) KWIN_GLASS=build ;;
     --install-kwin-glass) KWIN_GLASS=install ;;
+    --no-kwin-glass) KWIN_GLASS=off ;;
     *) BUILD_ARGS+=("${argument}") ;;
   esac
 done
@@ -30,12 +31,12 @@ case "${1:-Debug}" in
   *) echo "Expected Debug or Release as the first argument." >&2; exit 1 ;;
 esac
 if (( $# > 3 )); then
-  echo "Usage: $0 [Debug|Release] [SDK install prefix|platform] [platform] [--kwin-glass|--install-kwin-glass]" >&2
+  echo "Usage: $0 [Debug|Release] [SDK install prefix|platform] [platform] [--kwin-glass|--install-kwin-glass|--no-kwin-glass]" >&2
   exit 1
 fi
 
 PLATFORM=$(uname -s)
-if [[ -n "${KWIN_GLASS}" && "${PLATFORM}" != Linux ]]; then
+if [[ "${PLATFORM}" != Linux && "${KWIN_GLASS}" =~ ^(build|install)$ ]]; then
   echo "The KWin Liquid Glass build options require Linux." >&2
   exit 1
 fi
@@ -72,23 +73,29 @@ if [[ "${PLATFORM}" == Darwin ]]; then
   esac
 elif [[ "${PLATFORM}" == Linux ]]; then
   source "${SCRIPT_DIR}/scripts/linux-arm64-toolchain.sh"
+  LINUX_HOST_ARCH=$(uname -m)
+  if [[ "${LINUX_HOST_ARCH}" == arm64 ]]; then LINUX_HOST_ARCH=aarch64; fi
   case "${ARCH}" in
     native)
-      case "${VIBRANCE_LINUX_ARCH:-$(uname -m)}" in
+      case "${VIBRANCE_LINUX_ARCH:-${LINUX_HOST_ARCH}}" in
         x86_64) ARCHITECTURES=(x86_64) ;;
         aarch64|arm64) ARCHITECTURES=(aarch64) ;;
         *) echo "Expected x86_64 or aarch64 for VIBRANCE_LINUX_ARCH." >&2; exit 1 ;;
       esac
       ;;
     all)
-      case "$(uname -m)" in
-        x86_64) LINUX_HOST_ARCH=x86_64; ARCHITECTURES=(x86_64 aarch64) ;;
-        aarch64|arm64) LINUX_HOST_ARCH=aarch64; ARCHITECTURES=(aarch64 x86_64) ;;
+      case "${LINUX_HOST_ARCH}" in
+        x86_64) ARCHITECTURES=(x86_64 aarch64) ;;
+        aarch64) ARCHITECTURES=(aarch64 x86_64) ;;
         *) echo "Linux all builds require an x86-64 or ARM64 host." >&2; exit 1 ;;
       esac
       ;;
     *) echo "Expected native or all as the Linux platform." >&2; exit 1 ;;
   esac
+  if [[ "${KWIN_GLASS}" =~ ^(build|install)$ && "${ARCHITECTURES[0]}" != "${LINUX_HOST_ARCH}" ]]; then
+    echo "Build KWin Liquid Glass with the native Linux target or all." >&2
+    exit 1
+  fi
 else
   if [[ "${ARCH}" != native ]]; then
     echo "Platform selection is supported on Linux and macOS." >&2
@@ -135,7 +142,14 @@ for TARGET_ARCH in "${ARCHITECTURES[@]}"; do (
     ${CONFIGURE_ARGS[@]+"${CONFIGURE_ARGS[@]}"}
   cmake --build "${TARGET_DIR}" --config "${BUILD_TYPE}" --parallel "${CMAKE_BUILD_PARALLEL_LEVEL:-4}" --verbose
   cmake --install "${TARGET_DIR}" --prefix "${PREFIX}" --config "${BUILD_TYPE}"
-  if [[ -n "${KWIN_GLASS}" && ( "${ARCH}" != all || "${TARGET_ARCH}" == "${LINUX_HOST_ARCH}" ) ]]; then
-    bash "${SCRIPT_DIR}/scripts/build-kwin-liquid-glass.sh" "${PREFIX}" "${SCRIPT_DIR}/${TARGET_DIR}/kwin-liquid-glass" "${KWIN_GLASS}"
+  if [[ "${PLATFORM}" == Linux && "${TARGET_ARCH}" == "${LINUX_HOST_ARCH}" && "${KWIN_GLASS}" != off ]]; then
+    glass_builder=("${SCRIPT_DIR}/scripts/build-kwin-liquid-glass.sh" "${PREFIX}" "${SCRIPT_DIR}/${TARGET_DIR}/kwin-liquid-glass" "${KWIN_GLASS}")
+    if [[ "${KWIN_GLASS}" == auto ]]; then
+      if ! bash "${glass_builder[@]}"; then
+        printf '%s\n' "KWin Liquid Glass could not be staged. The engine SDK build completed." >&2
+      fi
+    else
+      bash "${glass_builder[@]}"
+    fi
   fi
 ); done

@@ -48,8 +48,12 @@ GLFWAPI int glfwVibranceWaylandWindowAction(GLFWwindow* handle, int horizontal, 
     _GLFW_REQUIRE_INIT_OR_RETURN(GLFW_FALSE);
     _GLFWwindow* window = (_GLFWwindow*) handle;
     if (_glfw.platform.platformID != GLFW_PLATFORM_WAYLAND || !window ||
-        window != vibrancePointerWindow || window != _glfw.wl.pointerFocus ||
-        !window->wl.xdg.toplevel || !_glfw.wl.seat)
+        window != vibrancePointerWindow || window != _glfw.wl.pointerFocus || !_glfw.wl.seat)
+        return GLFW_FALSE;
+
+    struct xdg_toplevel* toplevel = window->wl.libdecor.frame ?
+        libdecor_frame_get_xdg_toplevel(window->wl.libdecor.frame) : window->wl.xdg.toplevel;
+    if (!toplevel)
         return GLFW_FALSE;
 
     const uint32_t resizeEdge =
@@ -58,10 +62,10 @@ GLFWAPI int glfwVibranceWaylandWindowAction(GLFWwindow* handle, int horizontal, 
         (vertical < 0 ? XDG_TOPLEVEL_RESIZE_EDGE_TOP :
          vertical > 0 ? XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM : XDG_TOPLEVEL_RESIZE_EDGE_NONE);
     if (resizeEdge)
-        xdg_toplevel_resize(window->wl.xdg.toplevel, _glfw.wl.seat,
+        xdg_toplevel_resize(toplevel, _glfw.wl.seat,
                             vibrancePointerSerial, resizeEdge);
     else
-        xdg_toplevel_move(window->wl.xdg.toplevel, _glfw.wl.seat, vibrancePointerSerial);
+        xdg_toplevel_move(toplevel, _glfw.wl.seat, vibrancePointerSerial);
 
     vibrancePointerWindow = NULL;
     wl_display_flush(_glfw.wl.display);
@@ -108,14 +112,14 @@ GLFWAPI int glfwVibranceWaylandActivationToken(const char* appId, char output[10
     return result >= 0 && output[0] != '\0';
 }
 ]=])
-    find_program(VIBRANCE_GLFW_WAYLAND_SCANNER wayland-scanner REQUIRED)
+    find_program(WAYLAND_SCANNER_EXECUTABLE wayland-scanner REQUIRED)
     set(layer_xml "${PROJECT_SOURCE_DIR}/engine/protocols/wlr-layer-shell-unstable-v1.xml")
     set(layer_directory "${CMAKE_BINARY_DIR}/external/glfw")
     set(layer_client "${layer_directory}/vibrance-layer-shell-client.h")
     set(layer_code "${layer_directory}/vibrance-layer-shell-code.h")
     add_custom_command(OUTPUT "${layer_client}" "${layer_code}"
-        COMMAND "${VIBRANCE_GLFW_WAYLAND_SCANNER}" client-header "${layer_xml}" "${layer_client}"
-        COMMAND "${VIBRANCE_GLFW_WAYLAND_SCANNER}" private-code "${layer_xml}" "${layer_code}"
+        COMMAND "${WAYLAND_SCANNER_EXECUTABLE}" client-header "${layer_xml}" "${layer_client}"
+        COMMAND "${WAYLAND_SCANNER_EXECUTABLE}" private-code "${layer_xml}" "${layer_code}"
         DEPENDS "${layer_xml}" VERBATIM)
     add_custom_target(vibrance_glfw_layer_protocol DEPENDS "${layer_client}" "${layer_code}")
     add_dependencies(glfw vibrance_glfw_layer_protocol)
@@ -149,7 +153,13 @@ function(vibrance_build_glfw source)
     set(GLFW_BUILD_EXAMPLES OFF)
     set(GLFW_BUILD_TESTS OFF)
     set(GLFW_INSTALL OFF)
+    if(NOT WAYLAND_SCANNER_EXECUTABLE AND VIBRANCE_BACKDROP_WAYLAND_SCANNER)
+        set(WAYLAND_SCANNER_EXECUTABLE "${VIBRANCE_BACKDROP_WAYLAND_SCANNER}")
+    endif()
     add_subdirectory("${source}" "${CMAKE_BINARY_DIR}/external/glfw" EXCLUDE_FROM_ALL)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        set_target_properties(glfw PROPERTIES OUTPUT_NAME vibrance_glfw)
+    endif()
     if(GLFW_BUILD_WAYLAND)
         vibrance_enable_glfw_wayland_window_actions("${source}")
     endif()

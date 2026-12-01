@@ -5,8 +5,13 @@ target_link_libraries(vibrance_engine PRIVATE
     ${HARFBUZZ_TARGET}
     $<$<NOT:$<PLATFORM_ID:Darwin>>:Vulkan::Vulkan>
     ${FREETYPE_LIBRARIES}
-    ${GLFW_LIBRARIES}
     simdjson::simdjson)
+
+if(VIBRANCE_BUNDLED_GLFW)
+    target_link_libraries(vibrance_engine PUBLIC ${GLFW_LIBRARIES})
+else()
+    target_link_libraries(vibrance_engine PRIVATE ${GLFW_LIBRARIES})
+endif()
 
 if(SOLOUD_FOUND)
     target_compile_definitions(vibrance_engine PRIVATE VIBRANCE_HAS_SOLOUD=1)

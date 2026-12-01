@@ -1,6 +1,6 @@
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
-@@ -55,7 +55,7 @@
+@@ -55,7 +55,10 @@
  )
  
  if(GLASS_WAYLAND)
@@ -8,8 +8,11 @@
 +    find_package(KWin 6.8...<6.9 REQUIRED COMPONENTS
          kwineffects
      )
++    if(VIBRANCE_KWIN_VERSION AND NOT KWin_VERSION VERSION_EQUAL VIBRANCE_KWIN_VERSION)
++        message(FATAL_ERROR "KWin development package ${KWin_VERSION} must match the installed KWin ${VIBRANCE_KWIN_VERSION}.")
++    endif()
      if (${KWin_FOUND})
-@@ -94,6 +94,4 @@
+@@ -94,6 +97,4 @@
  
  add_subdirectory(src)
  
@@ -130,7 +133,15 @@
  #include "effect/effect.h"
  #ifndef GLASS_X11
  #include "core/region.h"
-@@ -29,6 +34,7 @@
+@@ -19,7 +24,6 @@
+ #include <QStringList>
+
+ #include <unordered_map>
+-#include <Plasma/plasma_version.h>
+
+ namespace KWin
+ {
+@@ -29,6 +33,7 @@
  class ContrastManagerInterface;
  #endif
  class BackgroundEffectItem;
@@ -138,7 +149,7 @@
  
  #ifdef GLASS_X11
  using BlurOutput = Output;
-@@ -40,6 +46,7 @@
+@@ -40,6 +45,7 @@
  
  struct BlurRenderData
  {
@@ -146,7 +157,7 @@
      /// Temporary render targets needed for the Dual Kawase algorithm, the first texture
      /// contains not blurred background behind the window, it's cached.
      std::vector<std::unique_ptr<GLTexture>> textures;
-@@ -48,6 +55,11 @@
+@@ -48,6 +54,11 @@
  
  struct BlurEffectData
  {
@@ -158,7 +169,16 @@
      /// The region that should be blurred behind the window
      std::optional<BlurRegion> content;
  
-@@ -153,7 +165,18 @@
+@@ -59,7 +70,7 @@
+      *  color spaces and even different windows on them
+      */
+     std::unordered_map<BlurOutput *, BlurRenderData> render;
+-#if PLASMA_VERSION >= 0x060404 && !defined(GLASS_X11)
++#ifndef GLASS_X11
+     std::unique_ptr<BackgroundEffectItem> blurItem;
+ #endif
+
+@@ -153,7 +164,18 @@
      BlurRegion decorationBlurRegion(const EffectWindow *w) const;
      bool decorationSupportsBlurBehind(const EffectWindow *w) const;
      bool shouldBlur(const EffectWindow *w, int mask, const WindowPaintData &data) const;
@@ -178,7 +198,7 @@
      void repaintDynamicCorners();
      void blur(const RenderTarget &renderTarget, const RenderViewport &viewport, EffectWindow *w, int mask, const BlurRegion &deviceRegion, WindowPaintData &data);
      GLTexture *ensureNoiseTexture(int noiseStrength);
-@@ -165,45 +188,15 @@
+@@ -165,45 +187,15 @@
      {
          std::unique_ptr<GLShader> shader;
          int mvpMatrixLocation;
@@ -230,7 +250,7 @@
      } m_roundedOnscreenPass;
  
      struct
-@@ -238,6 +231,7 @@
+@@ -238,6 +230,7 @@
      bool m_valid = false;
  #if KWIN_BUILD_X11
      long net_wm_blur_region = 0;
@@ -251,7 +271,14 @@
  
  #include "core/pixelgrid.h"
  #ifndef GLASS_X11
-@@ -42,6 +46,7 @@
+@@ -36,12 +40,13 @@
+ #include "wayland_server.h"
+ #endif
+
+-#if PLASMA_VERSION >= 0x060404 && !defined(GLASS_X11)
++#ifndef GLASS_X11
+ #include <scene/backgroundeffectitem.h>
+ #endif
  
  #if KWIN_BUILD_X11
  #include "utils/xcbutils.h"
@@ -414,6 +441,15 @@
          m_contentBlurSettings.expandSize,
          m_decorationBlurSettings.expandSize,
          m_dockBlurSettings.expandSize,
+@@ -387,7 +396,7 @@
+         m_settings.general.contrast,
+         m_settings.general.brightness
+     );
+-#if PLASMA_VERSION >= 0x060404 && !defined(GLASS_X11)
++#ifndef GLASS_X11
+     for (auto &[window, data] : m_windows) {
+         data.blurItem->setPixelsToExpandRepaintsBelowOpaqueRegions(m_expandSize);
+     }
 @@ -436,150 +445,143 @@
      };
  }

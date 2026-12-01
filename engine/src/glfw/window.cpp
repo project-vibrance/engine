@@ -1515,7 +1515,7 @@ void set_glfw_window_bounds(GLFWwindow* window, int x, int y, int width, int hei
         return;
     }
 #endif
-    if (moved) glfwSetWindowPos(window, x, y);
+    if (moved) set_glfw_window_position(window, x, y);
     if (resized) glfwSetWindowSize(window, width, height);
 }
 
