@@ -2,6 +2,7 @@
 REM Copyright 2026 59xa
 REM SPDX-License-Identifier: Apache-2.0
 
+if /I "%~1"=="clean" goto :clean
 if defined VIBRANCE_BUILD_LOG_ENGINE goto :logged_build
 setlocal DisableDelayedExpansion
 set "VIBRANCE_LOGGED_BUILD_ARGUMENTS=%*"
@@ -22,6 +23,16 @@ if /I "%~1"=="debug" set "BUILD_TYPE=Debug"
 
 set "INSTALL_ARG=%~2"
 set "TARGET_ARCH=%~3"
+set "PACKAGE_ARG="
+if /I "%~4"=="package" set "PACKAGE_ARG=package"
+if /I "%TARGET_ARCH%"=="package" (
+    set "TARGET_ARCH="
+    set "PACKAGE_ARG=package"
+)
+if /I "%INSTALL_ARG%"=="package" (
+    set "INSTALL_ARG="
+    set "PACKAGE_ARG=package"
+)
 if not defined TARGET_ARCH if /I "%INSTALL_ARG%"=="x64" set "TARGET_ARCH=x64"
 if not defined TARGET_ARCH if /I "%INSTALL_ARG%"=="arm64" set "TARGET_ARCH=arm64"
 if not defined TARGET_ARCH if /I "%INSTALL_ARG%"=="all" set "TARGET_ARCH=all"
@@ -34,14 +45,14 @@ if /I "%TARGET_ARCH%"=="amd64" set "TARGET_ARCH=x64"
 if /I "%TARGET_ARCH%"=="aarch64" set "TARGET_ARCH=arm64"
 if /I "%TARGET_ARCH%"=="all" (
     if defined INSTALL_ARG (
-        call "%~f0" "%BUILD_TYPE%" "%INSTALL_ARG%\windows-x64" x64
+        call "%~f0" "%BUILD_TYPE%" "%INSTALL_ARG%\windows-x64" x64 %PACKAGE_ARG%
         if errorlevel 1 goto :fail
-        call "%~f0" "%BUILD_TYPE%" "%INSTALL_ARG%\windows-arm64" arm64
+        call "%~f0" "%BUILD_TYPE%" "%INSTALL_ARG%\windows-arm64" arm64 %PACKAGE_ARG%
         if errorlevel 1 goto :fail
     ) else (
-        call "%~f0" "%BUILD_TYPE%" "%~dp0install\windows-x64" x64
+        call "%~f0" "%BUILD_TYPE%" "%~dp0install\windows-x64" x64 %PACKAGE_ARG%
         if errorlevel 1 goto :fail
-        call "%~f0" "%BUILD_TYPE%" "%~dp0install\windows-arm64" arm64
+        call "%~f0" "%BUILD_TYPE%" "%~dp0install\windows-arm64" arm64 %PACKAGE_ARG%
         if errorlevel 1 goto :fail
     )
     popd
@@ -90,6 +101,12 @@ echo ================ INSTALLATION AND PACKAGING ================
 cmake --install "%TARGET_DIR%" --prefix "%INSTALL_DIR%" --config %BUILD_TYPE%
 if errorlevel 1 goto :fail
 
+if defined PACKAGE_ARG (
+    cmake "-DSDK_BUILD_DIR=%TARGET_DIR%" "-DSDK_CONFIGURATION=%BUILD_TYPE%" ^
+        -P "%~dp0scripts\package-engine-sdk.cmake"
+    if errorlevel 1 goto :fail
+)
+
 popd
 endlocal
 exit /b 0
@@ -99,3 +116,16 @@ set "BUILD_EXIT_CODE=%errorlevel%"
 if "%BUILD_EXIT_CODE%"=="0" set "BUILD_EXIT_CODE=1"
 popd
 endlocal & exit /b %BUILD_EXIT_CODE%
+
+:clean
+setlocal DisableDelayedExpansion
+if not "%~3"=="" goto :invalid_clean_args
+set "CLEAN_DIST="
+if /I "%~2"=="--dist" set CLEAN_DIST="%~dp0dist"
+if not "%~2"=="" if not defined CLEAN_DIST goto :invalid_clean_args
+cmake -E rm -rf -- "%~dp0build" "%~dp0install" %CLEAN_DIST%
+exit /b %errorlevel%
+
+:invalid_clean_args
+echo Usage: mingwBuild.bat clean [--dist]
+exit /b 2

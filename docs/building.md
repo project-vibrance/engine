@@ -200,6 +200,33 @@ architecture when the matching development packages are available.
 
 For desktop integrations, see the [native feature table](platforms.md#native-services).
 
+## Cleaning and packaging
+
+Run `./unixBuild.sh clean` on Unix or macOS, or `mingwBuild.bat clean` on
+Windows, to remove this checkout's `build/` and `install/` trees.
+Append `--dist` to also remove `dist/`.
+
+Append `package` to an engine build to archive the installed SDK for each
+selected target. Use `all` to build and package both architectures supported
+by the host platform.
+
+```sh
+./unixBuild.sh Release all package
+```
+
+```bat
+mingwBuild.bat Release all package
+```
+
+Archives are written to `dist/sdk/release/` or `dist/sdk/debug/` with the
+name `version-date.revision-stage_platform`. For example, a macOS ARM64
+build might produce `0.1.0-20261202.0-b_macos-silicon.tar.gz`. The UTC date
+and revision come from the engine build metadata. Windows uses ZIP, while
+Unix and macOS use gzip-compressed tar archives. Extract an archive and pass
+its top-level directory as the engine SDK prefix when building downstream
+projects. The normal Linux build can also stage the KWin effect separately
+for the host compositor.
+
 ## Direct CMake and tests
 
 For an already configured build tree:

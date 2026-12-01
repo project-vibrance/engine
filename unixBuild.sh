@@ -3,20 +3,34 @@
 # SPDX-License-Identifier: Apache-2.0
 
 set -euo pipefail
-source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/scripts/build-logging.sh"
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+if [[ "${1:-}" == clean ]]; then
+  clean_dirs=("${SCRIPT_DIR}/build" "${SCRIPT_DIR}/install")
+  if (( $# == 2 )) && [[ "$2" == --dist ]]; then
+    clean_dirs+=("${SCRIPT_DIR}/dist")
+  elif (( $# != 1 )); then
+    echo "Usage: $0 clean [--dist]" >&2
+    exit 2
+  fi
+  rm -rf -- "${clean_dirs[@]}"
+  exit 0
+fi
+
+source "${SCRIPT_DIR}/scripts/build-logging.sh"
 vibrance_logged_build engine "${BASH_SOURCE[0]}" "$@"
 
 set -x
 
-SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 cd "${SCRIPT_DIR}"
 
 
 
 KWIN_GLASS=auto
+PACKAGE_SDK=0
 BUILD_ARGS=()
 for argument in "$@"; do
   case "${argument}" in
+    package) PACKAGE_SDK=1 ;;
     --kwin-glass) KWIN_GLASS=build ;;
     --install-kwin-glass) KWIN_GLASS=install ;;
     --no-kwin-glass) KWIN_GLASS=off ;;
@@ -31,7 +45,7 @@ case "${1:-Debug}" in
   *) echo "Expected Debug or Release as the first argument." >&2; exit 1 ;;
 esac
 if (( $# > 3 )); then
-  echo "Usage: $0 [Debug|Release] [SDK install prefix|platform] [platform] [--kwin-glass|--install-kwin-glass|--no-kwin-glass]" >&2
+  echo "Usage: $0 [Debug|Release] [SDK install prefix|platform] [platform] [package] [--kwin-glass|--install-kwin-glass|--no-kwin-glass]" >&2
   exit 1
 fi
 
@@ -151,5 +165,9 @@ for TARGET_ARCH in "${ARCHITECTURES[@]}"; do (
     else
       bash "${glass_builder[@]}"
     fi
+  fi
+  if (( PACKAGE_SDK )); then
+    cmake "-DSDK_BUILD_DIR=${TARGET_DIR}" "-DSDK_CONFIGURATION=${BUILD_TYPE}" \
+      -P "${SCRIPT_DIR}/scripts/package-engine-sdk.cmake"
   fi
 ); done
