@@ -700,6 +700,11 @@ public:
         return true;
     }
 
+    float player_gain(std::uint32_t processId)
+    {
+        return qualityProbe ? qualityProbe->player_gain(processId) : 1.0f;
+    }
+
     bool enqueue(std::uint32_t command)
     {
         if (command < VIBRANCE_WIN32_MEDIA_TOGGLE_PLAY_PAUSE ||
@@ -2394,6 +2399,20 @@ vibrance_win32_interop_get_media_snapshot(
     catch (...)
     {
         return 0u;
+    }
+}
+
+extern "C" __declspec(dllexport) float __cdecl
+vibrance_win32_interop_get_player_gain(VibranceWin32InteropHandle handle, std::uint32_t processId)
+{
+    try
+    {
+        auto* bridge = static_cast<Win32InteropBridge*>(handle);
+        return bridge ? bridge->player_gain(processId) : 1.0f;
+    }
+    catch (...)
+    {
+        return 1.0f;
     }
 }
 

@@ -33,6 +33,7 @@
 #include <mmdeviceapi.h>
 #include <mmreg.h>
 #include <propidl.h>
+#include <tlhelp32.h>
 #endif
 
 namespace
@@ -97,6 +98,27 @@ namespace
         std::atomic<ULONG> references { 1u };
     };
 
+    std::vector<DWORD> audio_process_tree(DWORD root)
+    {
+        std::vector<DWORD> processes { root };
+        const HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0u);
+        if (snapshot == INVALID_HANDLE_VALUE) return processes;
+        PROCESSENTRY32W process {};
+        process.dwSize = sizeof(process);
+        std::vector<std::pair<DWORD, DWORD>> parents;
+        for (BOOL available = Process32FirstW(snapshot, &process); available;
+            available = Process32NextW(snapshot, &process))
+            parents.emplace_back(process.th32ProcessID, process.th32ParentProcessID);
+        CloseHandle(snapshot);
+
+        for (std::size_t i = 0; i < processes.size(); ++i)
+            for (const auto& [pid, parent] : parents)
+                if (pid != 0u && parent == processes[i] &&
+                    std::ranges::find(processes, pid) == processes.end())
+                    processes.push_back(pid);
+        return processes;
+    }
+
     struct SourceSessionVolume
     {
         struct Session
@@ -133,8 +155,7 @@ namespace
             if (now >= nextDiscovery)
             {
                 discover(processId);
-                nextDiscovery = now + (cached.empty() ?
-                    std::chrono::milliseconds(200) : std::chrono::milliseconds(2000));
+                nextDiscovery = now + std::chrono::seconds(2);
             }
             float volume = 1.0f;
             bool found = false;
@@ -162,12 +183,14 @@ namespace
                 volume = value;
                 found = true;
             }
+            if (!found) nextDiscovery = std::min(nextDiscovery, now + std::chrono::milliseconds(200));
             return found && !ambiguous ? volume : 1.0f;
         }
 
         void discover(DWORD processId)
         {
             clear();
+            const auto processes = audio_process_tree(processId);
             IMMDeviceEnumerator* enumerator = nullptr;
             IMMDeviceCollection* devices = nullptr;
             if (SUCCEEDED(CoCreateInstance(CLSID_MMDeviceEnumerator, nullptr, CLSCTX_ALL,
@@ -198,7 +221,8 @@ namespace
                             if (SUCCEEDED(sessions->GetSession(j, &control)) &&
                                 SUCCEEDED(control->QueryInterface(__uuidof(IAudioSessionControl2),
                                     reinterpret_cast<void**>(&identity))) &&
-                                SUCCEEDED(identity->GetProcessId(&pid)) && pid == processId &&
+                                SUCCEEDED(identity->GetProcessId(&pid)) &&
+                                std::ranges::find(processes, pid) != processes.end() &&
                                 SUCCEEDED(control->GetState(&state)) && state != AudioSessionStateExpired &&
                                 SUCCEEDED(control->QueryInterface(__uuidof(ISimpleAudioVolume),
                                     reinterpret_cast<void**>(&gain))))

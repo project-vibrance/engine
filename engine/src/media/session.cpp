@@ -53,6 +53,7 @@ struct GlobalMediaSession::Impl
     VibranceWin32InteropHandle handle = nullptr;
     VibranceWin32InteropDestroyFn destroy = nullptr;
     VibranceWin32InteropGetMediaSnapshotFn getMediaSnapshot = nullptr;
+    VibranceWin32InteropGetPlayerGainFn getPlayerGain = nullptr;
     VibranceWin32InteropSendMediaCommandFn sendMediaCommand = nullptr;
     VibranceWin32InteropSeekMediaFn seekMedia = nullptr;
 
@@ -118,6 +119,8 @@ struct GlobalMediaSession::Impl
             load_function<VibranceWin32InteropSendMediaCommandFn>(
                 module,
                 VIBRANCE_WIN32_INTEROP_SEND_MEDIA_COMMAND_SYMBOL);
+        getPlayerGain = load_function<VibranceWin32InteropGetPlayerGainFn>(
+            module, VIBRANCE_WIN32_INTEROP_GET_PLAYER_GAIN_SYMBOL);
         seekMedia = load_function<VibranceWin32InteropSeekMediaFn>(
             module,
             VIBRANCE_WIN32_INTEROP_SEEK_MEDIA_SYMBOL);
@@ -378,6 +381,15 @@ bool GlobalMediaSession::seek(std::int64_t positionMilliseconds)
     const bool succeeded = impl && impl->seek(positionMilliseconds);
     provider_diagnostic(!succeeded, "seek: " + std::string(succeeded ? "succeeded" : "failed"));
     return succeeded;
+}
+
+float GlobalMediaSession::player_gain() const
+{
+#if defined(_WIN32) && !defined(VIBRANCE_FORCE_PORTABLE_MEDIA_SESSION)
+    if (impl && impl->handle && impl->getPlayerGain && impl->snapshot.sourceProcessId != 0u)
+        return impl->getPlayerGain(impl->handle, impl->snapshot.sourceProcessId);
+#endif
+    return 1.0f;
 }
 
 const MediaSessionSnapshot& GlobalMediaSession::snapshot() const
