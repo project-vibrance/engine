@@ -388,6 +388,8 @@ float GlobalMediaSession::player_gain() const
 #if defined(_WIN32) && !defined(VIBRANCE_FORCE_PORTABLE_MEDIA_SESSION)
     if (impl && impl->handle && impl->getPlayerGain && impl->snapshot.sourceProcessId != 0u)
         return impl->getPlayerGain(impl->handle, impl->snapshot.sourceProcessId);
+#elif (defined(__APPLE__) || defined(VIBRANCE_HAS_GIO)) && !defined(VIBRANCE_FORCE_PORTABLE_MEDIA_SESSION)
+    if (impl) return impl->provider.player_gain();
 #endif
     return 1.0f;
 }

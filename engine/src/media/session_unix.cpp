@@ -20,6 +20,7 @@ extern "C"
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <condition_variable>
 #include <fstream>
 #include <limits>
@@ -169,6 +170,7 @@ struct Player
     std::string artworkUri;
     std::string mediaUri;
     MediaPlaybackQuality localQuality = MediaPlaybackQuality::eUnknown;
+    float playerGain = 1.0f;
     bool canSeek = false;
 };
 
@@ -189,6 +191,9 @@ Player read_player(GDBusConnection* bus, const char* service, GCancellable* canc
     snapshot.playbackStatus = status == "Playing" ? MediaSessionPlaybackStatus::ePlaying :
         status == "Paused" ? MediaSessionPlaybackStatus::ePaused : MediaSessionPlaybackStatus::eStopped;
     snapshot.positionMilliseconds = time_property(values.get(), "Position");
+    double volume = 1.0;
+    if (g_variant_lookup(values.get(), "Volume", "d", &volume) && std::isfinite(volume) && volume >= 0.0)
+        player.playerGain = static_cast<float>(std::min(volume, 1.0));
     if (boolean_property(values.get(), "CanControl"))
     {
         snapshot.canTogglePlayPause = boolean_property(values.get(),
@@ -378,6 +383,12 @@ bool UnixMediaSession::refresh(MediaSessionSnapshot& snapshot)
     const bool changed = snapshot.revision != impl->displayed.snapshot.revision;
     if (changed) snapshot = impl->displayed.snapshot;
     return changed;
+}
+
+float UnixMediaSession::player_gain() const
+{
+    std::lock_guard lock(impl->mutex);
+    return impl->displayed.playerGain;
 }
 
 bool UnixMediaSession::send(const MediaSessionSnapshot& snapshot, MediaSessionCommand command)

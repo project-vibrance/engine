@@ -11,6 +11,7 @@ public:
     UnixMediaSession();
     ~UnixMediaSession();
     bool refresh(MediaSessionSnapshot& snapshot);
+    float player_gain() const;
     bool send(const MediaSessionSnapshot& snapshot, MediaSessionCommand command);
     bool seek(const MediaSessionSnapshot& snapshot, std::int64_t position);
 

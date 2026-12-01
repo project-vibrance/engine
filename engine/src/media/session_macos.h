@@ -11,6 +11,7 @@ public:
     MacMediaSession();
     ~MacMediaSession();
     bool refresh(MediaSessionSnapshot& snapshot);
+    float player_gain() const;
     bool send(MediaSessionCommand command);
     bool seek(std::int64_t milliseconds);
 

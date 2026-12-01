@@ -9,6 +9,8 @@
 #include <vibranceUI/media/session.h>
 #include <array>
 #include <chrono>
+#include <cmath>
+#include <optional>
 #include <libproc.h>
 #include <vector>
 
@@ -180,6 +182,36 @@ inline MediaPlaybackQuality detect(std::span<media_quality_detection::Node> node
     return media_quality_detection::detect<true>(nodes, title, artist, album);
 }
 
+struct SpotifyVolume
+{
+    std::optional<float> gain;
+    bool ambiguous = false;
+
+    void read(AXUIElementRef slider, id value)
+    {
+        if (ambiguous || ![value isKindOfClass:NSNumber.class]) return;
+        const double position = [value doubleValue];
+        if (!(position >= 0.0 && position <= 1.0)) return;
+        static NSArray* const names = @[(__bridge NSString*)kAXMinValueAttribute,
+            (__bridge NSString*)kAXMaxValueAttribute, (__bridge NSString*)kAXEnabledAttribute];
+        CFArrayRef values = nullptr;
+        const AXError error = AXUIElementCopyMultipleAttributeValues(slider,
+            (__bridge CFArrayRef)names, 0, &values);
+        NSArray* attributes = CFBridgingRelease(values);
+        if (error != kAXErrorSuccess || attributes.count != 3 ||
+            ![attributes[0] isKindOfClass:NSNumber.class] || [attributes[0] doubleValue] != 0.0 ||
+            ![attributes[1] isKindOfClass:NSNumber.class] || [attributes[1] doubleValue] != 1.0 ||
+            ![attributes[2] isKindOfClass:NSNumber.class] || ![attributes[2] boolValue]) return;
+        if (gain)
+        {
+            gain.reset();
+            ambiguous = true;
+        }
+        else
+            gain = position == 0.0 ? 0.0f : static_cast<float>(std::pow(10.0, 2.5 * (position - 1.0)));
+    }
+};
+
 inline bool prepare_application(AXUIElementRef element, uint32_t pid)
 {
     NSRunningApplication* application = [NSRunningApplication runningApplicationWithProcessIdentifier:pid];
@@ -217,9 +249,11 @@ class MacPlaybackQualityProbe
     std::string sourceApp, title, artist, album;
     int64_t durationMilliseconds = 0;
     MediaPlaybackQuality quality = MediaPlaybackQuality::eUnknown;
+    float playerGain = 1.0f;
 
     static bool flatten(AXUIElementRef element, int parent, unsigned depth,
-        std::vector<media_quality_detection::Node>& nodes, Clock::time_point deadline)
+        std::vector<media_quality_detection::Node>& nodes, mac_media_quality::SpotifyVolume* volume,
+        Clock::time_point deadline)
     {
         const auto now = Clock::now();
         if (depth > 40 || nodes.size() >= 1024 || now >= deadline) return false;
@@ -242,6 +276,8 @@ class MacPlaybackQualityProbe
         nodes.push_back(std::move(node));
         if (!nodes.back().visible || nodes.back().role == media_quality_detection::Role::eExcluded)
             return true;
+        if (volume && nodes.back().role == media_quality_detection::Role::eSlider)
+            volume->read(element, attributes[4]);
         id children = attributes[7];
         if (![children isKindOfClass:NSArray.class])
             return mac_media_quality::absent_attribute(children) && Clock::now() < deadline;
@@ -249,12 +285,14 @@ class MacPlaybackQualityProbe
         {
             CFTypeRef value = (__bridge CFTypeRef)child;
             if (CFGetTypeID(value) != AXUIElementGetTypeID() ||
-                !flatten((AXUIElementRef)value, index, depth + 1, nodes, deadline)) return false;
+                !flatten((AXUIElementRef)value, index, depth + 1, nodes, volume, deadline)) return false;
         }
         return Clock::now() < deadline;
     }
 
 public:
+    float player_gain() const { return playerGain; }
+
     MediaPlaybackQuality refresh(const MediaSessionSnapshot& snapshot)
     {
         if (!snapshot.sessionAvailable || snapshot.title.empty() ||
@@ -262,6 +300,7 @@ public:
         {
             quality = MediaPlaybackQuality::eUnknown;
             sampledAt = {};
+            playerGain = 1.0f;
             return quality;
         }
         const uint32_t pid = mac_media_quality::ui_process(snapshot);
@@ -269,6 +308,7 @@ public:
         {
             quality = MediaPlaybackQuality::eUnknown;
             sampledAt = {};
+            playerGain = 1.0f;
             return quality;
         }
         if (!AXIsProcessTrusted())
@@ -284,6 +324,7 @@ public:
             }
             quality = MediaPlaybackQuality::eUnknown;
             sampledAt = {};
+            playerGain = 1.0f;
             return quality;
         }
         const bool changed = pid != processId || sourceProcessId != snapshot.sourceProcessId ||
@@ -292,6 +333,8 @@ public:
             durationMilliseconds != snapshot.durationMilliseconds;
         const auto now = Clock::now();
         if (!changed && now - sampledAt < std::chrono::seconds(2)) return quality;
+        if (pid != processId || sourceProcessId != snapshot.sourceProcessId || sourceApp != snapshot.sourceApp)
+            playerGain = 1.0f;
         processId = pid;
         sourceProcessId = snapshot.sourceProcessId;
         if (sourceApp != snapshot.sourceApp) preparedProcessId = 0;
@@ -307,8 +350,13 @@ public:
         if (pid != preparedProcessId && mac_media_quality::prepare_application(application, pid))
             preparedProcessId = pid;
         std::vector<media_quality_detection::Node> nodes;
-        const bool complete = flatten(application, -1, 0, nodes, now + std::chrono::milliseconds(250));
+        mac_media_quality::SpotifyVolume volume;
+        NSRunningApplication* player = [NSRunningApplication runningApplicationWithProcessIdentifier:static_cast<pid_t>(pid)];
+        const bool spotify = [player.bundleIdentifier isEqualToString:@"com.spotify.client"];
+        const bool complete = flatten(application, -1, 0, nodes, spotify ? &volume : nullptr,
+            now + std::chrono::milliseconds(250));
         CFRelease(application);
+        if (complete && volume.gain) playerGain = *volume.gain;
         if (complete)
             quality = mac_media_quality::detect(nodes,
                 mac_media_quality::wide([NSString stringWithUTF8String:title.c_str()]),
