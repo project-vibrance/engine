@@ -63,7 +63,8 @@ int main()
         Bounds { 0, 0, 10, 10 }, Bounds { 9, 0, 10, 10 },
         Bounds { 18, 0, 10, 10 }, Bounds { 27, 0, 10, 10 } };
     if (!equivalent(chain, mixed) || !equivalent(std::span<const Bounds> {}, std::span<const uint8_t> {})) return 1;
-    std::mt19937 random(0x52656e64u);
+    std::mt19937 generator(0x52656e64u);
+    const auto random = [&generator] { return static_cast<uint32_t>(generator()); };
     for (uint32_t fixture = 0u; fixture < 2000u; ++fixture)
     {
         std::vector<Bounds> bounds;

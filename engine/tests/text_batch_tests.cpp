@@ -181,7 +181,8 @@ int main()
     passed &= expect(vibrance::vulkan::text_batch_bounds_overlap(nearLimit, nearLimit),
         "Bounds overlap must not wrap near the coordinate limit.");
 
-    std::mt19937 random(0x54e87u);
+    std::mt19937 generator(0x54e87u);
+    const auto random = [&generator] { return static_cast<uint32_t>(generator()); };
     for (uint32_t fixture = 0u; fixture < 2000u; ++fixture)
     {
         std::vector<Bounds> glyphs(random() % 130u);
