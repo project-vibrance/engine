@@ -23,15 +23,22 @@ mingwBuild.bat Release all
 ```
 
 ```sh
-./unixBuild.sh Release '' all
+./unixBuild.sh Release all
 ```
 
-The Windows command builds separate x64 and ARM64 SDKs. On macOS, the Unix command
-builds separate Apple Silicon and Intel SDKs. See the build guide for prerequisites,
-single-architecture builds and Linux usage.
+The Windows command builds x64 and ARM64 SDKs. On macOS, the Unix command builds
+Apple Silicon and Intel SDKs. On Linux, it can build x86-64 and ARM64 SDKs when
+the required cross-toolchain is available. Omit `all` to build for the host.
+See the build guide for prerequisites, target-specific setup and installation
+paths.
 
-The source has three useful entry points: `CMakeLists.txt` orchestrates dependency
-setup, `engine/CMakeLists.txt` assembles the SDK, and
+Linux builds support X11 and Wayland windowing and include platform integrations
+for desktop presentation and services. The available behaviour depends on the
+desktop session and the optional dependencies used to build the SDK; see
+[Platforms](docs/platforms.md).
+
+The source has three useful entry points: `CMakeLists.txt` orchestrates
+dependency setup, `engine/CMakeLists.txt` assembles the SDK, and
 `engine/include/vibranceUI/engine.h` provides the compatibility umbrella API.
 Focused public headers are available under `engine/include/vibranceUI/`.
 
@@ -41,15 +48,10 @@ shaders, tests, build scripts and starter code. The starter template includes
 its own copy of the licence so it can be distributed separately.
 
 Third-party code retains its upstream terms; see [NOTICE](NOTICE). Microsoft
-Detours keeps its original notices, and the Liquid Glass optical shader identifies
-both Apache-2.0 additions and MIT-licensed adapted portions. External dependencies
-retain their own licences and attribution.
+Detours keeps its original notices, and the Liquid Glass optical shader
+identifies both Apache-2.0 additions and MIT-licensed adapted portions. External
+dependencies retain their own licences and attribution.
 
-SDK installations include `LICENCE` and `NOTICE` under `share/vibrance_engine`.
-Dependency notices installed by the build are under
+SDK installations include `LICENCE` and `NOTICE` under
+`share/vibrance_engine`. Dependency notices installed by the build are under
 `share/vibrance_engine/licences`.
-
-First-party code keeps only licensing comments and executable directives such as
-shebangs. Third-party source retains its upstream comments and notices. Compilers
-discard source comments; the Metal shader embedding step also omits licence
-headers from runtime shader strings while keeping them in the source files.
