@@ -13,6 +13,34 @@ int main()
         if (!result) { std::cerr << message << '\n'; ++failures; }
     };
     const auto near = [](glm::vec4 a, glm::vec4 b) { return glm::length(a - b) < 0.01f; };
+    {
+        Renderer2DScene scene;
+        UiBuilder ui(scene);
+        const auto makeButton = [&](float y, float radius) {
+            const auto entity = scene.create_shape({ 0.0f, y }, { 100.0f, 30.0f },
+                make_solid_style("#FFFFFFFF"), Renderer2DPrimitive::eRoundedRectangle);
+            ui.set_shape(entity, radius);
+            auto& visual = scene.registry().emplace<InteractiveVisual2DComponent>(entity);
+            visual.scale = { 1.2f, 1.4f };
+            return entity;
+        };
+        const auto pill = makeButton(0.0f, 15.0f);
+        const auto rounded = makeButton(60.0f, 8.0f);
+        const auto plan = scene.build_render_plan(0.0, 0u);
+        bool pillRounded = false;
+        bool roundedUnchanged = false;
+        for (const auto* shapes : { &plan.shapes, &plan.cachedShapes })
+            for (const auto& batch : *shapes)
+            {
+                if (batch.entity == pill)
+                    pillRounded = std::abs(batch.effect0.x - batch.rect.w * 0.5f) < 0.01f &&
+                        batch.effect0.x > 15.0f;
+                if (batch.entity == rounded)
+                    roundedUnchanged = batch.effect0.x == 8.0f;
+            }
+        expect(pillRounded && roundedUnchanged,
+            "Stretching must preserve a pill's semicircular ends and ordinary fixed corner radii");
+    }
     for (const float dpi : { 1.0f, 1.5f, 2.0f })
     for (const glm::vec2 animatedScale : { glm::vec2(0.6f), glm::vec2(1.12f), glm::vec2(0.8f, 0.65f) })
     {

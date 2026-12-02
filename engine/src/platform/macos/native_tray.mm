@@ -270,7 +270,9 @@ void NativeTray::show_native_menu()
 {
     if (impl && impl->statusItem && impl->nativeMenu)
     {
-        [impl->statusItem popUpStatusItemMenu:impl->nativeMenu];
+        [impl->statusItem setMenu:impl->nativeMenu];
+        [[impl->statusItem button] performClick:nil];
+        impl->apply_menu_mode();
     }
 }
 

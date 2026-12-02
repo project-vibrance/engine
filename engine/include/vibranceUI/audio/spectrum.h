@@ -45,6 +45,24 @@ struct AudioSpectrumOptions
 
 
 
+struct AudioSpectrumBandEnvelope
+{
+    float minimumFrequencyHz = 20.0f;
+    float maximumFrequencyHz = 6000.0f;
+    float decibelFloor = -70.0f;
+    float decibelRange = 60.0f;
+    float responseExponent = 1.0f;
+    float attackSeconds = 0.035f;
+    float releaseSeconds = 0.020f;
+    float energySmoothingSeconds = 0.0f;
+};
+
+struct AudioSpectrumEnvelopeOptions
+{
+    std::span<const AudioSpectrumBandEnvelope> bands;
+    float delaySeconds = 0.0f;
+};
+
 class VIBRANCE_ENGINE_API AudioSpectrumProcessor
 {
 public:
@@ -53,6 +71,8 @@ public:
     explicit AudioSpectrumProcessor(
         AudioSpectrumOptions options = {},
         float sampleRateHz = 44100.0f);
+    AudioSpectrumProcessor(AudioSpectrumOptions options,
+        AudioSpectrumEnvelopeOptions envelope, float sampleRateHz = 44100.0f);
     ~AudioSpectrumProcessor();
 
     AudioSpectrumProcessor(const AudioSpectrumProcessor&) = delete;

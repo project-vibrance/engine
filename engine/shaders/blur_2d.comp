@@ -19,6 +19,8 @@ const uint STYLE_BLUR_FOLLOWS_FILL_ALPHA = 1u << 20;
 const uint STYLE_BLUR_INHERITED_SHAPE_MASK = 1u << 21;
 const uint STYLE_LIQUID_GLASS = 1u << 22;
 const uint STYLE_LIQUID_PAINTED_SURFACE = 1u << 19;
+const uint STYLE_LIQUID_SLIDER_LENS = 1u << 10;
+const uint STYLE_LIQUID_COMPACT_LENS = 1u << 27;
 const uint STYLE_LIQUID_PRESERVE_BACKDROP_COLOUR = 1u << 28;
 const uint STYLE_BLUR_PRESERVE_SOURCE_ALPHA = 1u << 25;
 const uint BLUR_USE_STATIC_BACKDROP = 1u << 31;
@@ -486,7 +488,7 @@ vec4 liquid_backdrop(vec2 point, float radius, float diffusion, bool painted, bo
         blur_input_color_at(point + across - along, false) +
         blur_input_color_at(point - across + along, false) +
         blur_input_color_at(point - across - along, false)) * 0.25;
-    if (!preserveColour) detail.rgb = mix(detail.rgb, min(detail.rgb, wide.rgb), 0.70);
+    if (!preserveColour) detail.rgb = mix(detail.rgb, min(detail.rgb, wide.rgb), mix(0.16, 0.70, diffusion));
     return mix(detail, wide, diffusion);
 }
 
@@ -591,8 +593,11 @@ void main() {
         float shortSide = min(pc.rect.z, pc.rect.w);
         bool paintedGlass = (pc.data.y & STYLE_LIQUID_PAINTED_SURFACE) != 0u;
         bool preserveColour = (pc.data.y & STYLE_LIQUID_PRESERVE_BACKDROP_COLOUR) != 0u;
-        float edge = glass_edge_thickness(pc.rect.z, pc.rect.w, pc.effect0.y);
-        float rimWidth = clamp(shortSide / 96.0, 0.75, 1.5);
+        bool compactLens = (pc.data.y & STYLE_LIQUID_COMPACT_LENS) != 0u;
+        bool sliderLens = compactLens && (pc.data.y & STYLE_LIQUID_SLIDER_LENS) != 0u;
+        float edge = compactLens ? max(shortSide * 0.42, 1.0) :
+            glass_edge_thickness(pc.rect.z, pc.rect.w, pc.effect0.y);
+        float rimWidth = glass_rim_width(shortSide);
         vec2 normal = vec2(0.0);
         if (glass_lens_band(distance, edge, pc.rect.z, pc.rect.w, 1.0) > 0.0 || distance > -5.0 * rimWidth) {
             normal = vec2(shape_sdf(p + vec2(0.5, 0.0)) - shape_sdf(p - vec2(0.5, 0.0)),
@@ -600,48 +605,69 @@ void main() {
             normal /= max(length(normal), 0.0001);
         }
         float band = glass_lens_band(distance, edge, pc.rect.z, pc.rect.w, normal.x);
+        float rimTaper = compactLens ? smoothstep(0.0, max(shortSide * 0.12, 1.5), -distance) : 1.0;
         float strength = float(pc.data.z & 127u) / 127.0;
         float bend = glass_refraction_strength(pc.rect.z, pc.rect.w, strength, pc.effect0.y);
         if (paintedGlass) bend *= 0.15;
         vec2 lensOffset;
         vec2 local = p - pc.rect.xy;
-        glass_lens_offset(distance, edge, bend, normal.x, normal.y,
-            local.x, local.y, pc.rect.z, pc.rect.w, lensOffset.x, lensOffset.y);
+        if (compactLens) {
+            vec2 fromCentre = local - pc.rect.zw * 0.5;
+            float axial = abs(fromCentre.x) * 2.0 / max(pc.rect.z, 1.0);
+            float ends = sliderLens ? smoothstep(0.30, 0.85, axial) : 0.0;
+            float crossSection = sliderLens ? mix(0.96, -0.52, ends) : 0.58;
+            vec2 reduction = fromCentre * vec2(0.08, crossSection) * clamp(strength * 5.0, 0.0, 1.0);
+            vec2 bevel = normal * vec2(1.0, sliderLens ? mix(abs(normal.x), 1.0, ends) : abs(normal.x));
+            lensOffset = reduction - bevel *
+                (min(bend * (sliderLens ? 1.8 : 1.3), edge * 0.34) * band * band * mix(0.25, 1.0, rimTaper));
+        } else
+            glass_lens_offset(distance, edge, bend, normal.x, normal.y,
+                local.x, local.y, pc.rect.z, pc.rect.w, lensOffset.x, lensOffset.y);
         vec2 samplePoint = vec2(pixel) + lensOffset;
-        vec2 opticalNormal = dot(lensOffset, lensOffset) > 0.0001 ? -normalize(lensOffset) : normal;
+        vec2 opticalNormal = !compactLens && dot(lensOffset, lensOffset) > 0.0001 ?
+            -normalize(lensOffset) : normal;
         float footprint = diffusionRadius > 0.0 && band > 0.0 ? glass_lens_footprint(
             distance, edge, bend, normal.x, normal.y, local.x, local.y, pc.rect.z, pc.rect.w) : 1.0;
-        float diffusion = smoothstep(0.5, 18.0, diffusionRadius);
+        float diffusion = glass_rim_diffusion(diffusionRadius, band);
         bool opticalTone = strength > 0.0 || diffusionRadius > 0.5;
         source = !opticalTone && !paintedGlass ? blur_input_color_at(samplePoint, false) :
             liquid_backdrop(samplePoint, radius, diffusion, paintedGlass, preserveColour, opticalNormal, footprint);
-        float dispersion = glass_dispersion_strength(float((pc.data.z >> 7u) & 127u) / 127.0) *
-            band * (1.0 - diffusion * 0.75);
+        float spread = float((pc.data.z >> 7u) & 127u) / 127.0;
+        float dispersion = compactLens ?
+            spread * clamp(shortSide * 0.075, 1.4, 3.0) * band * sqrt(band) *
+                mix(0.45, 1.0, rimTaper) * (sliderLens ? 1.25 : 1.0) :
+            glass_dispersion_strength(spread) * band * (1.0 - diffusion * 0.75);
 
 
         if (dispersion > 0.0) {
             source.r = liquid_backdrop(samplePoint + opticalNormal * dispersion, radius, diffusion, paintedGlass, preserveColour, opticalNormal, footprint).r;
             source.b = liquid_backdrop(samplePoint - opticalNormal * dispersion, radius, diffusion, paintedGlass, preserveColour, opticalNormal, footprint).b;
         }
-        if (!paintedGlass && !preserveColour && opticalTone) source.rgb = liquid_tone(source.rgb);
-        if (distance > -5.0 * rimWidth) {
+        if (!paintedGlass && !preserveColour && opticalTone)
+            source.rgb = mix(source.rgb, liquid_tone(source.rgb), 1.0 - 0.5 * band * band);
+        if (compactLens && distance > -5.0 * rimWidth) {
+            float rim = float((pc.data.z >> 14u) & 127u) / 127.0;
+            float width = clamp(shortSide * 0.037, 1.00, 1.60);
+            float depth = -distance;
+            float stroke = smoothstep(-0.55, 0.35, depth) *
+                (1.0 - smoothstep(width * 0.60, width * 1.55, depth));
+            float luminance = dot(source.rgb, vec3(0.2126, 0.7152, 0.0722));
+            float contour = mix(0.62, 0.16, smoothstep(0.15, 0.72, luminance));
+            source.rgb = mix(source.rgb, vec3(contour),
+                rim * stroke * (0.28 + 0.14 * abs(normal.x)));
+            float lip = depth / width - 1.85;
+            float facing = normal.y - normal.x * 0.12;
+            float light = 0.12 + 0.28 * facing * facing;
+            source.rgb += max(vec3(1.04) - source.rgb, vec3(0.0)) *
+                (rim * light * exp(-lip * lip / 0.65));
+        } else if (distance > -5.0 * rimWidth) {
             float phase = float((pc.data.z >> 21u) & 255u) / 255.0 * 6.2831853;
             float light = (pc.data.y & STYLE_LIQUID_STATIC_RIM) != 0u ? 1.0 :
                 0.7 + 0.3 * cos(phase + (p.x - pc.rect.x) / max(pc.rect.z, 1.0) * 3.14159265 + normal.y * 0.8);
             float rim = float((pc.data.z >> 14u) & 127u) / 127.0;
-            float vertical = pow(abs(normal.y), 3.5);
-            float edgeDistance = distance / rimWidth;
-            float coreDistance = edgeDistance + (paintedGlass ? 1.15 : 0.35);
-            float core = exp(-coreDistance * coreDistance / 0.55);
-            float soft = exp(-(edgeDistance + 1.4) * (edgeDistance + 1.4) / 3.0);
-            float highlight = rim * (0.17 * core + 0.018 * soft) * vertical * light;
-            if (paintedGlass) highlight = rim * mix(0.035 * soft, 0.56 * core + 0.08 * soft, vertical) * light;
-            if (paintedGlass) highlight *= 0.80;
-            float shade = 0.32 * pow(abs(normal.x), 3.0) *
-                exp(-(edgeDistance + 0.15) * (edgeDistance + 0.15) / 0.40);
-            if (paintedGlass) shade = 0.35 * exp(-(edgeDistance + 0.15) * (edgeDistance + 0.15) / 0.40) +
-                0.07 * soft * (1.0 - vertical);
-            source.rgb *= 1.0 - rim * shade;
+            float highlight, shade;
+            glass_rim_response(distance, rimWidth, normal.x, normal.y, rim, light, paintedGlass, highlight, shade);
+            source.rgb *= 1.0 - shade;
             if (highlight > 0.001) {
 
 

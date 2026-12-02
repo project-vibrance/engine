@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include "scene_helpers.h"
+#ifdef VIBRANCE_HAS_DESKTOP_BACKDROP
+#include "../../platform/unix/desktop_backdrop.h"
+#endif
 #include "text_foreground_bounds.h"
 #include <vibranceUI/graphics/liquid_glass_profile.h>
 
@@ -11,9 +14,15 @@ namespace
     {
         const auto* liquid = registry.try_get<LiquidGlassComponent>(entity);
         const auto* transform = registry.try_get<Transform2DComponent>(entity);
-        return liquid && liquid->material == GlassMaterial::eLiquid &&
-            liquid->sceneBackdrop && liquid->rimAnimated && liquid->rim > 0.0f && transform &&
-            transform2_5d_flags(*transform) == 0u;
+        if (!liquid || liquid->material != GlassMaterial::eLiquid || !transform ||
+            transform2_5d_flags(*transform) != 0u) return false;
+#ifdef VIBRANCE_HAS_DESKTOP_BACKDROP
+        const auto* backdrop = registry.try_get<SystemBackdropComponent>(entity);
+        if (registry.ctx().contains<vibrance::DesktopBackdropPaint>() && backdrop &&
+            backdrop->region.provider == SystemBackdropProvider::eDesktopCompositor)
+            return backdrop->region.liquidRimAnimated && backdrop->region.liquidRim > 0.0f;
+#endif
+        return liquid->sceneBackdrop && liquid->rimAnimated && liquid->rim > 0.0f;
     }
 
     bool portable_liquid_rim_visible(const Renderer2DScene& scene,
@@ -658,10 +667,11 @@ entt::entity Renderer2DScene::entity_at(glm::vec2 point)
             entity,
             make_bounds(transform, shape.size));
         const float edgePadding = std::max(style.outlineWidth, 0.0f) + std::max(style.edgeSoftness, 0.0f);
-        if (point_in_primitive(
+        const bool rectangularHit = hitRegion && hitRegion->enabled && hitRegion->rectangular;
+        if (rectangularHit ? point_in_rect(rect, point) : point_in_primitive(
             shape.primitive,
             expand_rect(rect, edgePadding),
-            ui_layout_corner_radii(registry_, entity, shape, edgePadding),
+            ui_layout_corner_radii(registry_, entity, shape, { rect.z, rect.w }, edgePadding),
             point))
         {
             consider_hit_candidate(topmost, registry_, entity, Renderer2DRenderOpType::eShape);
@@ -832,10 +842,11 @@ bool Renderer2DScene::hit_test(glm::vec2 point)
             (hitRegion && hitRegion->enabled))
         {
             const float edgePadding = std::max(style.outlineWidth, 0.0f) + std::max(style.edgeSoftness, 0.0f);
-            if (point_in_primitive(
+            const bool rectangularHit = hitRegion && hitRegion->enabled && hitRegion->rectangular;
+            if (rectangularHit ? point_in_rect(rect, point) : point_in_primitive(
                 shape.primitive,
                 expand_rect(rect, edgePadding),
-                ui_layout_corner_radii(registry_, entity, shape, edgePadding),
+                ui_layout_corner_radii(registry_, entity, shape, { rect.z, rect.w }, edgePadding),
                 point))
             {
                 return true;
@@ -854,7 +865,7 @@ bool Renderer2DScene::hit_test(glm::vec2 point)
             if (point_in_primitive(
                 shape.primitive,
                 expand_rect(shadowRect, shadowPadding),
-                ui_layout_corner_radii(registry_, entity, shape, shadow->spread + shadowPadding),
+                ui_layout_corner_radii(registry_, entity, shape, { rect.z, rect.w }, shadow->spread + shadowPadding),
                 point))
             {
                 return true;
@@ -862,7 +873,8 @@ bool Renderer2DScene::hit_test(glm::vec2 point)
         }
 
         if (const BlurComponent* blur = registry_.try_get<BlurComponent>(entity);
-            blur && alpha_visible(blur->opacity) && point_in_primitive(shape.primitive, rect, ui_layout_corner_radii(registry_, entity, shape), point))
+            blur && alpha_visible(blur->opacity) && point_in_primitive(shape.primitive, rect,
+                ui_layout_corner_radii(registry_, entity, shape, { rect.z, rect.w }), point))
         {
             return true;
         }
@@ -1279,8 +1291,10 @@ void Renderer2DScene::build_render_plan_impl(
         const float transitionShapeBlur = std::max(
             displayTransition.blurRadius,
             interactiveEffects.x);
+        const glm::vec2 visualSize { batch.rect.z, batch.rect.w };
+        const float cornerRadius = shape.corner_radius_for_size(visualSize);
         batch.effect0 = {
-            shape.cornerRadius,
+            cornerRadius,
             style.outlineWidth,
             std::max(std::max(style.edgeSoftness, 0.5f), transitionShapeBlur),
             style.opacity * visualOpacity
@@ -1296,6 +1310,43 @@ void Renderer2DScene::build_render_plan_impl(
             batch.effect0.y = 0.0f;
             batch.flags &= ~eRenderer2DStyleOutline;
         }
+#ifdef VIBRANCE_HAS_DESKTOP_BACKDROP
+        if (const auto* desktop = registry_.ctx().find<vibrance::DesktopBackdropPaint>())
+        {
+            const auto* backdrop = registry_.try_get<SystemBackdropComponent>(entity);
+            if (backdrop && backdrop->region.provider == SystemBackdropProvider::eDesktopCompositor)
+            {
+                const auto& region = backdrop->region;
+                const auto tint = liquidSurface ? region.liquidTint : region.tint;
+                const auto paint = [&](glm::vec4 colour) {
+                    if (desktop->opaqueSurface)
+                    {
+                        const float coverage = 1.0f - std::clamp(colour.a, 0.0f, 1.0f);
+                        const glm::vec3 authored(colour);
+                        const glm::vec3 neutral = glm::mix(authored, glm::vec3(0.46f), 0.17f);
+                        const auto tintColour = glm::mix(neutral, glm::vec3(tint.red, tint.green, tint.blue),
+                            std::clamp(tint.alpha, 0.0f, 1.0f));
+                        return glm::vec4(glm::mix(authored, tintColour, coverage), 1.0f);
+                    }
+                    const float baseAlpha = std::clamp(colour.a, 0.18f, 1.0f);
+                    const float tintAlpha = std::clamp(tint.alpha, 0.0f, 1.0f) * (1.0f - baseAlpha);
+                    const float alpha = baseAlpha + tintAlpha;
+                    const glm::vec3 rgb = (glm::vec3(colour) * baseAlpha +
+                        glm::vec3(tint.red, tint.green, tint.blue) * tintAlpha) / alpha;
+                    return glm::vec4(rgb, alpha);
+                };
+                batch.color0 = paint(batch.color0);
+                batch.color1 = paint(batch.color1);
+                if (liquidSurface && region.liquidRim > 0.0f && transformFlags == 0u)
+                {
+                    batch.flags |= eRenderer2DStyleDesktopLiquidRim;
+                    const uint32_t phase = region.liquidRimAnimated
+                        ? 1u + portable_liquid_rim_phase(currentTimeSeconds) : 0u;
+                    batch.effect0.y = -static_cast<float>((phase << 8u) | pack_unorm8(region.liquidRim));
+                }
+            }
+        }
+#endif
         if (const LiquidGlassComponent* liquid =
                 registry_.try_get<LiquidGlassComponent>(entity);
             liquid && liquid->material == GlassMaterial::eLiquid &&
@@ -1377,9 +1428,9 @@ void Renderer2DScene::build_render_plan_impl(
             shadowBatch.rect.w += 2.0f * shadow->spread;
             shadowBatch.color0 = shadow->color;
             shadowBatch.color1 = sourceRect;
-            shadowBatch.color2 = ui_layout_corner_radii(registry_, entity, shape);
+            shadowBatch.color2 = ui_layout_corner_radii(registry_, entity, shape, visualSize);
             shadowBatch.effect0 = {
-                shape.cornerRadius + shadow->spread,
+                cornerRadius + shadow->spread,
                 shadow->blurRadius,
                 shadow->spread,
                 shadow->opacity * visualOpacity
@@ -1394,7 +1445,7 @@ void Renderer2DScene::build_render_plan_impl(
             {
                 shadowBatch.flags |= eRenderer2DStyleShadowExcludeShapeExtensions;
             }
-            shadowBatch.flags &= ~(eRenderer2DStyleTransform2_5D |
+            shadowBatch.flags &= ~(eRenderer2DStyleTransform2_5D | eRenderer2DStyleDesktopLiquidRim |
                 eRenderer2DStyleMaskedLiquidShapeParameters);
             if ((shadowBatch.flags & eRenderer2DStyleCornerRadii) != 0u)
             {
@@ -1455,7 +1506,7 @@ void Renderer2DScene::build_render_plan_impl(
                 0.0f,
                 0.0f
             };
-            blurBatch.flags |= eRenderer2DStyleBlur;
+            blurBatch.flags = (blurBatch.flags & ~eRenderer2DStyleDesktopLiquidRim) | eRenderer2DStyleBlur;
 #if defined(__APPLE__)
 
 
@@ -1464,7 +1515,11 @@ void Renderer2DScene::build_render_plan_impl(
             if (style.backdropBlurReplaceSource && !sceneLiquid)
 #else
             if (style.backdropBlurReplaceSource && !sceneLiquid &&
-                (displayTransition.hasScale || displayTransition.opacity < 1.0f))
+                (displayTransition.hasScale || displayTransition.opacity < 1.0f
+#if defined(__unix__)
+                    || style.backdropBlurClampToClip
+#endif
+                ))
 #endif
                 blurBatch.flags |= eRenderer2DStyleBlurPreserveSourceAlpha;
             const auto* blurParent = registry_.try_get<Parent2DComponent>(entity);
@@ -1518,6 +1573,10 @@ void Renderer2DScene::build_render_plan_impl(
                 blurBatch.flags |= eRenderer2DStyleLiquidGlass;
                 if (liquid->preserveBackdropColour)
                     blurBatch.flags |= eRenderer2DStyleLiquidPreserveBackdropColour;
+                if (liquid->compactLens)
+                    blurBatch.flags |= eRenderer2DStyleLiquidCompactLens;
+                if (liquid->sliderLens)
+                    blurBatch.flags |= eRenderer2DStyleLiquidSliderLens;
 
 
                 if (!liquid->rimAnimated) blurBatch.flags |= eRenderer2DStyleLiquidStaticRim;
@@ -1581,7 +1640,7 @@ void Renderer2DScene::build_render_plan_impl(
         const bool nativeLiquid = liquid && liquid->material == GlassMaterial::eLiquid &&
             liquid->backend == LiquidGlassBackend::eMacOSNative &&
             alpha_visible(style.opacity * visualOpacity);
-        if (foregroundVisible || nativeLiquid)
+        if (foregroundVisible || nativeLiquid || (batch.flags & eRenderer2DStyleDesktopLiquidRim) != 0u)
         {
             (cachedBatch ? plan.cachedShapes : plan.shapes).push_back(batch);
         }
@@ -1593,7 +1652,7 @@ void Renderer2DScene::build_render_plan_impl(
         {
             auto highlight = batch;
             highlight.flags &= ~(eRenderer2DStyleGradient | eRenderer2DStyleRadialGradient |
-                eRenderer2DStyleOutline | eRenderer2DStyleBlur | eRenderer2DStyleLiquidRim |
+                eRenderer2DStyleOutline | eRenderer2DStyleBlur | eRenderer2DStyleLiquidRim | eRenderer2DStyleDesktopLiquidRim |
                 eRenderer2DStyleLiquidOuterStroke | eRenderer2DStyleLiquidPaintedSurface);
             highlight.flags |= eRenderer2DStyleLiquidContact;
             highlight.uvRect = { contact->point.x, contact->point.y, contact->radius, 0.0f };

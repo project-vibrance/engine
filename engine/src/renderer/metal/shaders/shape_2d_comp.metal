@@ -50,16 +50,16 @@ float4 own_shape_parameters(constant Renderer2DConstants& pc)
         return pc.color2;
     }
     bool reserved = (pc.data.y & 36864u) != 0u;
-    float4 _1822;
+    float4 _2017;
     if (reserved)
     {
-        _1822 = float4(1.0, 4.0, 0.0, 0.0);
+        _2017 = float4(1.0, 4.0, 0.0, 0.0);
     }
     else
     {
-        _1822 = pc.effect1;
+        _2017 = pc.effect1;
     }
-    return _1822;
+    return _2017;
 }
 
 static inline __attribute__((always_inline))
@@ -72,16 +72,16 @@ static inline __attribute__((always_inline))
 float notch_flare_size(thread const float2& size, thread const float& amount, thread const float& depth)
 {
     float progress = fast::clamp((fast::clamp(amount, 0.0, 1.0) - 0.85000002384185791015625) / 0.1500000059604644775390625, 0.0, 1.0);
-    float _1028;
+    float _1224;
     if (depth > 0.5)
     {
-        _1028 = depth;
+        _1224 = depth;
     }
     else
     {
-        _1028 = fast::clamp(size.y * 0.62000000476837158203125, 0.0, 92.0);
+        _1224 = fast::clamp(size.y * 0.62000000476837158203125, 0.0, 92.0);
     }
-    float depthTarget = _1028;
+    float depthTarget = _1224;
     float flareTarget = fast::clamp(depthTarget * 0.180000007152557373046875, 0.0, size.y * 0.5);
     float sizeRatio = fast::clamp((size.y * 0.5) / fast::max(flareTarget, 0.001000000047497451305389404296875), 0.0, 1.0);
     float flareT = sizeRatio * progress;
@@ -104,52 +104,53 @@ float primitive_bounds_padding(thread const float4& shapeParams, constant Render
 static inline __attribute__((always_inline))
 bool constant_solid_interior(thread const float2& pixelCenter, constant Renderer2DConstants& pc)
 {
-    bool _2553 = (pc.data.y & 570497057u) != 0u;
-    bool _2569;
-    if (!_2553)
+    bool _2911 = (pc.data.y & 570497057u) != 0u;
+    bool _2927;
+    if (!_2911)
     {
-        bool _2558 = vibrance_primitive_type(pc) != 1u;
-        bool _2563;
-        if (_2558)
+        bool _2916 = vibrance_primitive_type(pc) != 1u;
+        bool _2921;
+        if (_2916)
         {
-            _2563 = vibrance_primitive_type(pc) != 2u;
+            _2921 = vibrance_primitive_type(pc) != 2u;
         }
         else
         {
-            _2563 = _2558;
+            _2921 = _2916;
         }
-        bool _2568;
-        if (_2563)
+        bool _2926;
+        if (_2921)
         {
-            _2568 = vibrance_primitive_type(pc) != 6u;
+            _2926 = vibrance_primitive_type(pc) != 6u;
         }
         else
         {
-            _2568 = _2563;
+            _2926 = _2921;
         }
-        _2569 = _2568;
+        _2927 = _2926;
     }
     else
     {
-        _2569 = _2553;
+        _2927 = _2911;
     }
-    if (_2569)
+    if (_2927)
     {
         return false;
     }
     float2 halfSize = fast::max(pc.rect.zw * 0.5, float2(0.5));
-    float _2582;
+    float _2940;
     if (vibrance_primitive_type(pc) == 1u)
     {
-        _2582 = 0.0;
+        _2940 = 0.0;
     }
     else
     {
-        _2582 = fast::clamp(pc.effect0.x, 0.0, fast::min(halfSize.x, halfSize.y));
+        _2940 = fast::clamp(pc.effect0.x, 0.0, fast::min(halfSize.x, halfSize.y));
     }
-    float radius = _2582;
+    float radius = _2940;
     float softness = fast::max(pc.effect0.z, 0.5);
-    float inset = ((radius + fast::max(pc.effect0.y, 0.0)) + softness) + 0.5;
+    float rimInset = ((pc.data.y & 8192u) != 0u) ? 7.5 : 0.0;
+    float inset = ((radius + fast::max(fast::max(pc.effect0.y, 0.0), rimInset)) + softness) + 0.5;
     float2 distanceFromCentre = abs(pixelCenter - (pc.rect.xy + halfSize));
     if (any(distanceFromCentre >= (halfSize - float2(inset))))
     {
@@ -163,16 +164,16 @@ bool constant_solid_interior(thread const float2& pixelCenter, constant Renderer
             return false;
         }
         float2 maskHalfSize = fast::max(pc.effect1.zw * 0.5, float2(0.5));
-        float _2659;
+        float _3026;
         if (maskPrimitive == 1u)
         {
-            _2659 = 0.0;
+            _3026 = 0.0;
         }
         else
         {
-            _2659 = fast::clamp(float(pc.data.z & 255u), 0.0, fast::min(maskHalfSize.x, maskHalfSize.y));
+            _3026 = fast::clamp(float(pc.data.z & 255u), 0.0, fast::min(maskHalfSize.x, maskHalfSize.y));
         }
-        float maskRadius = _2659;
+        float maskRadius = _3026;
         float maskInset = (maskRadius + fast::max(softness, 0.75)) + 0.5;
         float2 maskDistance = abs(pixelCenter - (pc.effect1.xy + maskHalfSize));
         if (any(maskDistance >= (maskHalfSize - float2(maskInset))))
@@ -235,26 +236,26 @@ float3 barycentric_coords(thread const float2& p, thread const float2& a, thread
 static inline __attribute__((always_inline))
 bool barycentric_inside(thread const float3& bary)
 {
-    bool _534 = bary.x >= (-0.001000000047497451305389404296875);
-    bool _540;
-    if (_534)
+    bool _730 = bary.x >= (-0.001000000047497451305389404296875);
+    bool _736;
+    if (_730)
     {
-        _540 = bary.y >= (-0.001000000047497451305389404296875);
+        _736 = bary.y >= (-0.001000000047497451305389404296875);
     }
     else
     {
-        _540 = _534;
+        _736 = _730;
     }
-    bool _546;
-    if (_540)
+    bool _742;
+    if (_736)
     {
-        _546 = bary.z >= (-0.001000000047497451305389404296875);
+        _742 = bary.z >= (-0.001000000047497451305389404296875);
     }
     else
     {
-        _546 = _540;
+        _742 = _736;
     }
-    return _546;
+    return _742;
 }
 
 static inline __attribute__((always_inline))
@@ -336,18 +337,18 @@ static inline __attribute__((always_inline))
 float circular_progress_relative_angle(thread const float2& p, thread const float4& arcParams)
 {
     float angle = precise::atan2(p.y, p.x);
-    float _1290;
+    float _1486;
     if (arcParams.w >= 0.0)
     {
         float param = angle - arcParams.z;
-        _1290 = positive_angle(param);
+        _1486 = positive_angle(param);
     }
     else
     {
         float param_1 = arcParams.z - angle;
-        _1290 = positive_angle(param_1);
+        _1486 = positive_angle(param_1);
     }
-    return _1290;
+    return _1486;
 }
 
 static inline __attribute__((always_inline))
@@ -394,27 +395,27 @@ float corner_radius_for(thread const float2& p, thread const float4& radii)
 {
     if (p.y < 0.0)
     {
-        float _780;
+        float _976;
         if (p.x < 0.0)
         {
-            _780 = radii.x;
+            _976 = radii.x;
         }
         else
         {
-            _780 = radii.y;
+            _976 = radii.y;
         }
-        return _780;
+        return _976;
     }
-    float _793;
+    float _989;
     if (p.x < 0.0)
     {
-        _793 = radii.w;
+        _989 = radii.w;
     }
     else
     {
-        _793 = radii.z;
+        _989 = radii.z;
     }
-    return _793;
+    return _989;
 }
 
 static inline __attribute__((always_inline))
@@ -431,26 +432,26 @@ float sd_squircle_box_corners(thread const float2& p, thread const float2& halfS
         return (roundedNorm + fast::min(fast::max(q.x, q.y), 0.0)) - safeRadius;
     }
     float cornerPower = mix(2.0, fast::clamp(power, 2.0, 5.0), fast::clamp(amount, 0.0, 1.0));
-    bool _971 = outside.x == 0.0;
-    bool _978;
-    if (!_971)
+    bool _1167 = outside.x == 0.0;
+    bool _1174;
+    if (!_1167)
     {
-        _978 = outside.y == 0.0;
+        _1174 = outside.y == 0.0;
     }
     else
     {
-        _978 = _971;
+        _1174 = _1167;
     }
-    float _979;
-    if (_978)
+    float _1175;
+    if (_1174)
     {
-        _979 = outside.x + outside.y;
+        _1175 = outside.x + outside.y;
     }
     else
     {
-        _979 = powr(powr(outside.x, cornerPower) + powr(outside.y, cornerPower), 1.0 / cornerPower);
+        _1175 = powr(powr(outside.x, cornerPower) + powr(outside.y, cornerPower), 1.0 / cornerPower);
     }
-    float squircleNorm = _979;
+    float squircleNorm = _1175;
     return (mix(roundedNorm, squircleNorm, fast::clamp(amount, 0.0, 1.0)) + fast::min(fast::max(q.x, q.y), 0.0)) - safeRadius;
 }
 
@@ -466,26 +467,26 @@ float sd_squircle_box(thread const float2& p, thread const float2& halfSize, thr
         return (roundedNorm + fast::min(fast::max(q.x, q.y), 0.0)) - safeRadius;
     }
     float cornerPower = mix(2.0, fast::clamp(power, 2.0, 5.0), fast::clamp(amount, 0.0, 1.0));
-    bool _874 = outside.x == 0.0;
-    bool _881;
-    if (!_874)
+    bool _1070 = outside.x == 0.0;
+    bool _1077;
+    if (!_1070)
     {
-        _881 = outside.y == 0.0;
+        _1077 = outside.y == 0.0;
     }
     else
     {
-        _881 = _874;
+        _1077 = _1070;
     }
-    float _882;
-    if (_881)
+    float _1078;
+    if (_1077)
     {
-        _882 = outside.x + outside.y;
+        _1078 = outside.x + outside.y;
     }
     else
     {
-        _882 = powr(powr(outside.x, cornerPower) + powr(outside.y, cornerPower), 1.0 / cornerPower);
+        _1078 = powr(powr(outside.x, cornerPower) + powr(outside.y, cornerPower), 1.0 / cornerPower);
     }
-    float squircleNorm = _882;
+    float squircleNorm = _1078;
     return (mix(roundedNorm, squircleNorm, fast::clamp(amount, 0.0, 1.0)) + fast::min(fast::max(q.x, q.y), 0.0)) - safeRadius;
 }
 
@@ -610,30 +611,30 @@ float primitive_sdf(thread const float2& pixel, thread const float4& rect, threa
         float2 q = p / halfSize;
         return (length(q) - 1.0) * fast::min(halfSize.x, halfSize.y);
     }
-    float _1681;
+    float _1876;
     if (primitive == 1u)
     {
-        _1681 = 0.0;
+        _1876 = 0.0;
     }
     else
     {
-        _1681 = fast::clamp(cornerRadius, 0.0, fast::min(halfSize.x, halfSize.y));
+        _1876 = fast::clamp(cornerRadius, 0.0, fast::min(halfSize.x, halfSize.y));
     }
-    float radius = _1681;
+    float radius = _1876;
     float squircleAmount = fast::clamp(shapeParams.x, 0.0, 1.0);
-    float _1701;
+    float _1896;
     if (shapeParams.y <= 0.001000000047497451305389404296875)
     {
-        _1701 = 4.0;
+        _1896 = 4.0;
     }
     else
     {
-        _1701 = shapeParams.y;
+        _1896 = shapeParams.y;
     }
-    float squirclePower = fast::clamp(_1701, 2.0, 5.0);
+    float squirclePower = fast::clamp(_1896, 2.0, 5.0);
     if (primitive == 6u)
     {
-        float _1716;
+        float _1911;
         if (useCornerRadii)
         {
             float2 param = p;
@@ -641,7 +642,7 @@ float primitive_sdf(thread const float2& pixel, thread const float4& rect, threa
             float4 param_2 = cornerRadii;
             float param_3 = squircleAmount;
             float param_4 = squirclePower;
-            _1716 = sd_squircle_box_corners(param, param_1, param_2, param_3, param_4);
+            _1911 = sd_squircle_box_corners(param, param_1, param_2, param_3, param_4);
         }
         else
         {
@@ -650,9 +651,9 @@ float primitive_sdf(thread const float2& pixel, thread const float4& rect, threa
             float param_7 = radius;
             float param_8 = squircleAmount;
             float param_9 = squirclePower;
-            _1716 = sd_squircle_box(param_5, param_6, param_7, param_8, param_9);
+            _1911 = sd_squircle_box(param_5, param_6, param_7, param_8, param_9);
         }
-        return _1716;
+        return _1911;
     }
     if (primitive == 7u)
     {
@@ -696,27 +697,27 @@ float shape_sdf(thread const float2& pixel, constant Renderer2DConstants& pc)
         return sd_circular_progress(param, param_1, param_2);
     }
     bool useCornerRadii = (pc.data.y & 65536u) != 0u;
-    float4 _1854;
+    float4 _2049;
     if (useCornerRadii)
     {
         uint param_3 = pc.data.z;
-        _1854 = unpack_corner_radii(param_3);
+        _2049 = unpack_corner_radii(param_3);
     }
     else
     {
-        _1854 = float4(pc.effect0.x);
+        _2049 = float4(pc.effect0.x);
     }
-    float4 cornerRadii = _1854;
-    bool _1874;
+    float4 cornerRadii = _2049;
+    bool _2069;
     if (useCornerRadii)
     {
-        _1874 = (pc.data.y & 2147483648u) != 0u;
+        _2069 = (pc.data.y & 2147483648u) != 0u;
     }
     else
     {
-        _1874 = useCornerRadii;
+        _2069 = useCornerRadii;
     }
-    if (_1874)
+    if (_2069)
     {
         uint corners = (pc.data.z >> 20u) & 15u;
         cornerRadii = float4(float(corners & 1u), float((corners >> 1u) & 1u), float((corners >> 2u) & 1u), float((corners >> 3u) & 1u)) * pc.effect0.x;
@@ -772,34 +773,34 @@ float top_outline_factor_for_notch(thread const float2& pixel, thread const floa
 {
     bool effect1Reserved = (pc.data.y & 36864u) != 0u;
     float4 params = own_shape_parameters(pc);
-    bool _2270;
+    bool _2615;
     if (effect1Reserved)
     {
-        _2270 = (pc.data.y & 2147483648u) == 0u;
+        _2615 = (pc.data.y & 2147483648u) == 0u;
     }
     else
     {
-        _2270 = effect1Reserved;
+        _2615 = effect1Reserved;
     }
-    bool _2276;
-    if (!_2270)
+    bool _2621;
+    if (!_2615)
     {
-        _2276 = vibrance_primitive_type(pc) != 7u;
+        _2621 = vibrance_primitive_type(pc) != 7u;
     }
     else
     {
-        _2276 = _2270;
+        _2621 = _2615;
     }
-    bool _2283;
-    if (!_2276)
+    bool _2628;
+    if (!_2621)
     {
-        _2283 = params.z <= 0.00999999977648258209228515625;
+        _2628 = params.z <= 0.00999999977648258209228515625;
     }
     else
     {
-        _2283 = _2276;
+        _2628 = _2621;
     }
-    if (_2283 || (outlineWidth <= 0.001000000047497451305389404296875))
+    if (_2628 || (outlineWidth <= 0.001000000047497451305389404296875))
     {
         return 1.0;
     }
@@ -878,6 +879,111 @@ float4 fill_color(thread const float2& uv, constant Renderer2DConstants& pc)
 }
 
 static inline __attribute__((always_inline))
+float glass_clamp(thread const float& value, thread const float& low, thread const float& high)
+{
+    return fast::min(fast::max(value, low), high);
+}
+
+static inline __attribute__((always_inline))
+float glass_rim_width(thread const float& shortSide)
+{
+    float param = 0.7599999904632568359375 + (shortSide * 0.01200000010430812835693359375);
+    float param_1 = 0.89999997615814208984375;
+    float param_2 = 1.89999997615814208984375;
+    return glass_clamp(param, param_1, param_2);
+}
+
+static inline __attribute__((always_inline))
+void glass_rim_response(thread const float& _distance, thread const float& width, thread const float& normalX, thread const float& normalY, thread const float& strength, thread const float& light, thread const bool& painted, thread float& highlight, thread float& shade)
+{
+    float depth = (-_distance) / width;
+    float facing = (-normalY) - (0.119999997317790985107421875 * normalX);
+    float param = facing;
+    float param_1 = 0.0;
+    float param_2 = 1.0;
+    float key = glass_clamp(param, param_1, param_2);
+    float param_3 = -facing;
+    float param_4 = 0.0;
+    float param_5 = 1.0;
+    float counter = glass_clamp(param_3, param_4, param_5);
+    float focus = (key * key) + ((0.87999999523162841796875 * counter) * counter);
+    float direction = focus * (0.7200000286102294921875 + ((0.2800000011920928955078125 * focus) * focus));
+    float coreDistance = depth - (painted ? 0.949999988079071044921875 : 0.319999992847442626953125);
+    float core = exp(((-coreDistance) * coreDistance) / (painted ? 0.689999997615814208984375 : 0.550000011920928955078125));
+    float shoulder = depth - 1.64999997615814208984375;
+    float soft = exp(((-shoulder) * shoulder) / 2.650000095367431640625);
+    float edgeDistance = depth - 0.20000000298023223876953125;
+    float contour = exp(((-edgeDistance) * edgeDistance) / 0.5099999904632568359375);
+    float side = normalX * normalX;
+    float _372;
+    if (painted)
+    {
+        _372 = ((0.550000011920928955078125 * direction) * core) + ((0.026000000536441802978515625 + (0.090999998152256011962890625 * direction)) * soft);
+    }
+    else
+    {
+        _372 = ((0.185000002384185791015625 * core) + (0.02300000004470348358154296875 * soft)) * direction;
+    }
+    highlight = (strength * light) * _372;
+    float _401;
+    if (painted)
+    {
+        _401 = ((0.2700000107288360595703125 + (0.12999999523162841796875 * side)) * contour) + ((0.064999997615814208984375 * side) * soft);
+    }
+    else
+    {
+        _401 = ((0.319999992847442626953125 * side) * side) * contour;
+    }
+    shade = strength * _401;
+}
+
+static inline __attribute__((always_inline))
+float4 desktop_liquid_rim(thread const float4& body, thread const float2& pixel, thread const float& _distance, constant Renderer2DConstants& pc)
+{
+    float param = fast::min(pc.rect.z, pc.rect.w);
+    float width = glass_rim_width(param);
+    if (_distance < ((-5.0) * width))
+    {
+        return body;
+    }
+    uint settings = uint(-pc.effect0.y);
+    float strength = float(settings & 255u) / 255.0;
+    uint phase = settings >> 8u;
+    float2 param_1 = pixel + float2(0.5, 0.0);
+    float2 param_2 = pixel - float2(0.5, 0.0);
+    float2 param_3 = pixel + float2(0.0, 0.5);
+    float2 param_4 = pixel - float2(0.0, 0.5);
+    float2 normal = float2(shape_sdf(param_1, pc) - shape_sdf(param_2, pc), shape_sdf(param_3, pc) - shape_sdf(param_4, pc));
+    normal /= float2(fast::max(length(normal), 9.9999997473787516355514526367188e-05));
+    float _2513;
+    if (phase == 0u)
+    {
+        _2513 = 1.0;
+    }
+    else
+    {
+        _2513 = 0.699999988079071044921875 + (0.300000011920928955078125 * cos((((float(phase - 1u) * 6.283185482025146484375) / 255.0) + (((pixel.x - pc.rect.x) / pc.rect.z) * 3.1415927410125732421875)) + (normal.y * 0.800000011920928955078125)));
+    }
+    float light = _2513;
+    float param_5 = _distance;
+    float param_6 = width;
+    float param_7 = normal.x;
+    float param_8 = normal.y;
+    float param_9 = strength;
+    float param_10 = light;
+    bool param_11 = false;
+    float param_12;
+    float param_13;
+    glass_rim_response(param_5, param_6, param_7, param_8, param_9, param_10, param_11, param_12, param_13);
+    float highlight = param_12;
+    float shade = param_13;
+    highlight *= 2.2000000476837158203125;
+    float base = body.w * ((1.0 - highlight) - shade);
+    float alpha = (base + highlight) + shade;
+    return float4(((body.xyz * base) + float3(highlight)) / float3(fast::max(alpha, 9.9999997473787516355514526367188e-05)), alpha);
+}
+
+static inline __attribute__((always_inline))
 float4 compose_shape_layers(thread const float4& body, thread const float& bodyCoverage, thread const float4& outline, thread const float& outlineCoverage)
 {
     float bodyAlpha = body.w * bodyCoverage;
@@ -912,36 +1018,36 @@ float4 shade_shape_sample(thread const float2& samplePoint, constant Renderer2DC
         return float4(0.0);
     }
     bool smoothEdges = (pc.data.y & 4u) != 0u;
-    float _2369;
+    float _2714;
     if (smoothEdges)
     {
-        _2369 = smoothstep(softness, -softness, sdf);
+        _2714 = smoothstep(softness, -softness, sdf);
     }
     else
     {
-        _2369 = float(sdf <= 0.0);
+        _2714 = float(sdf <= 0.0);
     }
-    float fillAlpha = _2369;
+    float fillAlpha = _2714;
     float outlineWidth = fast::max(pc.effect0.y, 0.0);
-    float _2389;
+    float _2734;
     if (outlineWidth > 0.0)
     {
-        float _2393;
+        float _2738;
         if (smoothEdges)
         {
-            _2393 = smoothstep(softness, -softness, sdf + outlineWidth);
+            _2738 = smoothstep(softness, -softness, sdf + outlineWidth);
         }
         else
         {
-            _2393 = float((sdf + outlineWidth) <= 0.0);
+            _2738 = float((sdf + outlineWidth) <= 0.0);
         }
-        _2389 = _2393;
+        _2734 = _2738;
     }
     else
     {
-        _2389 = fillAlpha;
+        _2734 = fillAlpha;
     }
-    float innerAlpha = _2389;
+    float innerAlpha = _2734;
     float outlineAlpha = fast::max(fillAlpha - innerAlpha, 0.0);
     float bodyCoverage = (outlineWidth > 0.0) ? innerAlpha : fillAlpha;
     float2 param_4 = localPixel;
@@ -953,6 +1059,13 @@ float4 shade_shape_sample(thread const float2& samplePoint, constant Renderer2DC
     float2 uv = fast::clamp(surface.uv, float2(0.0), float2(1.0));
     float2 param_7 = uv;
     float4 body = fill_color(param_7, pc);
+    if ((pc.data.y & 8192u) != 0u)
+    {
+        float4 param_8 = body;
+        float2 param_9 = localPixel;
+        float param_10 = sdf;
+        body = desktop_liquid_rim(param_8, param_9, param_10, pc);
+    }
     float4 outline = pc.color2;
     if ((pc.data.y & 2147483648u) != 0u)
     {
@@ -963,11 +1076,11 @@ float4 shade_shape_sample(thread const float2& samplePoint, constant Renderer2DC
         bodyCoverage = fillAlpha;
         outlineAlpha = 0.0;
     }
-    float4 param_8 = body;
-    float param_9 = bodyCoverage;
-    float4 param_10 = outline;
-    float param_11 = outlineAlpha;
-    float4 src = compose_shape_layers(param_8, param_9, param_10, param_11);
+    float4 param_11 = body;
+    float param_12 = bodyCoverage;
+    float4 param_13 = outline;
+    float param_14 = outlineAlpha;
+    float4 src = compose_shape_layers(param_11, param_12, param_13, param_14);
     src.w *= (maskAlpha * pc.effect0.w);
     return (src.w > 0.001000000047497451305389404296875) ? src : float4(0.0);
 }
@@ -987,16 +1100,16 @@ float4 resolve_accumulated_shape(thread float3& premultiplied, thread float& alp
 {
     alpha /= fast::max(weightSum, 9.9999997473787516355514526367188e-05);
     premultiplied /= float3(fast::max(weightSum, 9.9999997473787516355514526367188e-05));
-    float3 _2531;
+    float3 _2889;
     if (alpha > 9.9999997473787516355514526367188e-05)
     {
-        _2531 = premultiplied / float3(alpha);
+        _2889 = premultiplied / float3(alpha);
     }
     else
     {
-        _2531 = float3(0.0);
+        _2889 = float3(0.0);
     }
-    float3 rgb = _2531;
+    float3 rgb = _2889;
     return float4(rgb, alpha);
 }
 
@@ -1051,8 +1164,8 @@ float4 resolve_filtered_shape(thread const float2& pixelCenter, constant Rendere
     float3 param_22 = premultiplied;
     float param_23 = alpha;
     float param_24 = weightSum;
-    float4 _2783 = resolve_accumulated_shape(param_22, param_23, param_24);
-    return _2783;
+    float4 _3150 = resolve_accumulated_shape(param_22, param_23, param_24);
+    return _3150;
 }
 
 static inline __attribute__((always_inline))
@@ -1197,8 +1310,8 @@ float4 resolve_blurred_shape(thread const float2& pixelCenter, constant Renderer
     float3 param_66 = premultiplied;
     float param_67 = alpha;
     float param_68 = weightSum;
-    float4 _3042 = resolve_accumulated_shape(param_66, param_67, param_68);
-    return _3042;
+    float4 _3409 = resolve_accumulated_shape(param_66, param_67, param_68);
+    return _3409;
 }
 
 static inline __attribute__((always_inline))
@@ -1223,35 +1336,35 @@ kernel void shape_2d_comp(constant Renderer2DConstants& pc [[buffer(0)]], textur
     }
     int2 pixel = dispatch_origin(pc) + int2(gl_GlobalInvocationID.xy);
     int2 screenSize = int2(colorBuffer.get_width(), colorBuffer.get_height());
-    bool _3091 = pixel.x < 0;
-    bool _3098;
-    if (!_3091)
+    bool _3458 = pixel.x < 0;
+    bool _3465;
+    if (!_3458)
     {
-        _3098 = pixel.y < 0;
+        _3465 = pixel.y < 0;
     }
     else
     {
-        _3098 = _3091;
+        _3465 = _3458;
     }
-    bool _3107;
-    if (!_3098)
+    bool _3474;
+    if (!_3465)
     {
-        _3107 = pixel.x >= screenSize.x;
+        _3474 = pixel.x >= screenSize.x;
     }
     else
     {
-        _3107 = _3098;
+        _3474 = _3465;
     }
-    bool _3116;
-    if (!_3107)
+    bool _3483;
+    if (!_3474)
     {
-        _3116 = pixel.y >= screenSize.y;
+        _3483 = pixel.y >= screenSize.y;
     }
     else
     {
-        _3116 = _3107;
+        _3483 = _3474;
     }
-    if (_3116)
+    if (_3483)
     {
         return;
     }
@@ -1260,82 +1373,82 @@ kernel void shape_2d_comp(constant Renderer2DConstants& pc [[buffer(0)]], textur
     bool effect1Reserved = (pc.data.y & 36864u) != 0u;
     float4 shapeParams = own_shape_parameters(pc);
     float4 param = shapeParams;
-    float boundsPad = (pc.effect0.y + pc.effect0.z) + primitive_bounds_padding(param, pc);
-    bool _3147 = !transformed;
-    bool _3196;
-    if (_3147)
+    float boundsPad = (fast::max(pc.effect0.y, 0.0) + pc.effect0.z) + primitive_bounds_padding(param, pc);
+    bool _3515 = !transformed;
+    bool _3564;
+    if (_3515)
     {
-        bool _3156 = p.x < (pc.rect.x - boundsPad);
-        bool _3167;
-        if (!_3156)
+        bool _3524 = p.x < (pc.rect.x - boundsPad);
+        bool _3535;
+        if (!_3524)
         {
-            _3167 = p.y < (pc.rect.y - boundsPad);
+            _3535 = p.y < (pc.rect.y - boundsPad);
         }
         else
         {
-            _3167 = _3156;
+            _3535 = _3524;
         }
-        bool _3181;
-        if (!_3167)
+        bool _3549;
+        if (!_3535)
         {
-            _3181 = p.x > ((pc.rect.x + pc.rect.z) + boundsPad);
+            _3549 = p.x > ((pc.rect.x + pc.rect.z) + boundsPad);
         }
         else
         {
-            _3181 = _3167;
+            _3549 = _3535;
         }
-        bool _3195;
-        if (!_3181)
+        bool _3563;
+        if (!_3549)
         {
-            _3195 = p.y > ((pc.rect.y + pc.rect.w) + boundsPad);
+            _3563 = p.y > ((pc.rect.y + pc.rect.w) + boundsPad);
         }
         else
         {
-            _3195 = _3181;
+            _3563 = _3549;
         }
-        _3196 = _3195;
+        _3564 = _3563;
     }
     else
     {
-        _3196 = _3147;
+        _3564 = _3515;
     }
-    if (_3196)
+    if (_3564)
     {
         return;
     }
-    bool _3205 = (pc.data.y & 32u) != 0u;
-    bool _3211;
-    if (_3205)
+    bool _3573 = (pc.data.y & 32u) != 0u;
+    bool _3579;
+    if (_3573)
     {
-        _3211 = pc.effect0.z > 0.5;
+        _3579 = pc.effect0.z > 0.5;
     }
     else
     {
-        _3211 = _3205;
+        _3579 = _3573;
     }
-    bool foregroundBlur = _3211;
-    float4 _3214;
+    bool foregroundBlur = _3579;
+    float4 _3582;
     if (transformed)
     {
         float2 param_1 = p;
-        _3214 = resolve_transformed_shape(param_1, pc);
+        _3582 = resolve_transformed_shape(param_1, pc);
     }
     else
     {
-        float4 _3222;
+        float4 _3590;
         if (foregroundBlur)
         {
             float2 param_2 = p;
-            _3222 = resolve_blurred_shape(param_2, pc);
+            _3590 = resolve_blurred_shape(param_2, pc);
         }
         else
         {
             float2 param_3 = p;
-            _3222 = resolve_filtered_shape(param_3, pc);
+            _3590 = resolve_filtered_shape(param_3, pc);
         }
-        _3214 = _3222;
+        _3582 = _3590;
     }
-    float4 src = _3214;
+    float4 src = _3582;
     if (src.w <= 0.001000000047497451305389404296875)
     {
         return;

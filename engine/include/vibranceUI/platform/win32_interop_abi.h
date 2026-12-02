@@ -137,6 +137,8 @@ using VibranceWin32InteropGetMediaSnapshotFn =
     VibranceWin32InteropHandle,
     VibranceWin32MediaSnapshot*,
     std::uint32_t);
+using VibranceWin32InteropGetPlayerGainFn =
+    float(VIBRANCE_WIN32_INTEROP_CALL*)(VibranceWin32InteropHandle, std::uint32_t);
 using VibranceWin32InteropSendMediaCommandFn =
     std::uint32_t(VIBRANCE_WIN32_INTEROP_CALL*)(
     VibranceWin32InteropHandle,
@@ -187,6 +189,8 @@ constexpr const char* VIBRANCE_WIN32_INTEROP_DESTROY_SYMBOL =
     "vibrance_win32_interop_destroy";
 constexpr const char* VIBRANCE_WIN32_INTEROP_GET_MEDIA_SNAPSHOT_SYMBOL =
     "vibrance_win32_interop_get_media_snapshot";
+constexpr const char* VIBRANCE_WIN32_INTEROP_GET_PLAYER_GAIN_SYMBOL =
+    "vibrance_win32_interop_get_player_gain";
 constexpr const char* VIBRANCE_WIN32_INTEROP_SEND_MEDIA_COMMAND_SYMBOL =
     "vibrance_win32_interop_send_media_command";
 constexpr const char* VIBRANCE_WIN32_INTEROP_SEEK_MEDIA_SYMBOL =

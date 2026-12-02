@@ -1,6 +1,11 @@
 # Copyright 2026 59xa
 # SPDX-License-Identifier: Apache-2.0
 
+if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_HOST_SYSTEM_PROCESSOR STREQUAL "x86_64")
+    add_test(NAME vibrance_linux_arm64_toolchain
+        COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/linux_arm64_toolchain_tests.sh")
+endif()
+
 add_executable(vibrance_notification_record_cache_tests notification_record_cache_tests.cpp)
 target_compile_features(vibrance_notification_record_cache_tests PRIVATE cxx_std_20)
 target_include_directories(vibrance_notification_record_cache_tests PRIVATE ../include)
@@ -158,7 +163,7 @@ endif()
 set(VIBRANCE_EMOJI_TEST_FONT "${_vibrance_test_fonts}/AppleColorEmoji.ttf"
     CACHE FILEPATH "Colour emoji font used by the shaping and bitmap regression test")
 vibrance_add_engine_test(vibrance_emoji_font_tests emoji_font_tests.cpp "${VIBRANCE_EMOJI_TEST_FONT}")
-target_link_libraries(vibrance_emoji_font_tests PRIVATE vibrance_harfbuzz)
+target_link_libraries(vibrance_emoji_font_tests PRIVATE ${HARFBUZZ_TARGET})
 target_include_directories(vibrance_emoji_font_tests PRIVATE "${STB_INCLUDE_DIR}")
 target_sources(vibrance_emoji_font_tests PRIVATE ../src/renderer/common/text_direction.cpp)
 set_tests_properties(vibrance_emoji_font_tests PROPERTIES SKIP_RETURN_CODE 77)
@@ -429,6 +434,9 @@ add_test(
 vibrance_add_engine_test(
     vibrance_media_session_runtime_tests
     media_session_runtime_tests.cpp)
+if(TARGET PkgConfig::VIBRANCE_GIO)
+    target_compile_definitions(vibrance_media_session_runtime_tests PRIVATE VIBRANCE_HAS_GIO=1)
+endif()
 if(VIBRANCE_WIN32_INTEROP_AVAILABLE)
     add_custom_command(
         TARGET vibrance_media_session_runtime_tests
@@ -502,6 +510,9 @@ vibrance_add_engine_test(
 vibrance_add_engine_test(
     vibrance_audio_loopback_capture_tests
     audio_loopback_capture_tests.cpp)
+if(TARGET PkgConfig::VIBRANCE_PULSE)
+    target_compile_definitions(vibrance_audio_loopback_capture_tests PRIVATE VIBRANCE_HAS_PULSE=1)
+endif()
 if(WIN32)
     add_test(NAME vibrance_audio_loopback_format_tests
         COMMAND vibrance_audio_loopback_capture_tests --process-format)

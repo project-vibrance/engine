@@ -3,14 +3,32 @@
 
 if(DEFINED GLFW_PATH AND GLFW_PATH)
     if(NOT EXISTS "${GLFW_PATH}")
-        message(STATUS "GLFW_PATH does not exist at '${GLFW_PATH}'; falling back to the system-installed GLFW.")
+        message(STATUS "Ignoring GLFW_PATH '${GLFW_PATH}' because it does not exist.")
         unset(GLFW_PATH)
     endif()
 endif()
 
-if(DEFINED GLFW_PATH)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    option(VIBRANCE_USE_SYSTEM_GLFW "Use the installed GLFW instead of building GLFW with the Vibrance patches" OFF)
+    if(NOT GLFW_PATH AND NOT VIBRANCE_USE_SYSTEM_GLFW)
+        include(FetchContent)
+        FetchContent_Declare(vibrance_glfw
+            URL https://codeload.github.com/glfw/glfw/tar.gz/refs/tags/3.4
+            URL_HASH SHA256=c038d34200234d071fae9345bc455e4a8f2f544ab60150765d7704e08f3dac01
+            SOURCE_SUBDIR vibrance)
+        FetchContent_MakeAvailable(vibrance_glfw)
+        set(GLFW_PATH "${vibrance_glfw_SOURCE_DIR}")
+    endif()
+endif()
+
+if(GLFW_PATH)
     set(GLFW_INCLUDE_DIRS "${GLFW_PATH}/include")
-    if((APPLE OR (WIN32 AND VIBRANCE_WINDOWS_ARCHITECTURE STREQUAL "arm64")) AND
+    if(UNIX AND NOT APPLE AND EXISTS "${GLFW_PATH}/src/x11_window.c")
+        include("${CMAKE_CURRENT_LIST_DIR}/GlfwX11Alpha.cmake")
+        vibrance_build_glfw("${GLFW_PATH}")
+        set(GLFW_LIBRARIES glfw)
+        set(VIBRANCE_BUNDLED_GLFW TRUE)
+    elseif((APPLE OR (WIN32 AND VIBRANCE_WINDOWS_ARCHITECTURE STREQUAL "arm64")) AND
        EXISTS "${GLFW_PATH}/CMakeLists.txt")
         set(GLFW_BUILD_DOCS OFF CACHE BOOL "" FORCE)
         set(GLFW_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)

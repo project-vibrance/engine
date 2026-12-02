@@ -130,17 +130,67 @@ try
         Case thumb;
         thumb.constants.rect = { 320.0f, 220.0f, 48.0f, 32.0f };
         thumb.constants.effect0 = { 0.0f, 16.0f, 1.0f, 1.0f };
-        thumb.constants.data = { 2u, liquidFlag | (1u << 13u) | (1u << 28u),
+        thumb.constants.data = { 2u, liquidFlag | (1u << 13u) | (1u << 27u) | (1u << 28u),
             18u | (44u << 7u) | (76u << 14u), 0u };
         thumb.dispatchWidth = width;
         thumb.dispatchHeight = height;
         const auto result = gpu.run(thumb, true, 1u, false, false, false, false, nullptr, true, 0u,
             nullptr, nullptr, &track);
+        Case flat = thumb;
+        flat.constants.data[2] &= ~((1u << 14u) - 1u);
+        const auto flatSwitch = gpu.run(flat, true, 1u, false, false, false, false, nullptr, true, 0u,
+            nullptr, nullptr, &track);
+        const auto edge = (220u * width + 344u) * 4u;
         const auto upper = (221u * width + 344u) * 4u;
+        const auto shoulder = (225u * width + 344u) * 4u;
+        const auto end = (236u * width + 364u) * 4u;
         const auto centre = (236u * width + 344u) * 4u;
-        if (result.bytes[upper] < 210u || result.bytes[upper + 1u] < 210u ||
+        if (result.bytes[shoulder] < flatSwitch.bytes[shoulder] + 64u ||
+            result.bytes[end] + 24u > flatSwitch.bytes[end] ||
             result.bytes[centre] > 1u || std::abs(int(result.bytes[centre + 1u]) - 122) > 1)
-            throw std::runtime_error("An expanded clear thumb must keep a clear collar around its coloured track");
+            throw std::runtime_error("A compact glass switch must shrink the track across its face, curl it at the cap and preserve its centre colour");
+        if (flatSwitch.bytes[edge] < 185u || flatSwitch.bytes[edge] + 14u > flatSwitch.bytes[upper] ||
+            std::abs(int(result.bytes[edge]) - int(flatSwitch.bytes[edge])) > 8)
+            throw std::runtime_error("A compact glass thumb must have a fine stroke on its clear rim");
+        const auto hasChromaticFringe = [&](const auto& withDispersion) {
+            Case neutral = thumb;
+            neutral.constants.data[2] &= ~(127u << 7u);
+            const auto withoutDispersion = gpu.run(neutral, true, 1u, false, false, false, false, nullptr, true, 0u,
+                nullptr, nullptr, &track);
+            for (unsigned y = 222u; y < 250u; ++y)
+                for (unsigned x = 322u; x < 366u; ++x)
+                {
+                    const auto index = (y * width + x) * 4u;
+                    const int red = int(withDispersion.bytes[index]) - int(withoutDispersion.bytes[index]);
+                    const int blue = int(withDispersion.bytes[index + 2u]) - int(withoutDispersion.bytes[index + 2u]);
+                    if (std::abs(red) + std::abs(blue) >= 18) return true;
+                }
+            return false;
+        };
+        if (!hasChromaticFringe(result))
+            throw std::runtime_error("A compact glass switch must separate colour along the refracted track");
+        ++checks;
+
+        track.constants.rect = { 298.0f, 231.0f, 46.0f, 10.0f };
+        track.constants.effect0[0] = 5.0f;
+        thumb.constants.data[1] |= 1u << 10u;
+        flat.constants.data[1] |= 1u << 10u;
+        const auto slider = gpu.run(thumb, true, 1u, false, false, false, false, nullptr, true, 0u,
+            nullptr, nullptr, &track);
+        const auto flatSlider = gpu.run(flat, true, 1u, false, false, false, false, nullptr, true, 0u,
+            nullptr, nullptr, &track);
+        const auto fillShoulder = (231u * width + 334u) * 4u;
+        const auto fillCap = (230u * width + 324u) * 4u;
+        const auto fill = (236u * width + 334u) * 4u;
+        const auto clear = (236u * width + 354u) * 4u;
+        if (slider.bytes[fillShoulder] < flatSlider.bytes[fillShoulder] + 36u ||
+            slider.bytes[fillCap] + 40u > flatSlider.bytes[fillCap])
+            throw std::runtime_error("A glass slider must narrow the track at the centre and visibly bend it out at the cap");
+        if (slider.bytes[fill] > 1u || std::abs(int(slider.bytes[fill + 1u]) - 122) > 1 ||
+            slider.bytes[clear] < 238u || slider.bytes[clear + 1u] < 238u)
+            throw std::runtime_error("The clear slider lens must preserve the fill and the clear space past its endpoint");
+        if (!hasChromaticFringe(slider))
+            throw std::runtime_error("A compact glass slider must split colour where its lens crosses the track");
         ++checks;
     }
     for (const float scale : { 1.0f, 2.0f })
@@ -154,7 +204,7 @@ try
         Case thumb;
         thumb.constants.rect = { 320.0f, 224.0f, 40.0f * scale, 24.0f * scale };
         thumb.constants.effect0 = { 0.0f, 12.0f * scale, 1.0f, 1.0f };
-        thumb.constants.data = { 2u, liquidFlag | (1u << 13u) | (1u << 28u),
+        thumb.constants.data = { 2u, liquidFlag | (1u << 13u) | (1u << 27u) | (1u << 28u),
             89u | (44u << 7u) | (76u << 14u), 0u };
         thumb.dispatchWidth = width;
         thumb.dispatchHeight = height;

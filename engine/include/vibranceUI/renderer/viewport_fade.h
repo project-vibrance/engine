@@ -54,8 +54,9 @@ inline std::vector<SystemBackdropRegion> renderer2d_clip_backdrop_region(
     if (right <= left || bottom <= top || region.x >= right || region.x + region.width <= left ||
         region.y >= bottom || region.y + region.height <= top) return {};
     auto retained = region;
-    if (fade.enabled || left > region.x || top > region.y ||
-        right < region.x + region.width || bottom < region.y + region.height)
+    constexpr float edgeTolerance = 0.01f;
+    if (fade.enabled || left - region.x > edgeTolerance || top - region.y > edgeTolerance ||
+        region.x + region.width - right > edgeTolerance || region.y + region.height - bottom > edgeTolerance)
     {
         retained.viewportRect = { left, top, right - left, bottom - top };
         retained.viewportFade = { fade.enabled ? fade.topHeight : 0.0f,

@@ -185,6 +185,29 @@ inline void ui_apply_rich_sidebar_row_palette(const UiTheme& theme, UiSidebarRic
     options.mediaBackgroundColor = theme.settingsPanel.avatarBackground;
 }
 
+inline ButtonVisualComponent ui_nav_cluster_button_visual(std::string_view iconTint,
+    ShapeStyleComponent idle, std::string_view hoveredColour = {})
+{
+    const auto icon = renderer2d_hex_color(iconTint);
+    const bool lightIcons = glm::dot(glm::vec3(icon), glm::vec3(0.2126f, 0.7152f, 0.0722f)) > 0.5f;
+    const auto overlay = [&](std::string_view colour) {
+        const auto tint = renderer2d_hex_color(colour);
+        const float baseAlpha = idle.color0.a * (1.0f - tint.a);
+        const float alpha = tint.a + baseAlpha;
+        const glm::vec3 rgb = (glm::vec3(tint) * tint.a + glm::vec3(idle.color0) * baseAlpha) /
+            std::max(alpha, 0.0001f);
+        return make_solid_style(glm::vec4(rgb, alpha), glm::vec4(0.0f), 0.0f, idle.opacity);
+    };
+    ButtonVisualComponent visual = {};
+    visual.idle = idle;
+    visual.hovered = overlay(hoveredColour.empty() ?
+        (lightIcons ? "#FFFFFF20" : "#00000014") : hoveredColour);
+    visual.pressed = overlay(lightIcons ? "#FFFFFF36" : "#00000026");
+    visual.disabled = make_solid_style("#00000000", "#00000000", 0.0f, idle.opacity);
+    visual.hasDisabled = true;
+    return visual;
+}
+
 inline UiNavClusterOptions ui_nav_cluster_options_from_theme(
     const UiTheme& theme,
     Media2DHandle backIcon = {},
@@ -622,19 +645,9 @@ inline UiControlHandle ui_create_nav_cluster(
         scaled_size(safeSize.x, safeSize.y, ui.scale()));
     ui_apply_glass_material(ui, handle.root, options.glass);
     scene.enable_mask(handle.root, false);
-    const auto iconColour = renderer2d_hex_color(options.iconTint);
-    const bool lightIcons = iconColour.r * 0.2126f + iconColour.g * 0.7152f +
-        iconColour.b * 0.0722f > 0.5f;
-    auto make_button_visual = [&ui, lightIcons, &options]() {
-        ButtonVisualComponent visual = {};
-        visual.idle = ui_macos26_control_style(ui, "#FFFFFF00", "#00000000", 0.0f, 1.0f);
-        visual.hovered = options.hoveredBackgroundColour.empty() ? visual.idle :
-            ui_macos26_control_style(ui, options.hoveredBackgroundColour, "#00000000", 0.0f, 1.0f);
-        visual.pressed = ui_macos26_control_style(ui, lightIcons ? "#FFFFFF26" : "#00000018", "#00000000", 0.0f, 1.0f);
-        visual.disabled = ui_macos26_control_style(ui, "#FFFFFF00", "#00000000", 0.0f, 1.0f);
-        visual.hasDisabled = true;
-        return visual;
-    };
+    const auto buttonVisual = ui_nav_cluster_button_visual(options.iconTint,
+        ui_macos26_control_style(ui, "#FFFFFF00", "#00000000", 0.0f, 1.0f),
+        options.hoveredBackgroundColour);
 
     handle.label = scene.create_shape(
         { 0.0f, 0.0f },
@@ -670,13 +683,13 @@ inline UiControlHandle ui_create_nav_cluster(
     backButton.enabled = options.backEnabled;
     backButton.onClick = std::move(options.onBack);
     registry.emplace<ButtonInputComponent>(handle.label, std::move(backButton));
-    registry.emplace<ButtonVisualComponent>(handle.label, make_button_visual());
+    registry.emplace<ButtonVisualComponent>(handle.label, buttonVisual);
 
     ButtonInputComponent forwardButton = {};
     forwardButton.enabled = options.forwardEnabled;
     forwardButton.onClick = std::move(options.onForward);
     registry.emplace<ButtonInputComponent>(handle.caret, std::move(forwardButton));
-    registry.emplace<ButtonVisualComponent>(handle.caret, make_button_visual());
+    registry.emplace<ButtonVisualComponent>(handle.caret, buttonVisual);
 
     handle.indicator = scene.create_shape(
         { 0.0f, 0.0f },

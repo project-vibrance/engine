@@ -18,6 +18,10 @@
 #include <wincred.h>
 #elif defined(__APPLE__)
 #include <Security/Security.h>
+#include <memory>
+#include <type_traits>
+#elif defined(VIBRANCE_HAS_SECRET_SERVICE)
+#include <libsecret/secret.h>
 #endif
 
 namespace
@@ -34,6 +38,26 @@ SecureCredentialResult make_result(
 {
     return { status, std::move(error) };
 }
+
+#if defined(VIBRANCE_HAS_SECRET_SERVICE)
+const SecretSchema credentialSchema {
+    "com.vibrance.SecureCredential", SECRET_SCHEMA_NONE,
+    {{"service", SECRET_SCHEMA_ATTRIBUTE_STRING}, {"account", SECRET_SCHEMA_ATTRIBUTE_STRING}},
+};
+
+SecureCredentialResult secret_service_failure(GError* error)
+{
+    const bool unavailable = error && (
+        g_error_matches(error, G_DBUS_ERROR, G_DBUS_ERROR_SERVICE_UNKNOWN) ||
+        g_error_matches(error, G_DBUS_ERROR, G_DBUS_ERROR_NAME_HAS_NO_OWNER) ||
+        g_error_matches(error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED) ||
+        g_error_matches(error, G_IO_ERROR, G_IO_ERROR_CLOSED));
+    g_clear_error(&error);
+    return unavailable ? make_result(SecureCredentialStatus::eUnavailable,
+        "The desktop Secret Service is unavailable.") :
+        make_result(SecureCredentialStatus::ePlatformError, "The desktop Secret Service rejected the credential operation.");
+}
+#endif
 
 bool valid_key_part(std::string_view value)
 {
@@ -140,6 +164,55 @@ bool windows_credential_provider_unavailable(DWORD code)
 
 
     return code == ERROR_NO_SUCH_LOGON_SESSION;
+}
+#elif defined(__APPLE__)
+struct CFReleaseDeleter
+{
+    void operator()(CFTypeRef object) const { CFRelease(object); }
+};
+
+template<typename Ref>
+using ScopedCF = std::unique_ptr<std::remove_pointer_t<Ref>, CFReleaseDeleter>;
+
+ScopedCF<CFStringRef> keychain_string(std::string_view value)
+{
+    return ScopedCF<CFStringRef>(CFStringCreateWithBytes(kCFAllocatorDefault,
+        reinterpret_cast<const UInt8*>(value.data()), value.size(), kCFStringEncodingUTF8, false));
+}
+
+ScopedCF<CFMutableDictionaryRef> keychain_query(std::string_view service, std::string_view account)
+{
+    const auto target = keychain_string(target_name(service, account));
+    const auto name = keychain_string(account);
+    if (!target || !name)
+    {
+        return {};
+    }
+    ScopedCF<CFMutableDictionaryRef> query(CFDictionaryCreateMutable(kCFAllocatorDefault,
+        0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks));
+    if (query)
+    {
+        CFDictionarySetValue(query.get(), kSecClass, kSecClassGenericPassword);
+        CFDictionarySetValue(query.get(), kSecAttrService, target.get());
+        CFDictionarySetValue(query.get(), kSecAttrAccount, name.get());
+    }
+    return query;
+}
+
+SecureCredentialResult keychain_result(OSStatus status)
+{
+    switch (status)
+    {
+    case errSecSuccess:
+        return make_result(SecureCredentialStatus::eSuccess);
+    case errSecItemNotFound:
+        return make_result(SecureCredentialStatus::eNotFound, "The credential was not found.");
+    case errSecNotAvailable:
+        return make_result(SecureCredentialStatus::eUnavailable, "macOS Keychain is unavailable.");
+    default:
+        return make_result(SecureCredentialStatus::ePlatformError,
+            "macOS Keychain rejected the credential operation.");
+    }
 }
 #endif
 
@@ -334,51 +407,47 @@ SecureCredentialResult secure_credential_store(
     }
     return make_result(SecureCredentialStatus::eSuccess);
 #elif defined(__APPLE__)
-    const std::string target = target_name(service, account);
-    UInt32 passwordLength = 0u;
-    void* passwordData = nullptr;
-    SecKeychainItemRef item = nullptr;
-    OSStatus status = SecKeychainFindGenericPassword(
-        nullptr,
-        static_cast<UInt32>(target.size()),
-        target.data(),
-        static_cast<UInt32>(account.size()),
-        account.data(),
-        &passwordLength,
-        &passwordData,
-        &item);
-    if (passwordData)
+    const auto query = keychain_query(service, account);
+    if (!query)
     {
-        SecKeychainItemFreeContent(nullptr, passwordData);
+        return make_result(SecureCredentialStatus::eInvalidArgument,
+            "The secure credential key is not valid UTF-8.");
     }
-    if (status == errSecSuccess && item)
+    const ScopedCF<CFDataRef> data(CFDataCreate(kCFAllocatorDefault,
+        reinterpret_cast<const UInt8*>(secret.data()), secret.size()));
+    if (!data)
     {
-        status = SecKeychainItemModifyAttributesAndData(
-            item,
-            nullptr,
-            static_cast<UInt32>(secret.size()),
-            secret.data());
-        CFRelease(item);
+        return keychain_result(errSecAllocate);
     }
-    else if (status == errSecItemNotFound)
+    const void* keys[] = { kSecValueData };
+    const void* values[] = { data.get() };
+    const ScopedCF<CFDictionaryRef> update(CFDictionaryCreate(kCFAllocatorDefault,
+        keys, values, 1, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks));
+    if (!update)
     {
-        status = SecKeychainAddGenericPassword(
-            nullptr,
-            static_cast<UInt32>(target.size()),
-            target.data(),
-            static_cast<UInt32>(account.size()),
-            account.data(),
-            static_cast<UInt32>(secret.size()),
-            secret.data(),
-            nullptr);
+        return keychain_result(errSecAllocate);
     }
-    if (status != errSecSuccess)
+    OSStatus status = SecItemUpdate(query.get(), update.get());
+    if (status == errSecItemNotFound)
     {
-        return make_result(
-            SecureCredentialStatus::ePlatformError,
-            "macOS Keychain rejected the credential operation.");
+        CFDictionarySetValue(query.get(), kSecValueData, data.get());
+        status = SecItemAdd(query.get(), nullptr);
+        if (status == errSecDuplicateItem)
+        {
+            CFDictionaryRemoveValue(query.get(), kSecValueData);
+            status = SecItemUpdate(query.get(), update.get());
+        }
     }
-    return make_result(SecureCredentialStatus::eSuccess);
+    return keychain_result(status);
+#elif defined(VIBRANCE_HAS_SECRET_SERVICE)
+    const std::string serviceName(service), accountName(account);
+    SecretValue* value = secret_value_new(secret.data(), secret.size(), "application/octet-stream");
+    if (!value) return secret_service_failure(nullptr);
+    GError* error = nullptr;
+    const bool stored = secret_password_store_binary_sync(&credentialSchema, SECRET_COLLECTION_DEFAULT,
+        serviceName.c_str(), value, nullptr, &error, "service", serviceName.c_str(), "account", accountName.c_str(), nullptr);
+    secret_value_unref(value);
+    return stored ? make_result(SecureCredentialStatus::eSuccess) : secret_service_failure(error);
 #else
     return make_result(
         SecureCredentialStatus::eUnavailable,
@@ -453,39 +522,52 @@ std::optional<std::string> secure_credential_load(
     publish(make_result(SecureCredentialStatus::eSuccess));
     return secret;
 #elif defined(__APPLE__)
-    const std::string target = target_name(service, account);
-    UInt32 passwordLength = 0u;
-    void* passwordData = nullptr;
-    const OSStatus status = SecKeychainFindGenericPassword(
-        nullptr,
-        static_cast<UInt32>(target.size()),
-        target.data(),
-        static_cast<UInt32>(account.size()),
-        account.data(),
-        &passwordLength,
-        &passwordData,
-        nullptr);
-    if (status != errSecSuccess || !passwordData || passwordLength == 0u)
+    const auto query = keychain_query(service, account);
+    if (!query)
     {
-        if (passwordData)
-        {
-            SecKeychainItemFreeContent(nullptr, passwordData);
-        }
-        publish(make_result(
-            status == errSecItemNotFound ?
-                SecureCredentialStatus::eNotFound :
-                SecureCredentialStatus::ePlatformError,
-            status == errSecItemNotFound ?
-                "The credential was not found." :
-                "macOS Keychain rejected the credential operation."));
+        publish(make_result(SecureCredentialStatus::eInvalidArgument,
+            "The secure credential key is not valid UTF-8."));
         return std::nullopt;
     }
-    std::string secret(
-        static_cast<const char*>(passwordData),
-        passwordLength);
-    SecKeychainItemFreeContent(nullptr, passwordData);
+    CFDictionarySetValue(query.get(), kSecReturnData, kCFBooleanTrue);
+    CFTypeRef item = nullptr;
+    const OSStatus status = SecItemCopyMatching(query.get(), &item);
+    const ScopedCF<CFTypeRef> value(item);
+    if (status != errSecSuccess)
+    {
+        publish(keychain_result(status));
+        return std::nullopt;
+    }
+    const auto data = value && CFGetTypeID(value.get()) == CFDataGetTypeID() ?
+        static_cast<CFDataRef>(value.get()) : nullptr;
+    const CFIndex size = data ? CFDataGetLength(data) : 0;
+    if (size <= 0 || size > static_cast<CFIndex>(maximumCredentialBytes))
+    {
+        publish(make_result(SecureCredentialStatus::eInvalidData,
+            "The stored credential is empty or invalid."));
+        return std::nullopt;
+    }
     publish(make_result(SecureCredentialStatus::eSuccess));
-    return secret;
+    return std::string(reinterpret_cast<const char*>(CFDataGetBytePtr(data)), size);
+#elif defined(VIBRANCE_HAS_SECRET_SERVICE)
+    const std::string serviceName(service), accountName(account);
+    GError* error = nullptr;
+    SecretValue* value = secret_password_lookup_binary_sync(&credentialSchema, nullptr, &error,
+        "service", serviceName.c_str(), "account", accountName.c_str(), nullptr);
+    if (!value)
+    {
+        publish(error ? secret_service_failure(error) :
+            make_result(SecureCredentialStatus::eNotFound, "The credential was not found."));
+        return std::nullopt;
+    }
+    gsize size = 0;
+    const char* bytes = secret_value_get(value, &size);
+    std::optional<std::string> resultValue;
+    if (bytes && size && size <= maximumCredentialBytes) resultValue.emplace(bytes, size);
+    secret_value_unref(value);
+    publish(resultValue ? make_result(SecureCredentialStatus::eSuccess) :
+        make_result(SecureCredentialStatus::eInvalidData, "The stored credential is empty or invalid."));
+    return resultValue;
 #else
     publish(make_result(
         SecureCredentialStatus::eUnavailable,
@@ -527,34 +609,20 @@ SecureCredentialResult secure_credential_erase(
     }
     return make_result(SecureCredentialStatus::eSuccess);
 #elif defined(__APPLE__)
-    const std::string target = target_name(service, account);
-    SecKeychainItemRef item = nullptr;
-    const OSStatus findStatus = SecKeychainFindGenericPassword(
-        nullptr,
-        static_cast<UInt32>(target.size()),
-        target.data(),
-        static_cast<UInt32>(account.size()),
-        account.data(),
-        nullptr,
-        nullptr,
-        &item);
-    if (findStatus == errSecItemNotFound)
+    const auto query = keychain_query(service, account);
+    if (!query)
     {
-        return make_result(SecureCredentialStatus::eSuccess);
+        return make_result(SecureCredentialStatus::eInvalidArgument,
+            "The secure credential key is not valid UTF-8.");
     }
-    if (findStatus != errSecSuccess || !item)
-    {
-        return make_result(
-            SecureCredentialStatus::ePlatformError,
-            "macOS Keychain rejected the credential operation.");
-    }
-    const OSStatus deleteStatus = SecKeychainItemDelete(item);
-    CFRelease(item);
-    return deleteStatus == errSecSuccess ?
-        make_result(SecureCredentialStatus::eSuccess) :
-        make_result(
-            SecureCredentialStatus::ePlatformError,
-            "macOS Keychain rejected the credential operation.");
+    const OSStatus status = SecItemDelete(query.get());
+    return keychain_result(status == errSecItemNotFound ? errSecSuccess : status);
+#elif defined(VIBRANCE_HAS_SECRET_SERVICE)
+    const std::string serviceName(service), accountName(account);
+    GError* error = nullptr;
+    secret_password_clear_sync(&credentialSchema, nullptr, &error,
+        "service", serviceName.c_str(), "account", accountName.c_str(), nullptr);
+    return error ? secret_service_failure(error) : make_result(SecureCredentialStatus::eSuccess);
 #else
     return make_result(
         SecureCredentialStatus::eUnavailable,

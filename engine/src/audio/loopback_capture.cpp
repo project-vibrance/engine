@@ -17,6 +17,8 @@
 
 #ifdef __APPLE__
 #include "loopback_capture_macos.h"
+#elif defined(VIBRANCE_HAS_PULSE)
+#include "loopback_capture_unix.h"
 #endif
 
 #ifdef _WIN32
@@ -31,6 +33,7 @@
 #include <mmdeviceapi.h>
 #include <mmreg.h>
 #include <propidl.h>
+#include <tlhelp32.h>
 #endif
 
 namespace
@@ -95,6 +98,27 @@ namespace
         std::atomic<ULONG> references { 1u };
     };
 
+    std::vector<DWORD> audio_process_tree(DWORD root)
+    {
+        std::vector<DWORD> processes { root };
+        const HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0u);
+        if (snapshot == INVALID_HANDLE_VALUE) return processes;
+        PROCESSENTRY32W process {};
+        process.dwSize = sizeof(process);
+        std::vector<std::pair<DWORD, DWORD>> parents;
+        for (BOOL available = Process32FirstW(snapshot, &process); available;
+            available = Process32NextW(snapshot, &process))
+            parents.emplace_back(process.th32ProcessID, process.th32ParentProcessID);
+        CloseHandle(snapshot);
+
+        for (std::size_t i = 0; i < processes.size(); ++i)
+            for (const auto& [pid, parent] : parents)
+                if (pid != 0u && parent == processes[i] &&
+                    std::ranges::find(processes, pid) == processes.end())
+                    processes.push_back(pid);
+        return processes;
+    }
+
     struct SourceSessionVolume
     {
         struct Session
@@ -131,8 +155,7 @@ namespace
             if (now >= nextDiscovery)
             {
                 discover(processId);
-                nextDiscovery = now + (cached.empty() ?
-                    std::chrono::milliseconds(200) : std::chrono::milliseconds(2000));
+                nextDiscovery = now + std::chrono::seconds(2);
             }
             float volume = 1.0f;
             bool found = false;
@@ -160,12 +183,14 @@ namespace
                 volume = value;
                 found = true;
             }
+            if (!found) nextDiscovery = std::min(nextDiscovery, now + std::chrono::milliseconds(200));
             return found && !ambiguous ? volume : 1.0f;
         }
 
         void discover(DWORD processId)
         {
             clear();
+            const auto processes = audio_process_tree(processId);
             IMMDeviceEnumerator* enumerator = nullptr;
             IMMDeviceCollection* devices = nullptr;
             if (SUCCEEDED(CoCreateInstance(CLSID_MMDeviceEnumerator, nullptr, CLSCTX_ALL,
@@ -196,7 +221,8 @@ namespace
                             if (SUCCEEDED(sessions->GetSession(j, &control)) &&
                                 SUCCEEDED(control->QueryInterface(__uuidof(IAudioSessionControl2),
                                     reinterpret_cast<void**>(&identity))) &&
-                                SUCCEEDED(identity->GetProcessId(&pid)) && pid == processId &&
+                                SUCCEEDED(identity->GetProcessId(&pid)) &&
+                                std::ranges::find(processes, pid) != processes.end() &&
                                 SUCCEEDED(control->GetState(&state)) && state != AudioSessionStateExpired &&
                                 SUCCEEDED(control->QueryInterface(__uuidof(ISimpleAudioVolume),
                                     reinterpret_cast<void**>(&gain))))
@@ -511,7 +537,11 @@ struct AudioLoopbackCapture::Impl
         AudioLoopbackCaptureOptions requestedOptions) :
         callbacks(std::move(requestedCallbacks)),
         mode(requestedOptions.mode),
+#if defined(VIBRANCE_HAS_PULSE)
+        target(std::make_shared<const UnixAudioCaptureTarget>(requestedOptions.targetProcessId, std::string{}))
+#else
         targetProcessId(requestedOptions.targetProcessId)
+#endif
     {
     }
 
@@ -895,12 +925,18 @@ struct AudioLoopbackCapture::Impl
         }
 #elif defined(__APPLE__)
         mac_audio_capture_loop(callbacks, mode, targetProcessId, captureRequested);
+#elif defined(VIBRANCE_HAS_PULSE)
+        unix_audio_capture_loop(callbacks, mode, target, captureRequested);
 #endif
     }
 
     AudioLoopbackCaptureCallbacks callbacks;
     std::atomic<AudioLoopbackCaptureMode> mode;
+#if defined(VIBRANCE_HAS_PULSE)
+    std::atomic<std::shared_ptr<const UnixAudioCaptureTarget>> target;
+#else
     std::atomic<std::uint32_t> targetProcessId { 0u };
+#endif
     std::atomic_bool captureRequested { false };
     std::mutex lifecycleMutex;
     std::thread captureThread;
@@ -944,6 +980,8 @@ bool AudioLoopbackCapture::platform_supported()
     return true;
 #elif defined(__APPLE__)
     return mac_audio_capture_supported();
+#elif defined(VIBRANCE_HAS_PULSE)
+    return true;
 #else
     return false;
 #endif
@@ -976,14 +1014,30 @@ bool AudioLoopbackCapture::set_mode(AudioLoopbackCaptureMode mode)
 
 std::uint32_t AudioLoopbackCapture::target_process_id() const
 {
+#if defined(VIBRANCE_HAS_PULSE)
+    return impl->target.load()->processId;
+#else
     return impl->targetProcessId.load();
+#endif
 }
 
 bool AudioLoopbackCapture::set_target_process_id(std::uint32_t processId)
+{
+    return set_target_process_id(processId, {});
+}
+
+bool AudioLoopbackCapture::set_target_process_id(std::uint32_t processId, [[maybe_unused]] std::string_view application)
 {
     if (!captures_process_tree())
     {
         return false;
     }
+#if defined(VIBRANCE_HAS_PULSE)
+    const auto current = impl->target.load();
+    if (current->processId == processId && current->application == application) return false;
+    impl->target.store(std::make_shared<const UnixAudioCaptureTarget>(processId, std::string(application)));
+    return true;
+#else
     return impl->targetProcessId.exchange(processId) != processId;
+#endif
 }

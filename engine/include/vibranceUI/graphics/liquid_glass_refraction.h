@@ -13,12 +13,14 @@ namespace vibrance::glass {
 #define GLASS_MIN std::min
 #define GLASS_MAX std::max
 #define GLASS_SQRT std::sqrt
+#define GLASS_EXP std::exp
 #else
 #define GLASS_INLINE
 #define GLASS_OUT(type) out type
 #define GLASS_MIN min
 #define GLASS_MAX max
 #define GLASS_SQRT sqrt
+#define GLASS_EXP exp
 #endif
 
 GLASS_INLINE float glass_clamp(float value, float low, float high)
@@ -63,6 +65,42 @@ GLASS_INLINE float glass_refraction_strength(float width, float height, float am
 GLASS_INLINE float glass_dispersion_strength(float amount)
 {
     return glass_clamp(amount, 0.0f, 1.0f) * 0.65f;
+}
+
+GLASS_INLINE float glass_rim_diffusion(float blurRadius, float band)
+{
+    float spread = glass_clamp((blurRadius - 0.5f) / 17.5f, 0.0f, 1.0f);
+    return spread * spread * (3.0f - 2.0f * spread) * (1.0f - 0.82f * band * band);
+}
+
+GLASS_INLINE float glass_rim_width(float shortSide)
+{
+    return glass_clamp(0.76f + shortSide * 0.012f, 0.90f, 1.90f);
+}
+
+GLASS_INLINE void glass_rim_response(float distance, float width, float normalX,
+    float normalY, float strength, float light, bool painted,
+    GLASS_OUT(float) highlight, GLASS_OUT(float) shade)
+{
+    float depth = -distance / width;
+    float facing = -normalY - 0.12f * normalX;
+    float key = glass_clamp(facing, 0.0f, 1.0f);
+    float counter = glass_clamp(-facing, 0.0f, 1.0f);
+    float focus = key * key + 0.88f * counter * counter;
+    float direction = focus * (0.72f + 0.28f * focus * focus);
+    float coreDistance = depth - (painted ? 0.95f : 0.32f);
+    float core = GLASS_EXP(-coreDistance * coreDistance / (painted ? 0.69f : 0.55f));
+    float shoulder = depth - 1.65f;
+    float soft = GLASS_EXP(-shoulder * shoulder / 2.65f);
+    float edgeDistance = depth - 0.20f;
+    float contour = GLASS_EXP(-edgeDistance * edgeDistance / 0.51f);
+    float side = normalX * normalX;
+    highlight = strength * light * (painted ?
+        0.55f * direction * core + (0.026f + 0.091f * direction) * soft :
+        (0.185f * core + 0.023f * soft) * direction);
+    shade = strength * (painted ?
+        (0.27f + 0.13f * side) * contour + 0.065f * side * soft :
+        0.32f * side * side * contour);
 }
 
 GLASS_INLINE float glass_lens_band(float distance, float edge, float width, float height, float normalX)
@@ -141,4 +179,5 @@ GLASS_INLINE float glass_lens_footprint(float distance, float edge, float streng
 #undef GLASS_MIN
 #undef GLASS_MAX
 #undef GLASS_SQRT
+#undef GLASS_EXP
 #endif

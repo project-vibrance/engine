@@ -13,6 +13,21 @@ int main()
     const auto expect = [&](bool condition, const char* message) {
         if (!condition) { std::cerr << message << '\n'; ++failures; }
     };
+    SystemBackdropRegion sidebar;
+    sidebar.x = 530.0f;
+    sidebar.y = 15.6f;
+    sidebar.width = 234.4f;
+    sidebar.height = 631.8f;
+    const float sidebarRight = sidebar.x + sidebar.width;
+    const auto aligned = renderer2d_clip_backdrop_region(sidebar,
+        { 0.0f, sidebar.y, std::nextafter(sidebarRight, 0.0f), sidebar.height }, {});
+    expect(aligned.size() == 1 && aligned.front().viewportFade[3] == 0.0f,
+        "Rounding at a mirrored backdrop edge must not enable a viewport mask");
+    const auto clipped = renderer2d_clip_backdrop_region(sidebar,
+        { 0.0f, sidebar.y, sidebarRight - 1.0f, sidebar.height }, {});
+    expect(clipped.size() == 1 && clipped.front().viewportFade[3] == 1.0f &&
+        clipped.front().viewportFade[0] == 0.0f && clipped.front().viewportFade[1] == 0.0f,
+        "Horizontal backdrop clipping must retain the mask without adding a vertical fade");
     for (const float dpi : { 1.0f, 1.5f, 2.0f })
     {
         Renderer2DScene scene;

@@ -488,10 +488,12 @@ inline void ui_update_liquid_controls(Renderer2DScene& scene, bool enabled,
         auto& appliedGlass = registry.get<LiquidGlassComponent>(entity);
         const bool sampleOwnPaint = !native && surface &&
             (surface->preserveColour || ui_liquid_control_light_surface(saved->shape, appearance) || options.liquidTint.alpha >= 0.5f);
-        if (appliedGlass.sampleOwnPaint != sampleOwnPaint || appliedGlass.preserveBackdropColour != clearThumb)
+        if (appliedGlass.sampleOwnPaint != sampleOwnPaint ||
+            appliedGlass.preserveBackdropColour != clearThumb || appliedGlass.compactLens != clearThumb)
         {
             appliedGlass.sampleOwnPaint = sampleOwnPaint;
             appliedGlass.preserveBackdropColour = clearThumb;
+            appliedGlass.compactLens = clearThumb;
             scene.mark_dirty(entity);
         }
         if (native)
@@ -550,7 +552,7 @@ inline void ui_update_liquid_controls(Renderer2DScene& scene, bool enabled,
             apply(entity);
     ui_reset_non_liquid_stretch_dynamics(scene);
     if (!enabled) return;
-    const auto thumb = [&](entt::entity entity, float formation, bool clear = false) {
+    const auto thumb = [&](entt::entity entity, float formation, bool clear = false, bool sliderLens = false) {
         if (!registry.valid(entity) || !registry.all_of<ShapeStyleComponent>(entity)) return;
         if (!registry.any_of<UiLiquidThumbPaint>(entity))
             registry.emplace<UiLiquidThumbPaint>(entity,
@@ -568,6 +570,7 @@ inline void ui_update_liquid_controls(Renderer2DScene& scene, bool enabled,
             paint.outlineWidth = resting.outlineWidth * (1.0f - progress);
             if (auto* liquid = registry.try_get<LiquidGlassComponent>(entity))
             {
+                liquid->sliderLens = sliderLens;
                 liquid->refraction *= progress;
                 liquid->rim *= progress;
                 liquid->dispersion *= progress;
@@ -606,7 +609,7 @@ inline void ui_update_liquid_controls(Renderer2DScene& scene, bool enabled,
         if (visibleThumb)
         {
             slider.liquidThumbEnabled = true;
-            thumb(slider.thumbEntity, slider.enabled ? slider.liquidInteraction.formation : 0.0f, true);
+            thumb(slider.thumbEntity, slider.enabled ? slider.liquidInteraction.formation : 0.0f, true, true);
         }
         else resetSlider(entity, slider);
     }

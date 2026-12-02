@@ -31,7 +31,8 @@ CGImageRef rgba_image(const Image& image)
         image.rgba.size(), nullptr);
     CGColorSpaceRef colourSpace = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
     CGImageRef result = CGImageCreate(image.width, image.height, 8u, 32u, image.width * 4u,
-        colourSpace, kCGBitmapByteOrder32Big | kCGImageAlphaLast, provider, nullptr, false,
+        colourSpace, kCGBitmapByteOrder32Big | static_cast<CGBitmapInfo>(kCGImageAlphaLast),
+        provider, nullptr, false,
         kCGRenderingIntentDefault);
     CGColorSpaceRelease(colourSpace);
     CGDataProviderRelease(provider);
@@ -150,7 +151,8 @@ Image decode_image(const ImageSource& source, std::string& error,
             std::vector<unsigned char>(static_cast<std::size_t>(width) * height * 4u) };
         CGColorSpaceRef colourSpace = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
         CGContextRef context = CGBitmapContextCreate(image.rgba.data(), width, height, 8u,
-            width * 4u, colourSpace, kCGBitmapByteOrder32Big | kCGImageAlphaPremultipliedLast);
+            width * 4u, colourSpace,
+            kCGBitmapByteOrder32Big | static_cast<CGBitmapInfo>(kCGImageAlphaPremultipliedLast));
         CGColorSpaceRelease(colourSpace);
         if (!context) { error = "The image colours could not be decoded."; return {}; }
         CGContextTranslateCTM(context, 0.0, height);

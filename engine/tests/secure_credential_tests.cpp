@@ -36,6 +36,15 @@ int main()
         return 1;
     }
 
+    expected.accessToken = "updated-access-token";
+    const auto updated = secure_oauth_credential_store(service, account, expected);
+    if (!updated.successful())
+    {
+        secure_credential_erase(service, account);
+        std::cerr << updated.error << '\n';
+        return 1;
+    }
+
     SecureCredentialResult loadedResult;
     std::optional<SecureOAuthCredential> loaded =
         secure_oauth_credential_load(service, account, &loadedResult);

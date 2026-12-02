@@ -44,6 +44,7 @@ struct GlfwWindowCreateInfo
 
 
     std::optional<glm::ivec2> position {};
+    bool desktopPopup = false;
 };
 
 struct GlfwMonitorInfo

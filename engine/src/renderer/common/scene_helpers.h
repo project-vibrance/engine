@@ -1882,7 +1882,9 @@ namespace
             rect_from_layout(entity_layout_bounds(registry, entity)), currentTimeSeconds);
         const float scale = std::min(rect.z / std::max(shape.size.x, 0.0001f),
             rect.w / std::max(shape.size.y, 0.0001f));
-        return { true, shape.primitive, rect, shape.cornerRadius * scale,
+        const float radius = shape.has_pill_corners() ?
+            shape.corner_radius_for_size({ rect.z, rect.w }) : shape.cornerRadius * scale;
+        return { true, shape.primitive, rect, radius,
             shape.squircleAmount, shape.squirclePower, shape.notchAmount,
             shape.notchDepth * scale, cutout };
     }

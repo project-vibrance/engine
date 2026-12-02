@@ -31,9 +31,9 @@ namespace UiPanelShape
 
 namespace UiDialogShape
 {
-    inline constexpr float radius = 40.0f;
+    inline constexpr float radius = 54.0f;
     inline constexpr float amount = 1.0f;
-    inline constexpr float power = 3.2f;
+    inline constexpr float power = 2.8f;
 }
 
 inline ShapeStyleComponent ui_clear_surface_style(float alpha = 0.0f)
@@ -587,9 +587,19 @@ inline entt::entity ui_create_panel_background_layer(
     ui.set_shape_corners(entity, corners.x, corners.y, corners.z, corners.w, layer.sdfEdges);
     if (layer.systemBackdrop && layer.systemBackdrop->material == GlassMaterial::eSystemGlass)
     {
+        auto backdrop = *layer.systemBackdrop;
+        if (!backdrop.deriveShapeFromEntity)
+        {
+            backdrop.cornerRadius = scaled_scalar(backdrop.cornerRadius, ui.scale());
+            backdrop.topLeftRadius = scaled_scalar(backdrop.topLeftRadius, ui.scale());
+            backdrop.topRightRadius = scaled_scalar(backdrop.topRightRadius, ui.scale());
+            backdrop.bottomRightRadius = scaled_scalar(backdrop.bottomRightRadius, ui.scale());
+            backdrop.bottomLeftRadius = scaled_scalar(backdrop.bottomLeftRadius, ui.scale());
+            backdrop.notchDepth = scaled_scalar(backdrop.notchDepth, ui.scale());
+        }
         ui.registry().emplace_or_replace<SystemBackdropComponent>(
             entity,
-            SystemBackdropComponent { *layer.systemBackdrop });
+            SystemBackdropComponent { backdrop });
     }
     if (layer.clipChildren)
     {

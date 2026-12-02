@@ -86,3 +86,10 @@ inline glm::vec4 ui_layout_corner_radii(const entt::registry& registry,
 {
     return ui_layout_corner_radii(registry, entity, shape.effective_corner_radii(), padding);
 }
+
+inline glm::vec4 ui_layout_corner_radii(const entt::registry& registry,
+    entt::entity entity, const ShapeComponent& shape, glm::vec2 visualSize, float padding = 0.0f)
+{
+    const auto radii = shape.customCornerRadii ? shape.cornerRadii : glm::vec4(shape.corner_radius_for_size(visualSize));
+    return ui_layout_corner_radii(registry, entity, radii, padding);
+}

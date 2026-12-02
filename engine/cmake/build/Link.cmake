@@ -2,15 +2,15 @@
 # SPDX-License-Identifier: Apache-2.0
 
 target_link_libraries(vibrance_engine PRIVATE
-    vibrance_harfbuzz
+    ${HARFBUZZ_TARGET}
     $<$<NOT:$<PLATFORM_ID:Darwin>>:Vulkan::Vulkan>
     ${FREETYPE_LIBRARIES}
-    ${GLFW_LIBRARIES})
+    simdjson::simdjson)
 
-if(TARGET simdjson::simdjson)
-
-
-    target_link_libraries(vibrance_engine PRIVATE simdjson::simdjson)
+if(VIBRANCE_BUNDLED_GLFW)
+    target_link_libraries(vibrance_engine PUBLIC ${GLFW_LIBRARIES})
+else()
+    target_link_libraries(vibrance_engine PRIVATE ${GLFW_LIBRARIES})
 endif()
 
 if(SOLOUD_FOUND)
@@ -56,9 +56,10 @@ elseif(APPLE)
         "-weak_framework ScreenCaptureKit"
         "-framework CoreVideo"
         "-framework QuartzCore"
-        "-framework Security")
+        "-framework Security"
+        "-framework UniformTypeIdentifiers")
 else()
-    target_link_libraries(vibrance_engine PRIVATE pthread dl m)
+    target_link_libraries(vibrance_engine PRIVATE Threads::Threads ${CMAKE_DL_LIBS} m)
 endif()
 
 if(WIN32 AND MINGW AND VIBRANCE_STATIC_MINGW_RUNTIME)

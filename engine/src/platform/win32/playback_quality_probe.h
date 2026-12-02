@@ -7,11 +7,12 @@
 #include <oleauto.h>
 #include <UIAutomation.h>
 #include <winrt/base.h>
-#include "../../media/playback_quality_detection.h"
+#include "../../media/playback_volume.h"
 #include <chrono>
 #include <condition_variable>
 #include <functional>
 #include <mutex>
+#include <optional>
 #include <thread>
 #include <vector>
 
@@ -52,6 +53,8 @@ public:
         std::lock_guard lock(mutex);
         if (request != next)
         {
+            if (request.processId != next.processId || request.sourceApp != next.sourceApp || !next.active)
+                playerGain = 1.0f;
             request = std::move(next);
             ++generation;
             quality = MediaPlaybackQuality::eUnknown;
@@ -63,7 +66,52 @@ public:
         return quality;
     }
 
+    float player_gain(std::uint32_t processId)
+    {
+        std::lock_guard lock(mutex);
+        return request.active && request.processId == processId ? playerGain : 1.0f;
+    }
+
 private:
+    static std::optional<float> sample_player_gain(IUIAutomation2* automation,
+        IUIAutomationCondition* sliderCondition, IUIAutomationCacheRequest* cache, HWND window)
+    {
+        if (!window) return std::nullopt;
+        winrt::com_ptr<IUIAutomationElement> root;
+        winrt::com_ptr<IUIAutomationElementArray> sliders;
+        int count = 0;
+        if (FAILED(automation->ElementFromHandle(window, root.put())) ||
+            FAILED(root->FindAllBuildCache(TreeScope_Descendants, sliderCondition, cache, sliders.put())) ||
+            FAILED(sliders->get_Length(&count))) return std::nullopt;
+
+        playback_volume::PlayerVolume volume;
+        for (int index = 0; index < count; ++index)
+        {
+            winrt::com_ptr<IUIAutomationElement> slider;
+            winrt::com_ptr<IUIAutomationRangeValuePattern> range;
+            BOOL enabled = FALSE, offscreen = TRUE;
+            double minimum = 0.0, maximum = 0.0, value = 0.0;
+            if (FAILED(sliders->GetElement(index, slider.put())) ||
+                FAILED(slider->get_CachedIsEnabled(&enabled)) || !enabled ||
+                FAILED(slider->get_CachedIsOffscreen(&offscreen)) || offscreen ||
+                FAILED(slider->GetCachedPatternAs(UIA_RangeValuePatternId, IID_PPV_ARGS(range.put()))) ||
+                !range ||
+                FAILED(range->get_CachedMinimum(&minimum)) || FAILED(range->get_CachedMaximum(&maximum)) ||
+                FAILED(range->get_CachedValue(&value)))
+                continue;
+            BSTR name = nullptr, identifier = nullptr;
+            const bool identified =
+                (SUCCEEDED(slider->get_CachedName(&name)) && name &&
+                    playback_volume::volume_label({ name, SysStringLen(name) })) ||
+                (SUCCEEDED(slider->get_CachedAutomationId(&identifier)) && identifier &&
+                    playback_volume::volume_identifier({ identifier, SysStringLen(identifier) }));
+            SysFreeString(name);
+            SysFreeString(identifier);
+            if (identified) volume.read(minimum, maximum, value);
+        }
+        return volume.value().value_or(1.0f);
+    }
+
     static media_quality_detection::Role role(CONTROLTYPEID type)
     {
         using media_quality_detection::Role;
@@ -167,6 +215,22 @@ private:
                 UIA_ControlTypePropertyId, UIA_IsOffscreenPropertyId })
                 if (FAILED(cache->AddProperty(property))) return;
 
+            VARIANT sliderType {};
+            sliderType.vt = VT_I4;
+            sliderType.lVal = UIA_SliderControlTypeId;
+            winrt::com_ptr<IUIAutomationCondition> sliderCondition;
+            winrt::com_ptr<IUIAutomationCacheRequest> sliderCache;
+            bool canReadGain =
+                SUCCEEDED(automation->CreatePropertyCondition(UIA_ControlTypePropertyId,
+                    sliderType, sliderCondition.put())) &&
+                SUCCEEDED(automation->CreateCacheRequest(sliderCache.put())) &&
+                SUCCEEDED(sliderCache->put_AutomationElementMode(AutomationElementMode_None)) &&
+                SUCCEEDED(sliderCache->AddPattern(UIA_RangeValuePatternId));
+            for (const PROPERTYID property : { UIA_NamePropertyId, UIA_AutomationIdPropertyId,
+                UIA_IsOffscreenPropertyId, UIA_IsEnabledPropertyId, UIA_RangeValueMinimumPropertyId,
+                UIA_RangeValueMaximumPropertyId, UIA_RangeValueValuePropertyId })
+                canReadGain = canReadGain && SUCCEEDED(sliderCache->AddProperty(property));
+
             std::unique_lock lock(mutex);
             while (!stopping)
             {
@@ -182,13 +246,18 @@ private:
                 const bool hasIdentity =
                     !media_quality_detection::normalise(current.title).empty() &&
                     !media_quality_detection::normalise(current.artist).empty();
+                const HWND window = hasIdentity || canReadGain ? resolveWindow(current) : nullptr;
+                const auto gain = canReadGain ?
+                    sample_player_gain(automation.get(), sliderCondition.get(), sliderCache.get(), window) :
+                    std::nullopt;
                 const auto detected = hasIdentity ?
-                    sample(automation.get(), cache.get(), resolveWindow(current), current) :
+                    sample(automation.get(), cache.get(), window, current) :
                     MediaPlaybackQuality::eUnknown;
                 lock.lock();
                 if (generation == version)
                 {
                     quality = detected;
+                    if (gain) playerGain = *gain;
                     sampledAt = std::chrono::steady_clock::now();
                 }
                 wake.wait_for(lock, std::chrono::seconds(1),
@@ -203,6 +272,7 @@ private:
     std::condition_variable wake;
     Request request;
     MediaPlaybackQuality quality = MediaPlaybackQuality::eUnknown;
+    float playerGain = 1.0f;
     std::chrono::steady_clock::time_point sampledAt {};
     std::uint64_t generation = 0u;
     bool stopping = false;

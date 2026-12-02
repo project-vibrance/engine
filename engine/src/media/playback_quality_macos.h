@@ -5,7 +5,7 @@
 
 #import <Cocoa/Cocoa.h>
 #import <ApplicationServices/ApplicationServices.h>
-#include "playback_quality_detection.h"
+#include "playback_volume.h"
 #include <vibranceUI/media/session.h>
 #include <array>
 #include <chrono>
@@ -180,6 +180,28 @@ inline MediaPlaybackQuality detect(std::span<media_quality_detection::Node> node
     return media_quality_detection::detect<true>(nodes, title, artist, album);
 }
 
+inline void read_volume(playback_volume::PlayerVolume& volume, AXUIElementRef slider,
+    NSArray* attributes)
+{
+    id value = attributes[4];
+    if (![value isKindOfClass:NSNumber.class]) return;
+    const bool identified = playback_volume::volume_label(wide(attributes[3])) ||
+        playback_volume::volume_label(wide(attributes[5])) ||
+        playback_volume::volume_identifier(wide(attributes[6]));
+    if (!identified) return;
+
+    static NSArray* const names = @[(__bridge NSString*)kAXMinValueAttribute,
+        (__bridge NSString*)kAXMaxValueAttribute, (__bridge NSString*)kAXEnabledAttribute];
+    CFArrayRef values = nullptr;
+    const AXError error = AXUIElementCopyMultipleAttributeValues(slider,
+        (__bridge CFArrayRef)names, 0, &values);
+    NSArray* range = CFBridgingRelease(values);
+    if (error == kAXErrorSuccess && range.count == 3 &&
+        [range[0] isKindOfClass:NSNumber.class] && [range[1] isKindOfClass:NSNumber.class] &&
+        [range[2] isKindOfClass:NSNumber.class] && [range[2] boolValue])
+        volume.read([range[0] doubleValue], [range[1] doubleValue], [value doubleValue]);
+}
+
 inline bool prepare_application(AXUIElementRef element, uint32_t pid)
 {
     NSRunningApplication* application = [NSRunningApplication runningApplicationWithProcessIdentifier:pid];
@@ -217,9 +239,11 @@ class MacPlaybackQualityProbe
     std::string sourceApp, title, artist, album;
     int64_t durationMilliseconds = 0;
     MediaPlaybackQuality quality = MediaPlaybackQuality::eUnknown;
+    float playerGain = 1.0f;
 
     static bool flatten(AXUIElementRef element, int parent, unsigned depth,
-        std::vector<media_quality_detection::Node>& nodes, Clock::time_point deadline)
+        std::vector<media_quality_detection::Node>& nodes, playback_volume::PlayerVolume& volume,
+        Clock::time_point deadline)
     {
         const auto now = Clock::now();
         if (depth > 40 || nodes.size() >= 1024 || now >= deadline) return false;
@@ -242,6 +266,8 @@ class MacPlaybackQualityProbe
         nodes.push_back(std::move(node));
         if (!nodes.back().visible || nodes.back().role == media_quality_detection::Role::eExcluded)
             return true;
+        if (nodes.back().role == media_quality_detection::Role::eSlider)
+            mac_media_quality::read_volume(volume, element, attributes);
         id children = attributes[7];
         if (![children isKindOfClass:NSArray.class])
             return mac_media_quality::absent_attribute(children) && Clock::now() < deadline;
@@ -249,19 +275,21 @@ class MacPlaybackQualityProbe
         {
             CFTypeRef value = (__bridge CFTypeRef)child;
             if (CFGetTypeID(value) != AXUIElementGetTypeID() ||
-                !flatten((AXUIElementRef)value, index, depth + 1, nodes, deadline)) return false;
+                !flatten((AXUIElementRef)value, index, depth + 1, nodes, volume, deadline)) return false;
         }
         return Clock::now() < deadline;
     }
 
 public:
+    float player_gain() const { return playerGain; }
+
     MediaPlaybackQuality refresh(const MediaSessionSnapshot& snapshot)
     {
-        if (!snapshot.sessionAvailable || snapshot.title.empty() ||
-            snapshot.artist.empty())
+        if (!snapshot.sessionAvailable)
         {
             quality = MediaPlaybackQuality::eUnknown;
             sampledAt = {};
+            playerGain = 1.0f;
             return quality;
         }
         const uint32_t pid = mac_media_quality::ui_process(snapshot);
@@ -269,6 +297,7 @@ public:
         {
             quality = MediaPlaybackQuality::eUnknown;
             sampledAt = {};
+            playerGain = 1.0f;
             return quality;
         }
         if (!AXIsProcessTrusted())
@@ -284,6 +313,7 @@ public:
             }
             quality = MediaPlaybackQuality::eUnknown;
             sampledAt = {};
+            playerGain = 1.0f;
             return quality;
         }
         const bool changed = pid != processId || sourceProcessId != snapshot.sourceProcessId ||
@@ -292,6 +322,8 @@ public:
             durationMilliseconds != snapshot.durationMilliseconds;
         const auto now = Clock::now();
         if (!changed && now - sampledAt < std::chrono::seconds(2)) return quality;
+        if (pid != processId || sourceProcessId != snapshot.sourceProcessId || sourceApp != snapshot.sourceApp)
+            playerGain = 1.0f;
         processId = pid;
         sourceProcessId = snapshot.sourceProcessId;
         if (sourceApp != snapshot.sourceApp) preparedProcessId = 0;
@@ -307,13 +339,18 @@ public:
         if (pid != preparedProcessId && mac_media_quality::prepare_application(application, pid))
             preparedProcessId = pid;
         std::vector<media_quality_detection::Node> nodes;
-        const bool complete = flatten(application, -1, 0, nodes, now + std::chrono::milliseconds(250));
+        playback_volume::PlayerVolume volume;
+        const bool complete = flatten(application, -1, 0, nodes, volume,
+            now + std::chrono::milliseconds(250));
         CFRelease(application);
         if (complete)
+        {
+            playerGain = volume.value().value_or(1.0f);
             quality = mac_media_quality::detect(nodes,
                 mac_media_quality::wide([NSString stringWithUTF8String:title.c_str()]),
                 mac_media_quality::wide([NSString stringWithUTF8String:artist.c_str()]),
                 mac_media_quality::wide([NSString stringWithUTF8String:album.c_str()]));
+        }
         return quality;
     }
 };

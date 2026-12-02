@@ -100,6 +100,7 @@ enum Renderer2DStyleFlags : uint32_t
     eRenderer2DStyleColourGlyph = 1u << 10,
     eRenderer2DStyleBlurComposite = 1u << 9,
     eRenderer2DStyleMedia = 1u << 10,
+    eRenderer2DStyleLiquidSliderLens = 1u << 10,
     eRenderer2DStyleRadialGradient = 1u << 11,
     eRenderer2DStyleTransform2_5D = 1u << 12,
     eRenderer2DStyleMediaColorAdjust = 1u << 13,
@@ -119,6 +120,7 @@ enum Renderer2DStyleFlags : uint32_t
     eRenderer2DStyleLiquidGlass = 1u << 22,
 
     eRenderer2DStyleLiquidStaticRim = 1u << 13,
+    eRenderer2DStyleDesktopLiquidRim = 1u << 13,
     eRenderer2DStyleShadowOutsideOnly = 1u << 23,
 
     eRenderer2DStyleBlurDynamicContentOnly = 1u << 23,
@@ -137,6 +139,7 @@ enum Renderer2DStyleFlags : uint32_t
 
 
     eRenderer2DStyleLiquidOuterStroke = 1u << 27,
+    eRenderer2DStyleLiquidCompactLens = 1u << 27,
     eRenderer2DStyleMediaBlurVertical = 1u << 28,
     eRenderer2DStyleLiquidPreserveBackdropColour = 1u << 28,
     eRenderer2DStyleShapeCutout = 1u << 29,
@@ -503,6 +506,7 @@ struct HitRegion2DComponent
 
 
     bool enabled = true;
+    bool rectangular = false;
 };
 
 struct InputTransparent2DComponent
@@ -757,6 +761,18 @@ struct ShapeComponent
     {
         return customCornerRadii ? cornerRadii : glm::vec4(std::max(cornerRadius, 0.0f));
     }
+
+    bool has_pill_corners() const
+    {
+        const float halfShortSide = 0.5f * std::min(size.x, size.y);
+        return primitive == Renderer2DPrimitive::eRoundedRectangle && !customCornerRadii &&
+            halfShortSide > 0.0f && cornerRadius >= halfShortSide - 0.001f;
+    }
+
+    float corner_radius_for_size(glm::vec2 visualSize) const
+    {
+        return has_pill_corners() ? 0.5f * std::min(visualSize.x, visualSize.y) : cornerRadius;
+    }
 };
 
 struct SystemBackdropComponent
@@ -781,6 +797,8 @@ struct LiquidGlassComponent
     bool rimAnimated = true;
     bool sampleOwnPaint = false;
     bool preserveBackdropColour = false;
+    bool compactLens = false;
+    bool sliderLens = false;
 };
 
 struct LiquidGlassContact2DComponent

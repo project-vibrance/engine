@@ -1,7 +1,7 @@
 // Copyright 2026 59xa
 // SPDX-License-Identifier: Apache-2.0
 
-#include "../src/media/playback_quality_detection.h"
+#include "../src/media/playback_volume.h"
 #include <vibranceUI/media/session.h>
 #include <iostream>
 #include <vector>
@@ -13,6 +13,22 @@ int main()
     const auto expect = [&](bool condition, const char* message) {
         if (!condition) { std::cerr << message << '\n'; ++failures; }
     };
+    using namespace playback_volume;
+    expect(volume_label(L" Playback Volume ") && volume_identifier(L"Music.miniPlayer.volumeSlider"),
+        "Volume controls must be identifiable by their label or automation identifier");
+    expect(!volume_label(L"Track position") && !volume_identifier(L"player.volume-limit"),
+        "Track position and volume limit controls must be ignored");
+    PlayerVolume volume;
+    volume.read(100.0, 0.0, 25.0);
+    volume.read(0.0, 1.0, 1.5);
+    expect(!volume.value(), "Inverted ranges and out-of-range values must not supply gain");
+    volume.read(0.0, 100.0, 25.0);
+    expect(volume.value() == 0.25f, "A percentage slider must supply its relative volume");
+    volume.read(0.0, 1.0, 0.8);
+    expect(!volume.value(), "Ambiguous volume controls must leave gain unknown");
+    PlayerVolume mutedVolume;
+    mutedVolume.read(0.0, 1.0, 0.0);
+    expect(mutedVolume.value() == 0.0f, "A volume at the minimum of its range must supply zero gain");
     std::vector<Node> player {
         { -1, Role::eWindow, true, L"Any music player" },
         { 0, Role::eContainer, true, L"Playback" },

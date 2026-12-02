@@ -74,6 +74,7 @@ public:
     bool refresh();
     bool send(MediaSessionCommand command);
     bool seek(std::int64_t positionMilliseconds);
+    float player_gain() const;
     const MediaSessionSnapshot& snapshot() const;
 
 private:

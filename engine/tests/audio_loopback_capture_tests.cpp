@@ -14,9 +14,13 @@
 #include <windows.h>
 #include <initguid.h>
 #include <audioclient.h>
+#include <audiopolicy.h>
 #include <mmdeviceapi.h>
+#include <array>
 #include <atomic>
 #include <chrono>
+#include <cmath>
+#include <string>
 #include <thread>
 #endif
 
@@ -33,18 +37,22 @@ namespace
     }
 
 #if defined(_WIN32)
+    constexpr std::array renderGains { 0.05f, 0.50f, 0.90f };
+
     struct SilentRenderer
     {
         IMMDeviceEnumerator* enumerator = nullptr;
         IMMDevice* endpoint = nullptr;
         IAudioClient* client = nullptr;
         IAudioRenderClient* renderer = nullptr;
+        ISimpleAudioVolume* volume = nullptr;
         WAVEFORMATEX* format = nullptr;
         UINT32 bufferFrames = 0;
 
         ~SilentRenderer()
         {
             if (client) client->Stop();
+            if (volume) volume->Release();
             if (renderer) renderer->Release();
             if (client) client->Release();
             if (format) CoTaskMemFree(format);
@@ -73,52 +81,106 @@ namespace
                 SUCCEEDED(client->Initialize(AUDCLNT_SHAREMODE_SHARED, 0, 1000000, 0, format, &session)) &&
                 SUCCEEDED(client->GetBufferSize(&bufferFrames)) &&
                 SUCCEEDED(client->GetService(IID_IAudioRenderClient, reinterpret_cast<void**>(&renderer))) &&
+                SUCCEEDED(client->GetService(__uuidof(ISimpleAudioVolume), reinterpret_cast<void**>(&volume))) &&
                 refill() && SUCCEEDED(client->Start());
         }
     };
 
-    int check_process_capture_format()
+    struct TestProcess
     {
-        const auto initialised = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-        if (FAILED(initialised)) return 77;
+        HANDLE handle = nullptr;
+        DWORD pid = 0u;
+
+        ~TestProcess() { if (handle) CloseHandle(handle); }
+
+        bool start(std::wstring_view argument)
+        {
+            wchar_t path[32768] {};
+            const DWORD size = GetModuleFileNameW(nullptr, path, static_cast<DWORD>(std::size(path)));
+            if (size == 0u || size >= std::size(path)) return false;
+            std::wstring command = L"\"" + std::wstring(path, size) + L"\" " + std::wstring(argument);
+            STARTUPINFOW startup {};
+            startup.cb = sizeof(startup);
+            PROCESS_INFORMATION process {};
+            if (!CreateProcessW(path, command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW,
+                nullptr, nullptr, &startup, &process)) return false;
+            CloseHandle(process.hThread);
+            handle = process.hProcess;
+            pid = process.dwProcessId;
+            return true;
+        }
+
+        int wait(DWORD milliseconds) const
+        {
+            DWORD result = 1u;
+            if (WaitForSingleObject(handle, milliseconds) != WAIT_OBJECT_0 ||
+                !GetExitCodeProcess(handle, &result)) return 1;
+            return static_cast<int>(result);
+        }
+    };
+
+    int render_silent()
+    {
+        if (FAILED(CoInitializeEx(nullptr, COINIT_MULTITHREADED))) return 77;
         int result = 77;
         {
-
-
             SilentRenderer source;
             if (source.start())
             {
-                std::atomic<unsigned> packets = 0;
-                std::atomic<bool> correctRate = true, silent = true;
-                AudioLoopbackCaptureOptions options;
-                options.mode = AudioLoopbackCaptureMode::eProcessTree;
-                options.targetProcessId = GetCurrentProcessId();
-                AudioLoopbackCapture capture(AudioLoopbackCaptureCallbacks {
-                    [&](std::span<const float> samples, float rate) {
-                        if (rate != 48000.0f) correctRate = false;
-                        for (const auto sample : samples) if (sample != 0.0f) silent = false;
-                        ++packets;
-                    }, {}, {}
-                }, options);
-                if (capture.start())
+                result = 0;
+                for (const float gain : renderGains)
                 {
-                    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-                    while (packets < 4 && std::chrono::steady_clock::now() < deadline)
+                    if (FAILED(source.volume->SetMasterVolume(gain, nullptr)))
                     {
-                        if (!source.refill()) break;
+                        result = 1;
+                        break;
+                    }
+                    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(700);
+                    while (std::chrono::steady_clock::now() < deadline)
+                    {
+                        if (!source.refill())
+                        {
+                            result = 1;
+                            break;
+                        }
                         std::this_thread::sleep_for(std::chrono::milliseconds(5));
                     }
-                    capture.stop();
-                    result = expect(packets >= 4, "the fixture process must deliver loopback packets") &&
-                        expect(correctRate, "Windows process capture must match the macOS 48 kHz reference") &&
-                        expect(silent, "the silent fixture must not capture other processes") ? 0 : 1;
-                    std::cout << "Own-process silent capture: " << packets << " packets; 48 kHz="
-                        << correctRate << "; silent=" << silent << '\n';
+                    if (result) break;
                 }
             }
         }
         CoUninitialize();
         return result;
+    }
+
+    int check_process_capture_format()
+    {
+        TestProcess source;
+        if (!source.start(L"--render-host")) return 1;
+        std::atomic<unsigned> packets = 0u;
+        std::atomic<unsigned> observedGains = 0u;
+        std::atomic<bool> correctRate = true, silent = true;
+        AudioLoopbackCapture capture(AudioLoopbackCaptureCallbacks {
+            [&](std::span<const float> samples, float rate) {
+                if (rate != 48000.0f) correctRate = false;
+                for (const auto sample : samples) if (sample != 0.0f) silent = false;
+                ++packets;
+            },
+            {},
+            [&](float gain) {
+                for (std::size_t i = 0; i < renderGains.size(); ++i)
+                    if (std::abs(renderGains[i] - gain) < 0.001f) observedGains.fetch_or(1u << i);
+            }
+        }, { AudioLoopbackCaptureMode::eProcessTree, source.pid });
+        if (!capture.start()) return 1;
+        const int result = source.wait(8000u);
+        capture.stop();
+        if (result != 0) return result;
+        return expect(packets >= 4, "the child process must deliver loopback packets") &&
+            expect(correctRate, "Windows process capture must deliver 48 kHz audio") &&
+            expect(silent, "the process tree must contain only the silent fixture") &&
+            expect(observedGains == (1u << renderGains.size()) - 1u,
+                "process-tree capture must report the rendering child's gain at 5%, 50% and 90%") ? 0 : 1;
     }
 #endif
 }
@@ -126,8 +188,17 @@ namespace
 int main(int argc, char** argv)
 {
 #if defined(_WIN32)
-    if (argc > 1 && std::string_view(argv[1]) == "--process-format")
-        return check_process_capture_format();
+    if (argc > 1)
+    {
+        const std::string_view argument = argv[1];
+        if (argument == "--process-format") return check_process_capture_format();
+        if (argument == "--render-silent") return render_silent();
+        if (argument == "--render-host")
+        {
+            TestProcess renderer;
+            return renderer.start(L"--render-silent") ? renderer.wait(6000u) : 1;
+        }
+    }
 #endif
     bool passed = true;
     AudioSpectrumProcessor spectrum;
@@ -168,11 +239,11 @@ int main(int argc, char** argv)
         !emptyCapture.start(),
         "capture should reject a missing sample consumer");
 
-#if defined(_WIN32) || defined(__APPLE__)
+#if defined(_WIN32) || defined(__APPLE__) || defined(VIBRANCE_HAS_PULSE)
     processCapture.set_target_process_id(0u);
     passed &= expect(
         AudioLoopbackCapture::platform_supported(),
-        "Windows and macOS should expose the loopback backend");
+        "The configured platform should expose its loopback backend");
     passed &= expect(
         processCapture.start(),
         "a valid platform capture should start");

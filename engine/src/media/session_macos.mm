@@ -46,6 +46,8 @@ struct MacMediaSession::State
     std::thread worker;
     std::deque<std::pair<std::string, std::string>> commands;
     MediaSessionSnapshot snapshot;
+    float playerGain = 1.0f;
+    float displayedPlayerGain = 1.0f;
     NSString* framework = nil;
     NSString* script = nil;
     NSString* artworkDirectory = nil;
@@ -151,11 +153,12 @@ struct MacMediaSession::State
         return !failed && task.terminationStatus == 0 ? output : nil;
     }
 
-    void publish(MediaSessionSnapshot next)
+    void publish(MediaSessionSnapshot next, float gain)
     {
         std::lock_guard lock(mutex);
         next.revision = snapshot.revision + (same_snapshot(snapshot, next) ? 0 : 1);
         snapshot = std::move(next);
+        playerGain = gain;
     }
 
     void poll()
@@ -194,7 +197,7 @@ struct MacMediaSession::State
         next.playbackQuality = qualityProbe.refresh(next);
         if (next.sessionAvailable && !AXIsProcessTrusted())
             next.diagnostic = "Playback quality detection requires Vibrance's Accessibility permission in System Settings > Privacy & Security > Accessibility.";
-        publish(std::move(next));
+        publish(std::move(next), qualityProbe.player_gain());
     }
 
     void run()
@@ -263,7 +266,14 @@ bool MacMediaSession::refresh(MediaSessionSnapshot& snapshot)
     std::lock_guard lock(state->mutex);
     const bool changed = snapshot.revision != state->snapshot.revision;
     snapshot = state->snapshot;
+    state->displayedPlayerGain = state->playerGain;
     return changed;
+}
+
+float MacMediaSession::player_gain() const
+{
+    std::lock_guard lock(state->mutex);
+    return state->displayedPlayerGain;
 }
 
 bool MacMediaSession::send(MediaSessionCommand command)

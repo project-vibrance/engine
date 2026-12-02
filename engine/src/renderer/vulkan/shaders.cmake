@@ -32,7 +32,7 @@ set(LIQUID_REFRACTION_PROFILE
 foreach(SHADER_SOURCE IN LISTS ENGINE_SHADER_SOURCES)
     get_filename_component(SHADER_NAME "${SHADER_SOURCE}" NAME)
     set(SHADER_INCLUDES)
-    if(SHADER_NAME STREQUAL "blur_2d.comp")
+    if(SHADER_NAME STREQUAL "blur_2d.comp" OR SHADER_NAME STREQUAL "shape_2d.comp")
         list(APPEND SHADER_INCLUDES "${LIQUID_REFRACTION_PROFILE}")
     endif()
     set(SHADER_BINARY "${EMBEDDED_SHADER_DIR}/spirv/${SHADER_NAME}.spv")
@@ -79,7 +79,7 @@ string(APPEND EMBEDDED_SHADER_MANIFEST_CONTENT "media_2d_nvidia.comp|${NVIDIA_ME
 
 function(vibrance_compile_vulkan12_shader SHADER_SOURCE SHADER_NAME)
     set(SHADER_INCLUDES)
-    if(SHADER_NAME STREQUAL "blur_2d.comp")
+    if(SHADER_NAME STREQUAL "blur_2d.comp" OR SHADER_NAME STREQUAL "shape_2d.comp")
         list(APPEND SHADER_INCLUDES "${LIQUID_REFRACTION_PROFILE}")
     endif()
     get_filename_component(SHADER_STEM "${SHADER_NAME}" NAME_WE)
