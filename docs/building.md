@@ -219,11 +219,13 @@ mingwBuild.bat Release all package
 ```
 
 Archives are written to `dist/sdk/release/` or `dist/sdk/debug/` with the
-name `version-date.revision-stage_platform`. For example, a macOS ARM64
-build might produce `0.1.0-20261202.0-b_macos-silicon.tar.gz`. The UTC date
-and revision come from the engine build metadata. Windows uses ZIP, while
-Unix and macOS use gzip-compressed tar archives. Extract an archive and pass
-its top-level directory as the engine SDK prefix when building downstream
+name `vibranceUI-version-date.revision-stage_platform`. For example, a Windows
+x64 build might produce
+`vibranceUI-0.1.0-20261202.0-b_windows-x64.zip`. The UTC date and revision come
+from the engine build metadata. Windows uses ZIP, while Unix and macOS use
+gzip-compressed tar archives. The archive root contains the SDK directories
+(`bin`, `include`, `lib`, and `share`) directly; extract it and use the
+extraction directory as the engine SDK prefix when building downstream
 projects. The normal Linux build can also stage the KWin effect separately
 for the host compositor.
 

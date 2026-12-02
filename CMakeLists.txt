@@ -43,10 +43,11 @@ install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/cmake/toolchains/windows-arm64-llvm-m
 
 if(PROJECT_IS_TOP_LEVEL)
     string(TOLOWER "${CMAKE_BUILD_TYPE}" _vibrance_sdk_configuration)
-    set(CPACK_PACKAGE_NAME "vibrance-engine")
-    set(CPACK_PACKAGE_FILE_NAME "${VIBRANCE_FULL_VERSION}_${VIBRANCE_TARGET_PLATFORM}")
+    set(CPACK_PACKAGE_NAME "vibranceUI")
+    set(CPACK_PACKAGE_FILE_NAME "vibranceUI-${VIBRANCE_FULL_VERSION}_${VIBRANCE_TARGET_PLATFORM}")
     set(CPACK_PACKAGE_DIRECTORY "${PROJECT_SOURCE_DIR}/dist/sdk/${_vibrance_sdk_configuration}")
     set(CPACK_RESOURCE_FILE_LICENSE "${PROJECT_SOURCE_DIR}/LICENCE")
+    set(CPACK_INCLUDE_TOPLEVEL_DIRECTORY OFF)
     if(WIN32)
         set(CPACK_GENERATOR ZIP)
     else()
