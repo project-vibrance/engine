@@ -162,5 +162,11 @@ if(NOT COMMAND vibrance_engine_copy_runtime_companions)
 endif()
 
 include("${CMAKE_CURRENT_LIST_DIR}/VibranceApplication.cmake")
+if(NOT TARGET vibrance::offering_sdk)
+    add_library(vibrance::offering_sdk INTERFACE IMPORTED)
+    set_target_properties(vibrance::offering_sdk PROPERTIES
+        INTERFACE_INCLUDE_DIRECTORIES "@PACKAGE_CMAKE_INSTALL_INCLUDEDIR@")
+endif()
+include("${CMAKE_CURRENT_LIST_DIR}/VibranceOffering.cmake")
 
 check_required_components(vibrance_engine)

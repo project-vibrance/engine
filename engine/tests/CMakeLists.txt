@@ -151,8 +151,9 @@ if(WIN32)
         -P "${CMAKE_CURRENT_SOURCE_DIR}/check_crash_diagnostics.cmake")
 endif()
 
-set(_vibrance_test_fonts "${CMAKE_SOURCE_DIR}/../vibrance-app/app/assets/fonts")
-if(EXISTS "${CMAKE_SOURCE_DIR}/../app-private/app/assets/fonts/Inter.ttc")
+set(_vibrance_test_fonts "${CMAKE_SOURCE_DIR}/../vibrance-main/app/assets/fonts")
+if(NOT EXISTS "${_vibrance_test_fonts}/Inter.ttc" AND
+   EXISTS "${CMAKE_SOURCE_DIR}/../app-private/app/assets/fonts/Inter.ttc")
     set(_vibrance_test_fonts "${CMAKE_SOURCE_DIR}/../app-private/app/assets/fonts")
 endif()
 

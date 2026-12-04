@@ -104,7 +104,7 @@ configure_package_config_file(
     "${CMAKE_CURRENT_SOURCE_DIR}/cmake/vibrance_engineConfig.cmake.in"
     "${CMAKE_CURRENT_BINARY_DIR}/vibrance_engineConfig.cmake"
     INSTALL_DESTINATION "${CONFIG_INSTALL_DIR}"
-    PATH_VARS CMAKE_INSTALL_DATADIR)
+    PATH_VARS CMAKE_INSTALL_DATADIR CMAKE_INSTALL_INCLUDEDIR)
 
 write_basic_package_version_file(
     "${CMAKE_CURRENT_BINARY_DIR}/vibrance_engineConfigVersion.cmake"
@@ -118,6 +118,7 @@ install(FILES
 
 
 install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/cmake/VibranceApplication.cmake"
+    "${CMAKE_CURRENT_SOURCE_DIR}/cmake/VibranceOffering.cmake"
     "${CMAKE_CURRENT_SOURCE_DIR}/cmake/VibranceLockedRuntime.cmake"
     "${CMAKE_CURRENT_SOURCE_DIR}/cmake/VibranceRuntimeCompanions.cmake"
     DESTINATION "${CONFIG_INSTALL_DIR}")
