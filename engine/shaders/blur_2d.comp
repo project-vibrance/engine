@@ -34,6 +34,7 @@ const uint PRIMITIVE_ROUNDED_RECTANGLE = 2u;
 const uint PRIMITIVE_ELLIPSE = 3u;
 const uint PRIMITIVE_SQUIRCLE = 6u;
 const uint PRIMITIVE_NOTCHED_SQUIRCLE = 7u;
+const uint PRIMITIVE_LIQUID_UNION = 11u;
 
 layout (local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 layout (set = 0, binding = 1, rgba8) uniform image2D sceneColorBuffer;
@@ -297,7 +298,12 @@ float sd_notched_squircle(
         requestedDepth);
 }
 
+#include "liquid_union.glsl"
+
 float shape_sdf(vec2 pixel) {
+    if ((pc.data.x & 255u) == PRIMITIVE_LIQUID_UNION) {
+        return sd_liquid_union(pixel, pc.rect, pc.uvRect, pc.effect1);
+    }
     if ((pc.data.y & STYLE_BLUR_INHERITED_SHAPE_MASK) != 0u &&
         (pc.data.y & STYLE_LIQUID_GLASS) == 0u) {
         vec2 halfSize = max(pc.rect.zw * 0.5, vec2(0.5));
@@ -566,6 +572,9 @@ void main() {
 
     if ((pc.data.y & STYLE_BLUR_FOREGROUND_GROUP_SOURCE) != 0u) {
         vec4 blurred = sample_axis_blur(pixel, blur_axis(passIndex, true), radius, true);
+        float y = float(pixel.y) + 0.5;
+        if (pc.color2.z > 0.0) blurred.a *= smoothstep(0.0, pc.color2.z, y - pc.color2.x);
+        if (pc.color2.w > 0.0) blurred.a *= smoothstep(0.0, pc.color2.w, pc.color2.y - y);
         imageStore(uiBlurSurface, pixel,
             vec4(blurred.rgb, clamp(blurred.a * pc.effect0.w, 0.0, 1.0)));
         return;

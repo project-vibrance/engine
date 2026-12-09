@@ -27,13 +27,14 @@ file(GLOB ENGINE_SHADER_SOURCES CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/shaders/*.frag")
 set(EMBEDDED_SHADER_BINARIES)
 set(EMBEDDED_SHADER_MANIFEST_CONTENT "")
-set(LIQUID_REFRACTION_PROFILE
-    "${CMAKE_CURRENT_SOURCE_DIR}/include/vibranceUI/graphics/liquid_glass_refraction.h")
+set(LIQUID_SHADER_INCLUDES
+    "${CMAKE_CURRENT_SOURCE_DIR}/include/vibranceUI/graphics/liquid_glass_refraction.h"
+    "${CMAKE_CURRENT_SOURCE_DIR}/shaders/liquid_union.glsl")
 foreach(SHADER_SOURCE IN LISTS ENGINE_SHADER_SOURCES)
     get_filename_component(SHADER_NAME "${SHADER_SOURCE}" NAME)
     set(SHADER_INCLUDES)
     if(SHADER_NAME STREQUAL "blur_2d.comp" OR SHADER_NAME STREQUAL "shape_2d.comp")
-        list(APPEND SHADER_INCLUDES "${LIQUID_REFRACTION_PROFILE}")
+        list(APPEND SHADER_INCLUDES ${LIQUID_SHADER_INCLUDES})
     endif()
     set(SHADER_BINARY "${EMBEDDED_SHADER_DIR}/spirv/${SHADER_NAME}.spv")
     add_custom_command(
@@ -80,7 +81,7 @@ string(APPEND EMBEDDED_SHADER_MANIFEST_CONTENT "media_2d_nvidia.comp|${NVIDIA_ME
 function(vibrance_compile_vulkan12_shader SHADER_SOURCE SHADER_NAME)
     set(SHADER_INCLUDES)
     if(SHADER_NAME STREQUAL "blur_2d.comp" OR SHADER_NAME STREQUAL "shape_2d.comp")
-        list(APPEND SHADER_INCLUDES "${LIQUID_REFRACTION_PROFILE}")
+        list(APPEND SHADER_INCLUDES ${LIQUID_SHADER_INCLUDES})
     endif()
     get_filename_component(SHADER_STEM "${SHADER_NAME}" NAME_WE)
     get_filename_component(SHADER_EXTENSION "${SHADER_NAME}" EXT)

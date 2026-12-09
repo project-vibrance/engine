@@ -1,0 +1,18 @@
+#ifndef VIBRANCE_UI_CORE_APP_MODULE_H
+#define VIBRANCE_UI_CORE_APP_MODULE_H
+
+#include <vibranceUI/core/offering.h>
+
+typedef VibranceOfferingMainV1 VibranceAppMainV1;
+typedef enum VibranceOfferingViewPlatformV1 VibranceAppViewPlatformV1;
+typedef VibranceOfferingViewHostV1 VibranceAppViewHostV1;
+typedef VibranceOfferingViewV1 VibranceAppViewV1;
+typedef VibranceOfferingMountV1 VibranceAppMountV1;
+
+#define VIBRANCE_APP_VIEW_WIN32 VIBRANCE_OFFERING_VIEW_WIN32
+#define VIBRANCE_APP_VIEW_APPKIT VIBRANCE_OFFERING_VIEW_APPKIT
+#define VIBRANCE_APP_VIEW_GTK3 VIBRANCE_OFFERING_VIEW_GTK3
+#define VIBRANCE_DEFINE_APP(run) VIBRANCE_DEFINE_OFFERING(run)
+#define VIBRANCE_DEFINE_APP_VIEW(mount) VIBRANCE_DEFINE_OFFERING_VIEW(mount)
+
+#endif

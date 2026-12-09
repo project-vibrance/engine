@@ -1937,14 +1937,9 @@ inline UiHoverResult ui_update_input_hover_from_hit(
 
     if (buttonOwner != state.hoveredButton)
     {
-        ui_clear_button_cursor_shadow(scene, state.hoveredButton);
         update_hovered_button(state.hoveredButton, false);
         state.hoveredButton = buttonOwner;
         update_hovered_button(state.hoveredButton, true);
-    }
-    if (state.hoveredButton != entt::null && hasPoint)
-    {
-        ui_update_button_cursor_shadow(scene, state.hoveredButton, point);
     }
 
     if (sliderOwner != state.hoveredSlider)

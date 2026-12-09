@@ -141,6 +141,11 @@ those results before exposing a feature. Provider snapshots and transport
 capabilities describe what a source supports; applications decide how to present
 state, retry commands or persist changes. See [Platforms](platforms.md).
 
+After opening a panel, call `panel->set_draw_during_window_move(true)` to
+keep drawing during native window moves on Windows and macOS. These frames
+invoke the panel's `beforeDraw` callback on the window thread. Pass `false`
+to disable live drawing during moves.
+
 ## Distribution
 
 Install the application using CMake's install step. Ship the engine and runtime

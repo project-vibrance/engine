@@ -1342,7 +1342,7 @@ void Renderer2D::record(
     {
         const float radius =
             foregroundBlurGroups.get<const ForegroundBlurGroup2DComponent>(entity).radius;
-        if (radius > 0.01f)
+        if (radius > 0.01f || scene.registry().all_of<ForegroundViewportFade2DComponent>(entity))
         {
             foregroundBlurRoot = entity;
             foregroundBlurRadius = radius;
@@ -1409,6 +1409,7 @@ void Renderer2D::record(
             foregroundBlurBatch.effect0 = {
                 foregroundBlurRadius, 1.0f, 0.0f, 1.0f
             };
+            foregroundBlurBatch.color2 = foreground_viewport_fade(scene.registry(), foregroundBlurRoot, currentTimeSeconds);
             const DispatchBounds sourceClearBounds = make_dispatch_bounds(
                 swapchain,
                 expand_and_clip_rect(

@@ -265,6 +265,30 @@ namespace
 int main()
 {
     bool passed = true;
+    {
+        Renderer2DScene scene;
+        Renderer2DFontAtlas font;
+        UiInputState input;
+        unsigned clicks = 0;
+        const auto paint = make_solid_style("#00000000");
+        const auto button = scene.create_shape({ 8, 8 }, { 100, 32 }, paint);
+        scene.registry().emplace<ButtonInputComponent>(button).onClick = [&](const PointerInputEvent&) { ++clicks; };
+        scene.registry().emplace<HitRegion2DComponent>(button);
+        const auto& style = scene.registry().get<ShapeStyleComponent>(button);
+        const auto keepsPaint = [&] { return style.fill == paint.fill && style.color0 == paint.color0 &&
+            style.color1 == paint.color1 && style.outlineColor == paint.outlineColor; };
+        scene.build_render_plan(0, 0);
+        const glm::vec2 point { 25, 22 };
+        ui_update_input_hover_from_hit(scene, font, input, true, point, button);
+        ui_update_input_hover_from_hit(scene, font, input, true, { 42, 22 }, button);
+        passed &= expect(input.hoveredButton == button && keepsPaint(),
+            "Hovering and moving over a button without visual states must preserve its paint");
+        ui_handle_pointer_button(scene, font, input, { true, point, PointerButton::eLeft, 0, UiInputAction::ePress });
+        passed &= expect(keepsPaint(), "Pressing a button without visual states must preserve its paint");
+        ui_handle_pointer_button(scene, font, input, { true, point, PointerButton::eLeft, 0, UiInputAction::eRelease });
+        ui_update_input_hover_from_hit(scene, font, input, false, {}, entt::null);
+        passed &= expect(clicks == 1 && keepsPaint(), "A button with static paint must still accept clicks");
+    }
     for (const float dpi : { 1.0f, 2.0f })
         for (const auto& theme : { ui_light_theme(), ui_dark_theme() })
         {
@@ -1368,6 +1392,18 @@ int main()
         auto& registry = controlsScene.registry();
         const auto search = ui_create_search_field(ui, fontAtlas, ui.root(), UiAlignment::eTopLeft,
             { 20.0f, 20.0f }, { 260.0f, 30.0f }, 2, 0u);
+        ui_align_text_cap_height(controlsScene, fontAtlas, search.label, 2.0f);
+        auto& searchInput = registry.get<TextInputComponent>(search.root);
+        for (const auto direction : { UiLayoutDirection::eLeftToRight, UiLayoutDirection::eRightToLeft })
+        {
+            registry.emplace_or_replace<UiLayoutDirectionComponent>(search.root, direction);
+            ui_update_text_input_visual(controlsScene, fontAtlas, search.root);
+            const auto caret = registry.get<Layout2DComponent>(search.caret).offset;
+            const auto label = registry.get<Layout2DComponent>(search.label).offset;
+            passed &= expect(caret.y == 2.0f && std::abs(caret.x + searchInput.caretWidth - label.x) < .01f,
+                "The centred search caret must sit before the placeholder in both layout directions");
+        }
+        registry.remove<UiLayoutDirectionComponent>(search.root);
         const auto nav = ui_create_nav_cluster(ui, fontAtlas, ui.root(), UiAlignment::eTopLeft,
             { 20.0f, 70.0f }, { 90.0f, 32.0f }, 2, 0u);
         auto& navInput = registry.get<ButtonInputComponent>(nav.label);

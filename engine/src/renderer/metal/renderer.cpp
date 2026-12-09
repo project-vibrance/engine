@@ -876,7 +876,7 @@ struct Engine::Impl
         {
             const float radius =
                 foregroundBlurGroups.get<const ForegroundBlurGroup2DComponent>(entity).radius;
-            if (radius > 0.01f)
+            if (radius > 0.01f || scene.registry().all_of<ForegroundViewportFade2DComponent>(entity))
             {
                 foregroundBlurRoot = entity;
                 foregroundBlurRadius = radius;
@@ -923,6 +923,7 @@ struct Engine::Impl
                 0.0f, 0.0f, float(extent.width), float(extent.height)};
             foregroundBlurBatch.primitive = Renderer2DPrimitive::eRectangle;
             foregroundBlurBatch.effect0 = {foregroundBlurRadius, 1.0f, 0.0f, 1.0f};
+            foregroundBlurBatch.color2 = foreground_viewport_fade(scene.registry(), foregroundBlurRoot, now);
             foregroundBlurBounds = make_blur_dispatch_bounds(*this, foregroundBlurBatch, false);
         }
         paintItems.clear();

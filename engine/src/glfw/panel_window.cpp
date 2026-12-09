@@ -78,7 +78,46 @@ struct GlfwPanelWindowWin32Drag
         RemoveWindowSubclass(static_cast<HWND>(glfw_native_window_handle(panel.window)),
             process, reinterpret_cast<UINT_PTR>(&panel));
     }
+
+    static LRESULT CALLBACK redraw(HWND window, UINT message, WPARAM wParam,
+        LPARAM lParam, UINT_PTR id, DWORD_PTR reference)
+    {
+        switch (message)
+        {
+            case WM_ENTERSIZEMOVE:
+                SetTimer(window, id, 33, nullptr);
+                break;
+            case WM_EXITSIZEMOVE:
+                KillTimer(window, id);
+                break;
+            case WM_TIMER:
+                if (wParam == id)
+                {
+                    auto* panel = reinterpret_cast<GlfwPanelWindow*>(reference);
+                    if (!panel->draw_during_window_move()) KillTimer(window, id);
+                    return 0;
+                }
+                break;
+            case WM_NCDESTROY:
+                KillTimer(window, id);
+                RemoveWindowSubclass(window, redraw, id);
+                break;
+        }
+        return DefSubclassProc(window, message, wParam, lParam);
+    }
+
+    static void set_move_redraw(GlfwPanelWindow& panel, bool enabled)
+    {
+        const auto window = static_cast<HWND>(glfw_native_window_handle(panel.window));
+        const auto id = reinterpret_cast<UINT_PTR>(&panel);
+        if (enabled)
+            SetWindowSubclass(window, redraw, id, reinterpret_cast<DWORD_PTR>(&panel));
+        else if (RemoveWindowSubclass(window, redraw, id))
+            KillTimer(window, id);
+    }
 };
+#elif defined(__APPLE__)
+void glfw_macos_set_move_redraw(GLFWwindow* window, std::function<bool()> draw);
 #endif
 
 namespace
@@ -360,7 +399,8 @@ namespace
     glm::vec2 traffic_light_center_at_index(
         const GlfwPanelWindowTrafficLightOptions& options,
         int index,
-        const PanelGeometry& panelGeometry)
+        const PanelGeometry& panelGeometry,
+        bool rightToLeft)
     {
         glm::vec2 center = scaled_offset(
             options.firstCenter.x,
@@ -375,6 +415,7 @@ namespace
         {
             center.x = panelGeometry.size.x - center.x - static_cast<float>(index) * spacing;
         }
+        if (rightToLeft) center.x = panelGeometry.size.x - center.x;
         return panelGeometry.position + center;
     }
 
@@ -448,6 +489,7 @@ GlfwPanelWindow::~GlfwPanelWindow()
     }
     if (window)
     {
+        set_draw_during_window_move(false);
 #if defined(_WIN32)
         GlfwPanelWindowWin32Drag::detach(*this);
 #endif
@@ -562,12 +604,7 @@ void GlfwPanelWindow::tick()
     const PanelUiTimingScope tickTiming(diagnostics,
         PanelUiCpuPhase::eUiWork, &drawMilliseconds);
     const auto draw = [&] {
-        if (options.beforeDraw)
-        {
-            const PanelUiTimingScope timing(diagnostics, PanelUiCpuPhase::eBeforeDraw);
-            options.beforeDraw(*engine);
-        }
-        update_visibility();
+        prepare_draw();
         const PanelUiTimingScope timing(diagnostics,
             PanelUiCpuPhase::eRendererDraw, &drawMilliseconds);
         engine->draw();
@@ -676,6 +713,52 @@ void GlfwPanelWindow::tick()
     }
 
     draw();
+}
+
+void GlfwPanelWindow::set_draw_during_window_move(bool enabled)
+{
+    if (!window) return;
+#if defined(_WIN32)
+    GlfwPanelWindowWin32Drag::set_move_redraw(*this, enabled);
+#elif defined(__APPLE__)
+    std::function<bool()> draw;
+    if (enabled) draw = [this] { return draw_during_window_move(); };
+    glfw_macos_set_move_redraw(window, std::move(draw));
+#else
+    static_cast<void>(enabled);
+#endif
+}
+
+void GlfwPanelWindow::prepare_draw()
+{
+    if (options.beforeDraw)
+    {
+        const PanelUiTimingScope timing(panel_ui_diagnostics(this), PanelUiCpuPhase::eBeforeDraw);
+        options.beforeDraw(*engine);
+    }
+    update_visibility();
+}
+
+bool GlfwPanelWindow::draw_during_window_move()
+{
+    if (!window || !engine || closing || glfw_window_should_close(window)) return false;
+    static thread_local bool drawing = false;
+    if (drawing) return true;
+    drawing = true;
+    try
+    {
+        engine->update_timing(glfw_time_seconds());
+        prepare_draw();
+        engine->draw();
+    }
+    catch (...)
+    {
+        drawing = false;
+        if (logger) logger->error("Drawing during a native window move failed.");
+        return false;
+    }
+    drawing = false;
+    return true;
 }
 
 const GlfwPanelWindowTemplateOptions& GlfwPanelWindow::template_options() const
@@ -1057,6 +1140,7 @@ void GlfwPanelWindow::build_scene()
     if (const auto* transition = scene.registry().try_get<DisplayTransition2DComponent>(panelRoot))
         retainedTransition = *transition;
     scene.clear();
+    scene.registry().ctx().insert_or_assign(UiLayoutDirectionComponent { ui_locale_layout_direction(localisation.locale()) });
     panelRoot = panelOutline = entt::null;
     inputState = {};
     trafficLightEntities.fill(entt::null);
@@ -1903,12 +1987,14 @@ GlfwPanelWindow::TrafficLightKind GlfwPanelWindow::traffic_light_at(glm::vec2 wi
     const float hitRadius = std::max(
         scaled_scalar(options.trafficLights.radius + 4.0f, panelGeometry.scale),
         scaled_scalar(10.0f, panelGeometry.scale));
+    const bool rightToLeft = engine && ui_layout_is_rtl(engine->renderer2d_scene().registry());
     for (std::size_t i = 0; i < lights.size(); ++i)
     {
         const glm::vec2 center = traffic_light_center_at_index(
             options.trafficLights,
             static_cast<int>(i),
-            panelGeometry);
+            panelGeometry,
+            rightToLeft);
         const glm::vec2 delta = windowPoint - center;
         if (glm::dot(delta, delta) <= hitRadius * hitRadius)
         {
@@ -1932,10 +2018,8 @@ glm::vec2 GlfwPanelWindow::traffic_light_center(TrafficLightKind kind) const
             1 :
             2;
 
-    auto centre = traffic_light_center_at_index(options.trafficLights, index, panelGeometry);
-    if (engine && ui_layout_is_rtl(engine->renderer2d_scene().registry()))
-        centre.x = panelGeometry.position.x * 2.0f + panelGeometry.size.x - centre.x;
-    return centre;
+    const bool rightToLeft = engine && ui_layout_is_rtl(engine->renderer2d_scene().registry());
+    return traffic_light_center_at_index(options.trafficLights, index, panelGeometry, rightToLeft);
 }
 
 bool GlfwPanelWindow::traffic_light_enabled(TrafficLightKind kind) const

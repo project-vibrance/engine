@@ -268,8 +268,31 @@ float sd_rounded_box(thread const float2& p, thread const float2& halfSize, thre
 }
 
 static inline __attribute__((always_inline))
+float sd_liquid_union(float2 pixel, float4 bounds, float4 first, float4 second) {
+    float2 firstSize = first.zw * bounds.zw;
+    float2 secondSize = second.zw * bounds.zw;
+    float2 firstCentre = bounds.xy + (first.xy + first.zw * 0.5f) * bounds.zw;
+    float2 secondCentre = bounds.xy + (second.xy + second.zw * 0.5f) * bounds.zw;
+    float firstRadius = min(firstSize.x, firstSize.y) * 0.5f;
+    float secondRadius = min(secondSize.x, secondSize.y) * 0.5f;
+    float panelCorner = min(secondRadius, bounds.z * 0.12f);
+    secondRadius = mix(secondRadius, panelCorner, smoothstep(0.37f, 0.90f, second.z));
+    float a = sd_rounded_box(pixel - firstCentre, firstSize * 0.5f, firstRadius);
+    float b = sd_rounded_box(pixel - secondCentre, secondSize * 0.5f, secondRadius);
+    if (firstRadius < 0.25f) return b;
+    if (secondRadius < 0.25f) return a;
+    float2 separation = abs(firstCentre - secondCentre) - (firstSize + secondSize) * 0.5f;
+    float radius = min(firstRadius, secondRadius);
+    float proximity = 1.0f - smoothstep(0.0f, radius * 0.32f, max(separation.x, separation.y));
+    float reach = max(0.01f, radius * 2.0f * proximity);
+    float blend = max(reach - abs(a - b), 0.0f) / reach;
+    return min(a, b) - reach * blend * blend * 0.25f;
+}
+
 float shape_sdf(thread const float2& pixel, constant Renderer2DConstants& pc)
 {
+    if ((pc.data.x & 255u) == 11u)
+        return sd_liquid_union(pixel, pc.rect, pc.uvRect, pc.effect1);
     bool _2033 = (pc.data.y & 2097152u) != 0u;
     bool _2040;
     if (_2033)
@@ -1241,6 +1264,9 @@ kernel void blur_2d_comp(constant Renderer2DConstants& pc [[buffer(0)]], texture
         float param_15 = radius;
         bool param_16 = true;
         float4 blurred_1 = sample_axis_blur(param_13, param_14, param_15, param_16, pc, sceneColorBuffer, uiStaticSurface, uiExternalBackdropSurface, tempSurface, uiBlurSurface);
+        float y = float(pixel.y) + 0.5;
+        if (pc.color2.z > 0.0) blurred_1.w *= smoothstep(0.0, pc.color2.z, y - pc.color2.x);
+        if (pc.color2.w > 0.0) blurred_1.w *= smoothstep(0.0, pc.color2.w, pc.color2.y - y);
         uiBlurSurface.write(float4(blurred_1.xyz, fast::clamp(blurred_1.w * pc.effect0.w, 0.0, 1.0)), uint2(pixel));
         return;
     }

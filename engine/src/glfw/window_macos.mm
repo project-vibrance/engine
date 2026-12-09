@@ -10,12 +10,15 @@
 
 #include <algorithm>
 #include <array>
+#include <functional>
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
 
 namespace
 {
     std::unordered_set<GLFWwindow*> dockWindows;
+    std::unordered_map<GLFWwindow*, NSTimer*> moveRedrawTimers;
     thread_local GLFWwindow* nativeDragWindow = nullptr;
 
     NSEvent* current_left_mouse_down(NSWindow* window)
@@ -46,6 +49,28 @@ bool glfw_macos_native_window_drag_active()
     return nativeDragWindow != nullptr;
 }
 
+void glfw_macos_set_move_redraw(GLFWwindow* window, std::function<bool()> draw)
+{
+    if (const auto existing = moveRedrawTimers.find(window); existing != moveRedrawTimers.end())
+    {
+        [existing->second invalidate];
+        [existing->second release];
+        moveRedrawTimers.erase(existing);
+    }
+    if (!draw) return;
+
+    NSWindow* nativeWindow = glfwGetCocoaWindow(window);
+    if (!nativeWindow) return;
+    NSTimer* timer = [NSTimer timerWithTimeInterval:1.0 / 30.0 repeats:YES block:^(NSTimer* tick) {
+        NSEvent* event = [NSApp currentEvent];
+        const bool trackingWindow = [event window] == nativeWindow &&
+            (([NSEvent pressedMouseButtons] & 1u) != 0 || [nativeWindow inLiveResize]);
+        if ((nativeDragWindow == window || trackingWindow) && !draw()) [tick invalidate];
+    }];
+    moveRedrawTimers.emplace(window, [timer retain]);
+    [[NSRunLoop mainRunLoop] addTimer:timer forMode:NSEventTrackingRunLoopMode];
+}
+
 void glfw_macos_refresh_application_presence()
 {
     const bool visiblePanel = std::any_of(
@@ -61,8 +86,21 @@ void glfw_macos_refresh_application_presence()
 
 void glfw_macos_forget_window(GLFWwindow* window)
 {
-    if (window) dockWindows.erase(window);
-    else dockWindows.clear();
+    if (window)
+    {
+        glfw_macos_set_move_redraw(window, {});
+        dockWindows.erase(window);
+    }
+    else
+    {
+        for (const auto& entry : moveRedrawTimers)
+        {
+            [entry.second invalidate];
+            [entry.second release];
+        }
+        moveRedrawTimers.clear();
+        dockWindows.clear();
+    }
     glfw_macos_refresh_application_presence();
 }
 

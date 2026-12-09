@@ -10,7 +10,7 @@ CMake target.
 | Understand the source tree and ownership boundaries | [Architecture](docs/architecture.md) |
 | Build, test and install an SDK | [Building](docs/building.md) |
 | Create and distribute an application | [Applications](docs/applications.md) |
-| Build a standalone or loadable offering | [Offerings](docs/offerings.md) |
+| Build a standalone app or an app module | [App modules](docs/offerings.md) |
 | Browse the public API headers and recommended entry points | [vibranceUI API reference](docs/api-reference.md) |
 | Upgrade from engine 0.7.2-a to the 0.1.0 beta line | [Migration notes](docs/migration-0.7.2-a-to-0.1.0-b.md) |
 | Use controls, panels, fonts, themes and the colour picker | [User interface](docs/user-interface.md) |

@@ -1,9 +1,27 @@
-function(vibrance_add_offering target)
-    cmake_parse_arguments(PARSE_ARGV 1 OFFERING "BUNDLED" "MODE" "SOURCES")
-    if(OFFERING_UNPARSED_ARGUMENTS OR OFFERING_KEYWORDS_MISSING_VALUES OR NOT OFFERING_SOURCES OR
+function(vibrance_add_app_module target)
+    cmake_parse_arguments(PARSE_ARGV 1 OFFERING "BUNDLED" "MODE;METADATA" "SOURCES")
+    if(OFFERING_UNPARSED_ARGUMENTS OR OFFERING_KEYWORDS_MISSING_VALUES OR NOT OFFERING_SOURCES OR NOT OFFERING_METADATA OR
        NOT OFFERING_MODE MATCHES "^(STANDALONE|SHARED)$" OR
        (OFFERING_BUNDLED AND NOT OFFERING_MODE STREQUAL "SHARED"))
-        message(FATAL_ERROR "Usage: vibrance_add_offering(target MODE STANDALONE|SHARED [BUNDLED] SOURCES source ...)")
+        message(FATAL_ERROR "Usage: vibrance_add_app_module(target MODE STANDALONE|SHARED [BUNDLED] METADATA manifest SOURCES source ...)")
+    endif()
+    get_filename_component(metadata "${OFFERING_METADATA}" ABSOLUTE BASE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
+    if(NOT EXISTS "${metadata}" OR IS_DIRECTORY "${metadata}")
+        message(FATAL_ERROR "App metadata file does not exist: ${metadata}")
+    endif()
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${metadata}")
+    file(STRINGS "${metadata}" artwork_field REGEX "^[ \t]*image[ \t]*=" LIMIT_COUNT 1)
+    if(artwork_field)
+        string(REGEX REPLACE "^[ \t]*image[ \t]*=[ \t]*" "" artwork_name "${artwork_field}")
+        string(STRIP "${artwork_name}" artwork_name)
+        if(NOT artwork_name MATCHES "^[A-Za-z0-9_-][A-Za-z0-9_.-]*[.](png|jpg|webp)$" OR artwork_name MATCHES "[.][.]")
+            message(FATAL_ERROR "The image field in ${metadata} must name an image beside the manifest.")
+        endif()
+        get_filename_component(metadata_dir "${metadata}" DIRECTORY)
+        set(artwork "${metadata_dir}/${artwork_name}")
+        if(NOT EXISTS "${artwork}" OR IS_DIRECTORY "${artwork}")
+            message(FATAL_ERROR "App artwork does not exist: ${artwork}")
+        endif()
     endif()
 
     if(OFFERING_MODE STREQUAL "STANDALONE")
@@ -18,4 +36,36 @@ function(vibrance_add_offering target)
         endif()
     endif()
     target_link_libraries(${target} PRIVATE vibrance::offering_sdk)
+    set_target_properties(${target} PROPERTIES VIBRANCE_OFFERING_METADATA "${metadata}")
+    add_custom_target(${target}_offering_metadata
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "$<TARGET_FILE_DIR:${target}>"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "${metadata}" "$<TARGET_FILE_DIR:${target}>/$<TARGET_FILE_NAME:${target}>.offering"
+        VERBATIM)
+    if(artwork)
+        set_target_properties(${target} PROPERTIES VIBRANCE_OFFERING_ARTWORK "${artwork}")
+        add_custom_command(TARGET ${target}_offering_metadata POST_BUILD
+            COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${artwork}" "$<TARGET_FILE_DIR:${target}>" VERBATIM)
+    endif()
+    add_dependencies(${target} ${target}_offering_metadata)
+endfunction()
+
+function(vibrance_install_app_metadata target destination)
+    get_target_property(metadata ${target} VIBRANCE_OFFERING_METADATA)
+    if(NOT metadata)
+        message(FATAL_ERROR "${target} does not define app metadata.")
+    endif()
+    install(FILES "${metadata}" DESTINATION "${destination}" RENAME "$<TARGET_FILE_NAME:${target}>.offering")
+    get_target_property(artwork ${target} VIBRANCE_OFFERING_ARTWORK)
+    if(artwork)
+        install(FILES "${artwork}" DESTINATION "${destination}")
+    endif()
+endfunction()
+
+function(vibrance_add_offering target)
+    vibrance_add_app_module("${target}" ${ARGN})
+endfunction()
+
+function(vibrance_install_offering_metadata target destination)
+    vibrance_install_app_metadata("${target}" "${destination}")
 endfunction()

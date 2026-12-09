@@ -213,14 +213,17 @@ inline void ui_update_text_input_caret_layout(
     if (line.rightToLeft) x -= width;
     const float height = std::max(input.caretHeight, text->fontSize * 0.8f);
     const float textWidth = fontAtlas.loaded() ? text->bounds.x : visibleValueWidth;
-    const float authoredX = ui_layout_is_rtl(registry, entity) ? textWidth - x - width : x;
-    const float verticalOffset = input.value.empty() && !input.multiline ? 0.0f :
+    const bool emptyField = input.value.empty() && !input.multiline;
+    const float authoredX = emptyField ? -width : ui_layout_is_rtl(registry, entity) ? textWidth - x - width : x;
+    const float verticalOffset = emptyField ? 0.0f :
         -geometry.height * placement->pivot.y + geometry.baseline - text->fontSize * 0.35f + row * geometry.lineHeight;
+    const auto* alignment = input.multiline ? nullptr : registry.try_get<TextCapHeightAlignment2DComponent>(input.textEntity);
+    const float centreY = alignment ? alignment->centreOffsetY : placement->offset.y + verticalOffset;
     if (auto* layout = registry.try_get<Layout2DComponent>(input.caretEntity))
     {
         layout->anchorMin = layout->anchorMax = placement->anchorMin;
         layout->pivot = { 0.0f, 0.5f };
-        layout->offset = placement->offset + glm::vec2(authoredX, verticalOffset);
+        layout->offset = { placement->offset.x + authoredX, centreY };
     }
     auto& shape = registry.get<ShapeComponent>(input.caretEntity);
     shape.size = { width, height };
@@ -476,141 +479,34 @@ inline void ui_update_button_visual(Renderer2DScene& scene, entt::entity entity)
     }
 
     entt::registry& registry = scene.registry();
-    ButtonInputComponent* button = registry.try_get<ButtonInputComponent>(entity);
-    ShapeStyleComponent* style = registry.try_get<ShapeStyleComponent>(entity);
-    if (!button || !style)
+    const auto* button = registry.try_get<ButtonInputComponent>(entity);
+    const auto* visual = registry.try_get<ButtonVisualComponent>(entity);
+    auto* style = registry.try_get<ShapeStyleComponent>(entity);
+    if (!button || !visual || !style)
     {
         return;
     }
 
-    if (const ButtonVisualComponent* visual = registry.try_get<ButtonVisualComponent>(entity))
+    if (!button->enabled && visual->hasDisabled)
     {
-        if (!button->enabled && visual->hasDisabled)
-        {
-            *style = visual->disabled;
-        }
-        else if (button->leftPressed || button->rightPressed)
-        {
-            *style = visual->pressed;
-        }
-        else if (button->hovered)
-        {
-            *style = visual->hovered;
-        }
-        else
-        {
-            *style = visual->idle;
-        }
-        scene.mark_dirty(entity);
-        return;
+        *style = visual->disabled;
     }
-
-    DisabledVisualComponent* disabledVisual = registry.try_get<DisabledVisualComponent>(entity);
-    if (!button->enabled)
+    else if (button->leftPressed || button->rightPressed)
     {
-        if (disabledVisual && disabledVisual->dimWhenDisabled)
-        {
-            style->set_gradient(
-                renderer2d_hex_color("#071518A8"),
-                renderer2d_hex_color("#0B1A1EA8"),
-                { 0.0f, 0.0f },
-                { 1.0f, 1.0f });
-            style->outlineColor = renderer2d_hex_color("#FFFFFF40");
-        }
-        else
-        {
-            style->set_gradient(
-                renderer2d_hex_color("#0D171CEB"),
-                renderer2d_hex_color("#16202AEB"),
-                { 0.0f, 0.0f },
-                { 1.0f, 1.0f });
-            style->outlineColor = renderer2d_hex_color("#FFFFFF40");
-        }
-        scene.mark_dirty(entity);
-        return;
-    }
-
-    if (button->leftPressed || button->rightPressed)
-    {
-        style->set_gradient(
-            renderer2d_hex_color("#25BFAAFA"),
-            renderer2d_hex_color("#FFB333F2"),
-            { 0.0f, 0.0f },
-            { 1.0f, 1.0f });
-        style->outlineColor = renderer2d_hex_color("#FFFFFFA8");
+        *style = visual->pressed;
     }
     else if (button->hovered)
     {
-        style->set_gradient(
-            renderer2d_hex_color("#143038F2"),
-            renderer2d_hex_color("#213642F2"),
-            { 0.0f, 0.0f },
-            { 1.0f, 1.0f });
-        style->outlineColor = renderer2d_hex_color("#5CEBDBA8");
+        *style = visual->hovered;
     }
     else
     {
-        style->set_gradient(
-            renderer2d_hex_color("#0D171CEB"),
-            renderer2d_hex_color("#16202AEB"),
-            { 0.0f, 0.0f },
-            { 1.0f, 1.0f });
-        style->outlineColor = renderer2d_hex_color("#FFFFFF40");
+        *style = visual->idle;
     }
     scene.mark_dirty(entity);
 }
 
-inline void ui_update_button_cursor_shadow(Renderer2DScene& scene, entt::entity entity, glm::vec2 point)
-{
-    if (entity == entt::null)
-    {
-        return;
-    }
-
-    entt::registry& registry = scene.registry();
-    ButtonInputComponent* button = registry.try_get<ButtonInputComponent>(entity);
-    ShapeStyleComponent* style = registry.try_get<ShapeStyleComponent>(entity);
-    const ShapeComponent* shape = registry.try_get<ShapeComponent>(entity);
-    const Transform2DComponent* transform = registry.try_get<Transform2DComponent>(entity);
-    if (!button || !style || !shape || !transform || !button->hovered ||
-        registry.all_of<ButtonVisualComponent>(entity))
-    {
-        return;
-    }
-
-    const glm::vec2 size = glm::max(shape->size * transform->scale, glm::vec2(1.0f));
-    const glm::vec2 minPosition = transform->position - transform->origin * size;
-    const glm::vec2 uv = glm::clamp((point - minPosition) / size, glm::vec2(0.0f), glm::vec2(1.0f));
-    const float radius = std::clamp(78.0f / std::max(size.x, size.y), 0.28f, 0.72f);
-    const bool pressed = button->leftPressed || button->rightPressed;
-    const glm::vec4 centerColor = pressed ?
-        renderer2d_hex_color("#FFE1A366") :
-        renderer2d_hex_color("#F2FFFC2E");
-    const glm::vec4 edgeColor = pressed ?
-        renderer2d_hex_color("#16685FEB") :
-        renderer2d_hex_color("#10212AF0");
-    const glm::vec4 outlineColor = pressed ?
-        renderer2d_hex_color("#FFFFFFB8") :
-        renderer2d_hex_color("#5CEBDBA8");
-    const glm::vec2 gradientEnd =
-        uv + glm::vec2(std::max(radius, 0.0001f), 0.0f);
-
-    const bool changed =
-        style->fill != Renderer2DFill::eRadialGradient ||
-        glm::length(style->color0 - centerColor) > 0.0001f ||
-        glm::length(style->color1 - edgeColor) > 0.0001f ||
-        glm::length(style->outlineColor - outlineColor) > 0.0001f ||
-        glm::length(style->gradientStart - uv) > 0.0001f ||
-        glm::length(style->gradientEnd - gradientEnd) > 0.0001f;
-    if (!changed)
-    {
-        return;
-    }
-
-    style->set_radial_gradient(centerColor, edgeColor, uv, radius);
-    style->outlineColor = outlineColor;
-    scene.mark_dirty(entity);
-}
+inline void ui_update_button_cursor_shadow(Renderer2DScene&, entt::entity, glm::vec2) {}
 
 inline void ui_clear_button_cursor_shadow(Renderer2DScene& scene, entt::entity entity)
 {

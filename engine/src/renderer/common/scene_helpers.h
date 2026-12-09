@@ -145,7 +145,7 @@ namespace
             current = parent->parent;
             const ForegroundBlurGroup2DComponent* group =
                 registry.try_get<ForegroundBlurGroup2DComponent>(current);
-            if (group && group->radius > 0.01f)
+            if (group && (group->radius > 0.01f || registry.all_of<ForegroundViewportFade2DComponent>(current)))
             {
                 return current;
             }
@@ -1911,6 +1911,18 @@ namespace
             current = parent->parent;
         }
         return {};
+    }
+
+    glm::vec4 foreground_viewport_fade(const entt::registry& registry, entt::entity group, double now)
+    {
+        const auto* fade = registry.try_get<ForegroundViewportFade2DComponent>(group);
+        const auto* parent = registry.try_get<Parent2DComponent>(group);
+        if (!fade || !parent || !registry.valid(parent->parent)) return {};
+        const auto* mask = registry.try_get<Mask2DComponent>(parent->parent);
+        if (!mask || !mask->enabled) return {};
+        const auto rect = animated_layout_rect(registry, parent->parent, entity_mask_rect(registry, parent->parent, *mask), now);
+        if (rect_empty(rect)) return {};
+        return { rect.y, rect.y + rect.w, std::max(fade->topHeight, 0.0f), std::max(fade->bottomHeight, 0.0f) };
     }
 
     Renderer2DViewportFade inherited_window_viewport_fade(

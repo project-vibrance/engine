@@ -218,6 +218,7 @@ public:
     bool should_close() const;
     bool is_hovered() const;
     void tick();
+    void set_draw_during_window_move(bool enabled);
 
     void request_close();
     bool is_closing() const;
@@ -278,6 +279,8 @@ private:
     void build_scene();
     void play_visibility_transition(const DisplayTransition2DComponent& transition, bool appearing);
     void update_visibility();
+    void prepare_draw();
+    bool draw_during_window_move();
     void build_default_content(GlfwPanelWindowTemplateContext& context);
     void load_traffic_light_icons();
     bool handle_window_action_press(const UiPointerButtonInput& input);

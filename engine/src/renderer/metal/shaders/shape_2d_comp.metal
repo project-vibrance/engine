@@ -601,6 +601,27 @@ float sd_rounded_box_corners(thread const float2& p, thread const float2& halfSi
 }
 
 static inline __attribute__((always_inline))
+float sd_liquid_union(float2 pixel, float4 bounds, float4 first, float4 second) {
+    float2 firstSize = first.zw * bounds.zw;
+    float2 secondSize = second.zw * bounds.zw;
+    float2 firstCentre = bounds.xy + (first.xy + first.zw * 0.5f) * bounds.zw;
+    float2 secondCentre = bounds.xy + (second.xy + second.zw * 0.5f) * bounds.zw;
+    float firstRadius = min(firstSize.x, firstSize.y) * 0.5f;
+    float secondRadius = min(secondSize.x, secondSize.y) * 0.5f;
+    float panelCorner = min(secondRadius, bounds.z * 0.12f);
+    secondRadius = mix(secondRadius, panelCorner, smoothstep(0.37f, 0.90f, second.z));
+    float a = sd_rounded_box(pixel - firstCentre, firstSize * 0.5f, firstRadius);
+    float b = sd_rounded_box(pixel - secondCentre, secondSize * 0.5f, secondRadius);
+    if (firstRadius < 0.25f) return b;
+    if (secondRadius < 0.25f) return a;
+    float2 separation = abs(firstCentre - secondCentre) - (firstSize + secondSize) * 0.5f;
+    float radius = min(firstRadius, secondRadius);
+    float proximity = 1.0f - smoothstep(0.0f, radius * 0.32f, max(separation.x, separation.y));
+    float reach = max(0.01f, radius * 2.0f * proximity);
+    float blend = max(reach - abs(a - b), 0.0f) / reach;
+    return min(a, b) - reach * blend * blend * 0.25f;
+}
+
 float primitive_sdf(thread const float2& pixel, thread const float4& rect, thread const uint& primitive, thread const float& cornerRadius, thread const float4& cornerRadii, thread const bool& useCornerRadii, thread const float4& shapeParams, constant Renderer2DConstants& pc)
 {
     float2 halfSize = fast::max(rect.zw * 0.5, float2(0.5));
@@ -673,6 +694,8 @@ float primitive_sdf(thread const float2& pixel, thread const float4& rect, threa
         float param_19 = pc.uvRect.x;
         return sd_liquid_bridge(param_17, param_18, param_19);
     }
+    if (primitive == 11u)
+        return sd_liquid_union(pixel, rect, pc.uvRect, pc.effect1);
     if ((primitive != 1u) && useCornerRadii)
     {
         float2 param_20 = p;
@@ -839,6 +862,18 @@ float circular_progress_gradient_t(thread const float2& pixel, constant Renderer
     return (length(p - startPoint) <= length(p - endPoint)) ? 0.0 : 1.0;
 }
 
+float liquid_union_gradient(float y, float4 first, float4 second)
+{
+    float start = first.w > 0.001f ? first.y : second.y;
+    float end = first.w > 0.001f ? first.y + first.w : second.y + second.w;
+    if (second.w > 0.001f)
+    {
+        start = min(start, second.y);
+        end = max(end, second.y + second.w);
+    }
+    return clamp((y - start) / max(end - start, 0.001f), 0.0f, 1.0f);
+}
+
 static inline __attribute__((always_inline))
 float4 fill_color(thread const float2& uv, constant Renderer2DConstants& pc)
 {
@@ -853,6 +888,8 @@ float4 fill_color(thread const float2& uv, constant Renderer2DConstants& pc)
     {
         return pc.color0;
     }
+    if (vibrance_primitive_type(pc) == 11u)
+        return mix(pc.color0, pc.color1, float4(liquid_union_gradient(uv.y, pc.uvRect, pc.effect1)));
     if (vibrance_primitive_type(pc) == 9u)
     {
         return mix(pc.color0, pc.color1, float4(fast::clamp(uv.y, 0.0, 1.0)));

@@ -33,7 +33,8 @@ enum class Renderer2DPrimitive : uint32_t
 
     eLiquidBridge = 9,
 
-    eBarVisualiser = 10
+    eBarVisualiser = 10,
+    eLiquidUnion = 11
 };
 
 enum class Renderer2DFill : uint32_t
@@ -534,6 +535,12 @@ struct ForegroundBlurGroup2DComponent
     float radius = 0.0f;
 };
 
+struct ForegroundViewportFade2DComponent
+{
+    float topHeight = 0.0f;
+    float bottomHeight = 0.0f;
+};
+
 inline glm::vec4 renderer2d_apply_interactive_visual_rect(
     const entt::registry& registry,
     entt::entity entity,
@@ -780,6 +787,12 @@ struct SystemBackdropComponent
 
 
     SystemBackdropRegion region {};
+};
+
+struct LiquidUnion2DComponent
+{
+    glm::vec4 first { 0.0f };
+    glm::vec4 second { 0.0f };
 };
 
 struct LiquidGlassComponent

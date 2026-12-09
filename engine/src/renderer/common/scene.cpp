@@ -1301,6 +1301,13 @@ void Renderer2DScene::build_render_plan_impl(
         };
         const uint32_t transformFlags = transform2_5d_flags(transform);
         batch.effect1 = transformFlags == 0u ? shape_sdf_parameters(shape) : transform2_5d_effect(transform);
+        const auto* liquidUnion = shape.primitive == Renderer2DPrimitive::eLiquidUnion ?
+            registry_.try_get<LiquidUnion2DComponent>(entity) : nullptr;
+        if (liquidUnion)
+        {
+            batch.uvRect = liquidUnion->first;
+            batch.effect1 = liquidUnion->second;
+        }
         batch.flags = shape_flags(shape, style) | transformFlags;
         if (const auto* liquid = registry_.try_get<LiquidGlassComponent>(entity);
             liquid && liquid->material == GlassMaterial::eLiquid && liquid->sampleOwnPaint)
@@ -1632,6 +1639,11 @@ void Renderer2DScene::build_render_plan_impl(
                     }
                     break;
                 }
+            }
+            if (liquidUnion)
+            {
+                blurBatch.uvRect = liquidUnion->first;
+                blurBatch.effect1 = liquidUnion->second;
             }
             (cachedBatch ? plan.cachedBlurs : plan.blurs).push_back(blurBatch);
         }

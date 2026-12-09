@@ -30,6 +30,7 @@ const uint PRIMITIVE_SQUIRCLE = 6u;
 const uint PRIMITIVE_NOTCHED_SQUIRCLE = 7u;
 const uint PRIMITIVE_CIRCULAR_PROGRESS = 8u;
 const uint PRIMITIVE_LIQUID_BRIDGE = 9u;
+const uint PRIMITIVE_LIQUID_UNION = 11u;
 const float TWO_PI = 6.28318530718;
 const uint MASK_RADIUS_BITS = 255u;
 const uint MASK_PRIMITIVE_SHIFT = 8u;
@@ -372,6 +373,8 @@ float circular_progress_gradient_t(vec2 pixel) {
     return length(p - startPoint) <= length(p - endPoint) ? 0.0 : 1.0;
 }
 
+#include "liquid_union.glsl"
+
 float primitive_sdf(
     vec2 pixel,
     vec4 rect,
@@ -408,6 +411,9 @@ float primitive_sdf(
     }
     if (primitive == PRIMITIVE_LIQUID_BRIDGE) {
         return sd_liquid_bridge(p, halfSize, pc.uvRect.x);
+    }
+    if (primitive == PRIMITIVE_LIQUID_UNION) {
+        return sd_liquid_union(pixel, rect, pc.uvRect, pc.effect1);
     }
     if (primitive != PRIMITIVE_RECTANGLE && useCornerRadii) {
         return sd_rounded_box_corners(p, halfSize, cornerRadii);
@@ -483,6 +489,9 @@ vec4 fill_color(vec2 uv) {
         return pc.color0;
     }
 
+    if (primitive_type() == PRIMITIVE_LIQUID_UNION) {
+        return mix(pc.color0, pc.color1, liquid_union_gradient(uv.y, pc.uvRect, pc.effect1));
+    }
     if (primitive_type() == PRIMITIVE_LIQUID_BRIDGE) {
 
         return mix(pc.color0, pc.color1, clamp(uv.y, 0.0, 1.0));
