@@ -120,6 +120,10 @@ class Device
 
     std::unordered_map<std::string, Owned<MTL::ComputePipelineState>, PipelineNameHash,
                        PipelineNameEqual> pipelines;
+#ifdef VIBRANCE_EMBEDDED_METALLIB
+    Owned<MTL::Library> sceneLibrary;
+    bool sceneLibraryAttempted = false;
+#endif
     bool recording = false;
     Owned<MTL::Function> function(const char *name);
     MTL::ComputePipelineState *pipeline(const char *name);

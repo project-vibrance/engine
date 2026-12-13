@@ -128,6 +128,7 @@ if(WIN32 AND VIBRANCE_ENABLE_WIN32_COMPOSITION)
             DEPENDS
                 "${VIBRANCE_COMPOSITION_SOURCE}"
                 "${CMAKE_CURRENT_SOURCE_DIR}/include/vibranceUI/graphics/liquid_glass_profile.h"
+                "${CMAKE_CURRENT_SOURCE_DIR}/include/vibranceUI/graphics/liquid_glass.hlsli"
                 "${CMAKE_CURRENT_SOURCE_DIR}/include/vibranceUI/graphics/liquid_glass_refraction.h"
                 "${VIBRANCE_COMPOSITION_ABI_HEADER}"
                 "${VIBRANCE_COMPOSITION_PRIVATE_HEADER}"
@@ -203,6 +204,7 @@ if(WIN32 AND VIBRANCE_ENABLE_WIN32_COMPOSITION)
                 "${VIBRANCE_COMPOSITION_SDK_UCRT_LIBRARY_DIR}"
             DEPENDS "${VIBRANCE_LIQUID_DWM_EXTENSION_SOURCE}"
                 "${CMAKE_CURRENT_SOURCE_DIR}/include/vibranceUI/graphics/liquid_glass_profile.h"
+                "${CMAKE_CURRENT_SOURCE_DIR}/include/vibranceUI/graphics/liquid_glass.hlsli"
                 "${CMAKE_CURRENT_SOURCE_DIR}/include/vibranceUI/graphics/liquid_glass_refraction.h"
                 "${CMAKE_CURRENT_SOURCE_DIR}/src/platform/win32/liquid_glass_dwm_batch.h"
                 "${CMAKE_CURRENT_SOURCE_DIR}/src/platform/win32/liquid_glass_dwm_windows10.h"
@@ -258,24 +260,26 @@ if(WIN32 AND VIBRANCE_ENABLE_WIN32_COMPOSITION)
             NO_DEFAULT_PATH)
         if(VIBRANCE_LIQUID_FXC_EXECUTABLE)
             set(VIBRANCE_LIQUID_SHADER_SOURCE
-                "${CMAKE_CURRENT_SOURCE_DIR}/shaders/liquid_glass_win32.hlsl")
+                "${CMAKE_CURRENT_SOURCE_DIR}/shaders/platform/windows/liquid_glass_win32.hlsl")
             set(VIBRANCE_LIQUID_SHADER_OBJECT
                 "${VIBRANCE_COMPOSITION_DIRECTORY}/liquid_glass_win32.cso")
             add_custom_command(
                 OUTPUT "${VIBRANCE_LIQUID_SHADER_OBJECT}"
                 COMMAND "${VIBRANCE_LIQUID_FXC_EXECUTABLE}"
-                    /nologo /T ps_4_0 /E main
+                    /nologo /T ps_4_0 /E main /I "${CMAKE_CURRENT_SOURCE_DIR}/include"
                     /Fo "${VIBRANCE_LIQUID_SHADER_OBJECT}"
                     "${VIBRANCE_LIQUID_SHADER_SOURCE}"
                 DEPENDS "${VIBRANCE_LIQUID_SHADER_SOURCE}"
-                    "${CMAKE_CURRENT_SOURCE_DIR}/include/vibranceUI/graphics/liquid_glass_refraction.h"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/include/vibranceUI/graphics/liquid_glass.hlsli"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/shaders/common/liquid_optics.hlsli"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/shaders/common/sdf.hlsli"
                 COMMENT "Compiling the Windows Liquid Glass optical pixel shader"
                 VERBATIM)
             add_custom_target(vibrance_liquid_glass_shader ALL
                 DEPENDS "${VIBRANCE_LIQUID_SHADER_OBJECT}")
             add_dependencies(vibrance_engine vibrance_liquid_glass_shader)
             set(VIBRANCE_LIQUID_COMPARE_SOURCE
-                "${CMAKE_CURRENT_SOURCE_DIR}/shaders/liquid_glass_compare_win32.hlsl")
+                "${CMAKE_CURRENT_SOURCE_DIR}/shaders/platform/windows/liquid_glass_compare_win32.hlsl")
             set(VIBRANCE_LIQUID_COMPARE_OBJECT
                 "${VIBRANCE_COMPOSITION_DIRECTORY}/liquid_glass_compare.cso")
             add_custom_command(
@@ -290,7 +294,7 @@ if(WIN32 AND VIBRANCE_ENABLE_WIN32_COMPOSITION)
             add_custom_target(vibrance_liquid_glass_compare_shader ALL
                 DEPENDS "${VIBRANCE_LIQUID_COMPARE_OBJECT}")
             set(VIBRANCE_LIQUID_UI_SHADER_SOURCE
-                "${CMAKE_CURRENT_SOURCE_DIR}/shaders/liquid_glass_ui_win32.hlsl")
+                "${CMAKE_CURRENT_SOURCE_DIR}/shaders/platform/windows/liquid_glass_ui_win32.hlsl")
             set(VIBRANCE_LIQUID_UI_SHADER_OBJECT
                 "${VIBRANCE_COMPOSITION_DIRECTORY}/liquid_glass_ui_win32.cso")
             add_custom_command(
@@ -305,7 +309,7 @@ if(WIN32 AND VIBRANCE_ENABLE_WIN32_COMPOSITION)
             add_custom_target(vibrance_liquid_glass_ui_shader ALL
                 DEPENDS "${VIBRANCE_LIQUID_UI_SHADER_OBJECT}")
             set(VIBRANCE_LIQUID_FULLSCREEN_SOURCE
-                "${CMAKE_CURRENT_SOURCE_DIR}/shaders/liquid_glass_fullscreen_win32.hlsl")
+                "${CMAKE_CURRENT_SOURCE_DIR}/shaders/platform/windows/liquid_glass_fullscreen_win32.hlsl")
             set(VIBRANCE_LIQUID_FULLSCREEN_OBJECT
                 "${VIBRANCE_COMPOSITION_DIRECTORY}/liquid_glass_fullscreen.cso")
             add_custom_command(
@@ -320,7 +324,7 @@ if(WIN32 AND VIBRANCE_ENABLE_WIN32_COMPOSITION)
             add_custom_target(vibrance_liquid_glass_fullscreen_shader ALL
                 DEPENDS "${VIBRANCE_LIQUID_FULLSCREEN_OBJECT}")
             set(VIBRANCE_LIQUID_BLUR_SOURCE
-                "${CMAKE_CURRENT_SOURCE_DIR}/shaders/liquid_glass_blur_win32.hlsl")
+                "${CMAKE_CURRENT_SOURCE_DIR}/shaders/platform/windows/liquid_glass_blur_win32.hlsl")
             set(VIBRANCE_LIQUID_BLUR_OBJECTS "")
             foreach(_vibrance_blur_axis IN ITEMS horizontal vertical)
                 set(_vibrance_blur_object

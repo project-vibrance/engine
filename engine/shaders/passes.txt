@@ -1,0 +1,15 @@
+clear_screen.comp|compute/clear_screen.comp.hlsl|cs_6_0|vulkan,dxil,metal|
+shape_2d.comp|ui/shape_2d.comp.hlsl|cs_6_0|vulkan,dxil,metal|
+shadow_2d.comp|ui/shadow_2d.comp.hlsl|cs_6_0|vulkan,dxil,metal|
+blur_2d.comp|ui/blur_2d.comp.hlsl|cs_6_0|vulkan,dxil,metal|
+text_msdf.comp|ui/text_msdf.comp.hlsl|cs_6_0|vulkan,dxil,metal|
+media_2d.comp|ui/media_2d.comp.hlsl|cs_6_0|vulkan,dxil,metal|
+composite_2d.comp|ui/composite_2d.comp.hlsl|cs_6_0|vulkan,dxil,metal|
+hosted_3d_composite.comp|ui/hosted_3d_composite.comp.hlsl|cs_6_0|vulkan,dxil,metal|
+rasterise_small.comp|compute/rasterise_small.comp.hlsl|cs_6_0|vulkan|
+text_msdf_batch.comp|ui/text_msdf.comp.hlsl|cs_6_0|vulkan,dxil,metal|VIBRANCE_TEXT_BATCH=1
+media_2d_nvidia.comp|ui/media_2d.comp.hlsl|cs_6_0|vulkan|VIBRANCE_NVIDIA_MEDIA_SAMPLE_LOOPS=1
+model_3d.vert|mesh/model_3d.vert.hlsl|vs_6_0|vulkan,dxil,metal|
+model_3d.frag|mesh/model_3d.frag.hlsl|ps_6_0|vulkan,dxil,metal|
+present.vert|platform/windows/present.vert.hlsl|vs_6_0|dxil|
+present.frag|platform/windows/present.frag.hlsl|ps_6_0|dxil|

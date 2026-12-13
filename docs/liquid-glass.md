@@ -20,7 +20,7 @@ of refraction, blur and rim. The native Windows equivalent is
 painted surfaces retain their separate material policies.
 
 The portable renderer and Windows optical shader share the refraction profile.
-Generated Metal shaders are checked against the GLSL source. Source, replay and
+Generated Metal shaders are checked against the shared HLSL source. Source, replay and
 scratch bounds include the complete optical sampling footprint; viewport and
 shape exclusions constrain output without changing the optical contour.
 

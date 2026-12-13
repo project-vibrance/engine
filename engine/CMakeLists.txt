@@ -13,6 +13,7 @@ if(UNIX AND NOT APPLE)
 endif()
 include(cmake/build/Sources.cmake)
 include(cmake/build/Manifest.cmake)
+include(cmake/ShaderBuild.cmake)
 
 if(APPLE)
     include("${CMAKE_CURRENT_SOURCE_DIR}/src/renderer/metal/shaders.cmake")
@@ -26,6 +27,10 @@ endif()
 
 add_library(vibrance_engine SHARED ${ENGINE_SOURCES})
 add_library(vibrance::engine ALIAS vibrance_engine)
+if(METAL_SHADER_DEFINITIONS)
+    target_compile_definitions(vibrance_engine PRIVATE ${METAL_SHADER_DEFINITIONS})
+    add_dependencies(vibrance_engine vibrance_metal_library)
+endif()
 
 include(cmake/platform/WindowsComposition.cmake)
 include(cmake/platform/WindowsInterop.cmake)

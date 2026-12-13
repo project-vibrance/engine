@@ -20,7 +20,7 @@ LiquidGlassWinUI
 Copyright (c) 2026 luckyelysia
 
 The squircle geometry and analytical corner normals in
-engine/shaders/liquid_glass_win32.hlsl are adapted from LiquidGlassWinUI
+engine/shaders/platform/windows/liquid_glass_win32.hlsl are adapted from LiquidGlassWinUI
 under the MIT licence. Original vibranceUI additions are under Apache-2.0;
 the adapted portions retain their MIT terms and attribution.
 The complete upstream notice is in engine/licences/liquid-glass-winui.txt

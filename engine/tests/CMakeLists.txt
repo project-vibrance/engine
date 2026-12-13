@@ -606,16 +606,20 @@ if(APPLE)
 
 
     find_package(Python3 QUIET COMPONENTS Interpreter)
-    find_program(VIBRANCE_GLSLC glslc)
-    find_program(VIBRANCE_SPIRV_CROSS spirv-cross)
-    if(Python3_Interpreter_FOUND AND VIBRANCE_GLSLC AND VIBRANCE_SPIRV_CROSS)
-        add_test(NAME vibrance_metal_shader_sync
-            COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/scripts/generate_metal_shaders.py" --check)
+    find_program(VIBRANCE_SPIRV_CROSS NAMES spirv-cross)
+    if(Python3_Interpreter_FOUND AND VIBRANCE_DXC AND VIBRANCE_SPIRV_CROSS)
+        add_test(NAME vibrance_metal_shader_sync COMMAND "${Python3_EXECUTABLE}"
+            "${PROJECT_SOURCE_DIR}/scripts/generate_shader_assets.py" --check --target metal
+            --dxc "${VIBRANCE_DXC}" --spirv-cross "${VIBRANCE_SPIRV_CROSS}")
     endif()
     add_executable(vibrance_metal_device_tests metal_device_tests.cpp
-        ../src/renderer/metal/device.cpp "${METAL_SHADER_CPP}")
+        ../src/renderer/metal/device.cpp ${METAL_SHADER_SOURCES})
     target_include_directories(vibrance_metal_device_tests PRIVATE ../include
-        "${METAL_CPP_INCLUDE_DIR}" "${GLM_INCLUDE_DIR}" "${ENTT_INCLUDE_DIR}")
+        "${ENGINE_GENERATED_DIR}" "${METAL_CPP_INCLUDE_DIR}" "${GLM_INCLUDE_DIR}" "${ENTT_INCLUDE_DIR}")
+    if(METAL_SHADER_DEFINITIONS)
+        target_compile_definitions(vibrance_metal_device_tests PRIVATE ${METAL_SHADER_DEFINITIONS})
+        add_dependencies(vibrance_metal_device_tests vibrance_metal_library)
+    endif()
     target_compile_options(vibrance_metal_device_tests PRIVATE -fblocks)
     target_link_libraries(vibrance_metal_device_tests PRIVATE
         "-framework Foundation" "-framework Metal" "-framework QuartzCore")

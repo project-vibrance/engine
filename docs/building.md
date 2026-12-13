@@ -19,8 +19,8 @@ for multiple architectures.
 | stb | `STB_PATH` or system discovery | Image decoding and resizing, including `stb_image_resize2.h` |
 | HarfBuzz | `HARFBUZZ_PATH` or a system package on Linux and other non-macOS Unix targets | Text shaping |
 | FreeType | `FREETYPE_PATH` or system discovery | Font rasterisation |
-| Vulkan SDK | `VULKAN_SDK_PATH`, SDK environment or system packages | Vulkan headers, loader and `glslc` |
-| DirectX shader tools | `VIBRANCE_DXC` and `VIBRANCE_SPIRV_CROSS`, or the Vulkan SDK `Bin` directory | Host tools that build the Windows DXIL shaders |
+| Vulkan SDK | `VULKAN_SDK_PATH`, SDK environment or system packages | Vulkan headers and loader |
+| DXC | `VIBRANCE_DXC`, `PATH` or the Vulkan SDK binaries | Required for Windows. Compiles HLSL to DXIL and SPIR-V |
 | Vulkan Memory Allocator | `VMA_PATH` or system discovery | Vulkan resource allocation |
 | Metal-cpp | `METAL_CPP_PATH` or `~/dev/metal-cpp` | Metal builds, with Metal 3 headers |
 | MediaRemote adapter | `MEDIAREMOTE_ADAPTER_ROOT` | macOS media-session companion |
@@ -67,8 +67,10 @@ or installed dependencies. Video is disabled for that target unless
 
 ## macOS
 
-Use Apple's command-line build tools, a Metal toolchain and Metal-cpp with Metal 3
-headers. The engine deployment target is macOS 13 or later. Native AppKit Liquid
+Use Apple's command-line build tools and Metal-cpp with Metal 3 headers. The
+Xcode Metal toolchain enables offline library compilation. The engine can also
+compile the bundled MSL at runtime. Set `VIBRANCE_METAL_OFFLINE_SHADERS=OFF`
+for a runtime-compiled build. The deployment target is macOS 13 or later. Native AppKit Liquid
 Glass has its own newer operating-system requirement; see [Platforms](platforms.md).
 Vulkan and MoltenVK are not required for a Metal engine build.
 
@@ -90,7 +92,8 @@ CMake path expressions use `$ENV{HOME}`; shell `~` is not expanded in a CMake va
 
 Install a C++20 compiler, CMake, a build tool such as Ninja or Make, and
 `pkg-config`. Install development headers and libraries for GLM, FreeType,
-HarfBuzz, simdjson and Vulkan, along with the `glslc` shader compiler. Provide
+HarfBuzz, simdjson and Vulkan. With a host DXC, the build compiles HLSL to
+SPIR-V. It uses the bundled SPIR-V when DXC is unavailable. Provide
 GLFW, EnTT, stb and Vulkan Memory Allocator from your distribution or from
 source. Package names vary by distribution.
 
@@ -147,7 +150,7 @@ settings from the previous build when configuring it.
 Provide a CMake toolchain file for a compiler that runs on x86-64 and targets
 ARM64 Linux, plus an ARM64 sysroot with the development libraries and headers
 listed above. Choose a target sysroot that matches your intended runtime
-baseline. Build tools such as `glslc` and `wayland-scanner` run on the host.
+baseline. Build tools such as DXC and `wayland-scanner` run on the host.
 
 For example, with an ARM64 GCC cross-compiler on `PATH`, use the following as
 a starting point. Adjust the compiler names, sysroot and pkg-config directories
@@ -276,5 +279,16 @@ Custom archive dependencies can be supplied through `FFMPEG_EXTRA_LIBRARIES`.
 An SDK contains the shared library, public headers, CMake package, runtime
 companions, release manifest, notices, application template and these guides.
 The documentation entry point is `share/vibrance_engine/README.md`.
-Build shaders are compiled and embedded by the engine; an ordinary application
-consuming the SDK does not compile the engine's shaders.
+Applications receive compiled or bundled shaders through the engine SDK.
+
+To refresh the architecture-independent Vulkan archive and generated Metal
+sources after editing HLSL, run the following with DXC and SPIRV-Cross on
+`PATH`. The generator also validates the SPIR-V when `spirv-val` is available.
+
+```sh
+python scripts/generate_shader_assets.py
+```
+
+Use `--target vulkan` or `--target metal` to regenerate one backend, and
+`--check` to compare the output with the bundled assets. Metal and compiler-free
+Vulkan builds verify the shared source digest before using bundled shaders.

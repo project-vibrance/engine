@@ -5,6 +5,10 @@
 #define MTL_PRIVATE_IMPLEMENTATION
 #define CA_PRIVATE_IMPLEMENTATION
 #include "device.h"
+#ifdef VIBRANCE_EMBEDDED_METALLIB
+#include "metal_library.h"
+#include <dispatch/dispatch.h>
+#endif
 #include <stdexcept>
 #include <string>
 #include <limits>
@@ -69,6 +73,22 @@ Device::~Device()
 Owned<MTL::Function> Device::function(const char *name)
 {
     NS::Error *error = nullptr;
+#ifdef VIBRANCE_EMBEDDED_METALLIB
+    if (!sceneLibraryAttempted)
+    {
+        sceneLibraryAttempted = true;
+        const auto bytes = vibrance_embedded_shader_metallib("scene");
+        if (auto data = dispatch_data_create(bytes.data(), bytes.size(), nullptr, DISPATCH_DATA_DESTRUCTOR_DEFAULT))
+        {
+            sceneLibrary = own(gpu->newLibrary(data, &error));
+            dispatch_release(data);
+        }
+    }
+    if (sceneLibrary)
+        if (auto result = own(sceneLibrary->newFunction(string(name))))
+            return result;
+    error = nullptr;
+#endif
     auto options = own(MTL::CompileOptions::alloc()->init());
     options->setLanguageVersion(MTL::LanguageVersion3_0);
     const auto source = vibrance_metal_shader(name);

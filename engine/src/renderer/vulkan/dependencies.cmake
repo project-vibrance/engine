@@ -105,11 +105,3 @@ else()
     endif()
     find_package(Vulkan REQUIRED)
 endif()
-
-
-
-find_program(GLSLC_EXECUTABLE
-    NAMES glslc glslc.exe
-    HINTS "${VULKAN_SDK_PATH}/Bin" "$ENV{VULKAN_SDK}/Bin"
-          "${VULKAN_SDK_PATH}/bin" "$ENV{VULKAN_SDK}/bin"
-    REQUIRED)

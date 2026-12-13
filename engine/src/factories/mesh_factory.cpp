@@ -5,6 +5,9 @@
 #include <vibranceUI/renderer/descriptors.h>
 #include "../renderer/common/mesh_decode.h"
 namespace {
+    static_assert(sizeof(MeshUploadHeader) == 16);
+    static_assert(sizeof(Vertex) == 128 && offsetof(Vertex, pos) == 0 && offsetof(Vertex, color) == 16);
+
 	StorageBuffer upload_vertices(
 		const std::vector<Vertex>& vertices,
 		VmaAllocator& allocator,

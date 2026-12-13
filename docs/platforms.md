@@ -24,8 +24,8 @@ Remove the environment variable to restore the default. SDK callers can set
 the `renderBackend` field in `EngineCreateInfo` or the GLFW host options. Backend
 selection applies when each `Engine` is created.
 
-DirectX 12 and Vulkan share scene recording and shader sources for retained UI,
-text, effects, media and hosted 3D. DirectX 12 uses DXGI for native windows and
+DirectX 12, Vulkan and Metal use the shared HLSL sources for retained UI, text,
+effects, media and hosted 3D. DirectX 12 uses DXGI for native windows and
 can share textures with the Windows Composition companion for system backdrops.
 The companion also accepts readback when resource sharing is unavailable.
 

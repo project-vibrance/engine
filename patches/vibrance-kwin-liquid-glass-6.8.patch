@@ -40,7 +40,7 @@
 -string(REPLACE "#include \"rim.glsl\"" "${RIM_SHADER}" GLASS_SHADER "${GLASS_SHADER}")
 +set(VIBRANCE_LIQUID_GLASS_PROTOCOL "" CACHE FILEPATH "Vibrance Liquid Glass protocol XML")
 +get_filename_component(protocol_dir "${VIBRANCE_LIQUID_GLASS_PROTOCOL}" DIRECTORY)
-+find_file(VIBRANCE_LIQUID_GLASS_PROFILE liquid_glass_refraction.h
++find_file(VIBRANCE_LIQUID_GLASS_PROFILE liquid_glass.hlsli
 +    HINTS "${protocol_dir}/../../../include/vibranceUI/graphics"
 +          "${protocol_dir}/../include/vibranceUI/graphics"
 +    REQUIRED)
@@ -54,7 +54,7 @@
      # Expand helper-shader includes
      string(REPLACE "#include \"oklab.glsl\"" "${OKLAB_SHADER}" SHADER_SRC_EXPANDED "${SHADER_SRC}")
 -    string(REPLACE "#include \"glass.glsl\"" "${GLASS_SHADER}" SHADER_SRC_EXPANDED "${SHADER_SRC_EXPANDED}")
-+    string(REPLACE "#include \"liquid_glass_refraction.h\"" "${VIBRANCE_PROFILE}" SHADER_SRC_EXPANDED "${SHADER_SRC_EXPANDED}")
++    string(REPLACE "#include \"liquid_glass.hlsli\"" "${VIBRANCE_PROFILE}" SHADER_SRC_EXPANDED "${SHADER_SRC_EXPANDED}")
  
      # Core variant
 -    file(WRITE "generated/${output_base}${ARGN}" "${COMPAT_CORE}\n${SHADER_SRC_EXPANDED}")
@@ -1182,7 +1182,7 @@
 +// Copyright 2026 59xa
 +// SPDX-License-Identifier: Apache-2.0
 +
-+#include "liquid_glass_refraction.h"
++#include "liquid_glass.hlsli"
  
  uniform sampler2D texUnit;
 -uniform mat4 colorMatrix;

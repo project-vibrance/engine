@@ -1,13 +1,6 @@
 # Copyright 2026 59xa
 # SPDX-License-Identifier: Apache-2.0
 
-find_program(VIBRANCE_SPIRV_CROSS NAMES spirv-cross
-    HINTS "$ENV{VULKAN_SDK}/Bin" "${VULKAN_SDK_PATH}/Bin"
-    NO_CMAKE_FIND_ROOT_PATH REQUIRED)
-find_program(VIBRANCE_DXC NAMES dxc
-    HINTS "$ENV{VULKAN_SDK}/Bin" "${VULKAN_SDK_PATH}/Bin"
-    NO_CMAKE_FIND_ROOT_PATH REQUIRED)
-
 set(DXIL_DIR "${ENGINE_GENERATED_DIR}/dxil")
 file(MAKE_DIRECTORY "${DXIL_DIR}")
 set(DXIL_HEADER "${ENGINE_GENERATED_DIR}/directx12_shaders.h")
@@ -21,40 +14,24 @@ file(CONFIGURE OUTPUT "${DXIL_HEADER}" CONTENT [[
 std::span<const std::byte> vibrance_embedded_shader_dxil(std::string_view fileName);
 ]])
 
-function(vibrance_add_dxil SHADER_NAME PROFILE SOURCE)
-    set(output "${DXIL_DIR}/${SHADER_NAME}.dxil")
-    if(SOURCE MATCHES "\\.(comp|vert|frag)$")
-        set(hlsl "${DXIL_DIR}/${SHADER_NAME}.hlsl")
-        set(spirv "${DXIL_DIR}/${SHADER_NAME}.spv")
-        add_custom_command(OUTPUT "${hlsl}" BYPRODUCTS "${spirv}"
-            COMMAND "${GLSLC_EXECUTABLE}" --target-env=vulkan1.2 -O
-                -DVIBRANCE_VULKAN_SAMPLE_LOOPS=1 -DVIBRANCE_DIRECTX12=1 ${ARGN} "${SOURCE}" -o "${spirv}"
-            COMMAND "${VIBRANCE_SPIRV_CROSS}" "${spirv}" --hlsl --shader-model 51 --output "${hlsl}"
-            COMMAND "${CMAKE_COMMAND}" "-DSHADER=${hlsl}"
-                -P "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/BindWorkgroups.cmake"
-            DEPENDS "${SOURCE}" ${LIQUID_SHADER_INCLUDES} "${CMAKE_CURRENT_FUNCTION_LIST_FILE}"
-                "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/BindWorkgroups.cmake"
-            VERBATIM)
-        set(SOURCE "${hlsl}")
-    endif()
-    add_custom_command(OUTPUT "${output}"
-        COMMAND "${VIBRANCE_DXC}" -T "${PROFILE}" -E main -O3 -Qstrip_debug -Qstrip_reflect
-            -Fo "${output}" "${SOURCE}"
-        DEPENDS "${SOURCE}" "${CMAKE_CURRENT_FUNCTION_LIST_FILE}"
-        COMMENT "Compiling ${SHADER_NAME} to DXIL"
-        VERBATIM)
-    set(DXIL_BINARIES ${DXIL_BINARIES} "${output}" PARENT_SCOPE)
-    set(DXIL_ENTRIES "${DXIL_ENTRIES}${SHADER_NAME}|${output}\n" PARENT_SCOPE)
-endfunction()
 
-foreach(shader IN ITEMS clear_screen shape_2d shadow_2d blur_2d text_msdf media_2d composite_2d hosted_3d_composite)
-    vibrance_add_dxil("${shader}.comp" cs_6_0 "${CMAKE_CURRENT_SOURCE_DIR}/shaders/${shader}.comp")
+foreach(entry IN LISTS VIBRANCE_SHADER_ENTRIES)
+    vibrance_shader_fields("${entry}")
+    if(NOT shader_targets MATCHES "(^|,)dxil(,|$)")
+        continue()
+    endif()
+    set(output "${DXIL_DIR}/${shader_name}.dxil")
+    add_custom_command(OUTPUT "${output}"
+        COMMAND "${VIBRANCE_DXC}" ${VIBRANCE_SHADER_FLAGS} -T "${shader_profile}" -O3
+            -DVIBRANCE_DIRECTX12=1 -DVIBRANCE_VULKAN_SAMPLE_LOOPS=1 ${shader_defines}
+            -Qstrip_debug -Qstrip_reflect -Fo "${output}" "${shader_source}"
+        DEPENDS "${shader_source}" "${VIBRANCE_SHADER_PASSES}" ${VIBRANCE_SHADER_HEADERS}
+            "${CMAKE_CURRENT_LIST_FILE}" "${CMAKE_CURRENT_LIST_DIR}/../../../cmake/ShaderBuild.cmake"
+        COMMENT "Compiling ${shader_name} to DXIL"
+        VERBATIM)
+    list(APPEND DXIL_BINARIES "${output}")
+    string(APPEND DXIL_ENTRIES "${shader_name}|${output}\n")
 endforeach()
-vibrance_add_dxil(text_msdf_batch.comp cs_6_0 "${CMAKE_CURRENT_SOURCE_DIR}/shaders/text_msdf.comp" -DVIBRANCE_TEXT_BATCH=1)
-vibrance_add_dxil(model_3d.vert vs_6_0 "${CMAKE_CURRENT_SOURCE_DIR}/shaders/model_3d.vert")
-vibrance_add_dxil(model_3d.frag ps_6_0 "${CMAKE_CURRENT_SOURCE_DIR}/shaders/model_3d.frag")
-vibrance_add_dxil(present.vert vs_6_0 "${CMAKE_CURRENT_LIST_DIR}/present.vert.hlsl")
-vibrance_add_dxil(present.frag ps_6_0 "${CMAKE_CURRENT_LIST_DIR}/present.frag.hlsl")
 
 file(CONFIGURE OUTPUT "${DXIL_MANIFEST}" CONTENT "${DXIL_ENTRIES}")
 add_custom_command(OUTPUT "${DXIL_CPP}"

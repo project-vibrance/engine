@@ -17,7 +17,7 @@ engine/
   cmake/platform/        Windows Composition and WinRT companion build rules
   include/vibranceUI/    Installed public headers
   src/                   Engine implementation and private headers
-  shaders/               Vulkan GLSL and Windows glass HLSL
+  shaders/               Shared HLSL, generated assets and native shaders
   tests/                 Unit, renderer, platform and SDK checks
   third_party/           Bundled dependency source and its notices
   licences/              Additional dependency notices
@@ -120,15 +120,23 @@ preview composition remain outside the engine.
 The engine is distributed as one shared library plus its required companions.
 These source modules organise ownership without introducing extra runtime layers.
 
-The Vulkan and DirectX 12 renderers share scene shader sources. On Windows,
-SPIRV-Cross translates them to HLSL and DXC embeds the compiled DXIL in the
-engine. The DirectX 12 presentation shaders are authored in HLSL.
+## Shaders
 
-DXC can also compile HLSL to Vulkan SPIR-V. A clear-pass prototype produced
-validated Vulkan 1.2 SPIR-V with an RGBA8 storage image and a push constant,
-as well as Shader Model 6.0 DXIL. A full HLSL migration would need to preserve
-descriptor locations, buffer and constant layouts, texture formats and the
-Vulkan shader profiles. Rendering comparisons are needed for the blur, text,
-media and 3D passes before replacing their shared sources. SPIRV-Cross also
-generated Metal Shading Language from the prototype. Metal pipeline bindings
-and rendering still need validation on macOS.
+HLSL passes and HLSLI libraries under `engine/shaders` define scene shading.
+The pass list keeps compiled asset names and backend variants in one place.
+DXC produces Shader Model 6.0 DXIL for DirectX 12 and SPIR-V for Vulkan 1.2
+and 1.3 or later. Metal uses SPIRV-Cross on the Metal variant and retains
+explicit texture and buffer indices. Xcode can compile the generated MSL to
+one embedded Metal library. The same MSL also works with Metal's runtime
+compiler when the offline tools are unavailable or a device rejects the library.
+
+Native shaders can override a shared pass where a backend needs specialised
+work. Windows system composition retains its FXC profiles and native bindings.
+Metal overrides can live under `shaders/platform/macos` with the matching entry
+and slots. Vulkan retains its NVIDIA media sampling variant.
+
+Liquid Glass shares its optical response, signed distance fields, colour
+mapping and portable blur kernels across rendering backends. Platform code
+obtains the backdrop and controls capture, synchronisation and presentation.
+The DWM composition pass and AppKit glass views keep their native resource and
+presentation contracts.

@@ -106,7 +106,7 @@ cmake -S "${source_dir}" -B "${build_dir}" \
   -DCMAKE_TOOLCHAIN_FILE= -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="${sdk}" \
   -DGLASS_WAYLAND=ON -DGLASS_X11=OFF -DKDE_INSTALL_USE_QT_SYS_PATHS=OFF \
   "-DVIBRANCE_LIQUID_GLASS_PROTOCOL=${assets}/protocols/vibrance-liquid-glass-v1.xml" \
-  "-DVIBRANCE_LIQUID_GLASS_PROFILE=${sdk}/include/vibranceUI/graphics/liquid_glass_refraction.h" \
+  "-DVIBRANCE_LIQUID_GLASS_PROFILE=${sdk}/include/vibranceUI/graphics/liquid_glass.hlsli" \
   "${cmake_args[@]}"
 cmake --build "${build_dir}" --config Release --target glass --parallel "${CMAKE_BUILD_PARALLEL_LEVEL:-4}"
 cmake --install "${build_dir}" --config Release --prefix "${sdk}"
