@@ -72,6 +72,7 @@ public:
     void abandon() noexcept;
     void wait(uint64_t value);
     void drain();
+    void release_completed_resources();
     void log_diagnostics() const noexcept;
     bool complete(uint64_t value) const;
 
@@ -114,12 +115,14 @@ private:
     {
         ComPtr<ID3D12CommandAllocator> allocator;
         ComPtr<ID3D12DescriptorHeap> views, samplers;
+        std::vector<ComPtr<ID3D12DescriptorHeap>> previousViews;
         ComPtr<ID3D12Resource> glyphConstants;
         std::byte* glyphData = nullptr;
         std::vector<ComPtr<ID3D12Resource>> retained;
         std::unordered_map<ViewKey, uint32_t, ViewHash> computeTables;
         std::vector<std::pair<std::array<Sampler, 5>, uint32_t>> samplerTables;
         uint32_t nextView = 0u, nextSampler = 0u, glyphs = 0u;
+        uint32_t viewCapacity = 0u;
         uint64_t fence = 0u;
     };
 

@@ -16,6 +16,7 @@ public:
     ID3D12PipelineState* compute(PipelineType type);
     ID3D12PipelineState* model(uint32_t samples);
     ID3D12PipelineState* blit(DXGI_FORMAT format);
+    ID3D12CommandQueue* command_queue();
     bool window_prepared() const noexcept;
     void prepare_window();
 
@@ -33,6 +34,8 @@ private:
     std::array<Pipeline, 5> modelPipelines;
     std::array<Pipeline, 2> blitPipelines;
     std::once_flag modelRootInitialisation, blitRootInitialisation;
+    std::once_flag queueInitialisation;
+    ComPtr<ID3D12CommandQueue> queue;
     std::atomic<bool> windowPrepared = false;
 };
 

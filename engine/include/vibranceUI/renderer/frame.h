@@ -82,6 +82,8 @@ class Frame
 
 
 
+    bool prepare_hosted_3d();
+    void prepare_external_backdrop();
     void set_font_atlas_image(StorageImage* image);
 
     void free_resources();

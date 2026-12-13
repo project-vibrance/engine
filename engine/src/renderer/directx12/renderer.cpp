@@ -386,6 +386,7 @@ bool Renderer::poll_pending_presentation()
     if (!ready() || resized) return false;
     try
     {
+        gpu.release_completed_resources();
         if (nativePresentPending) present_native();
         if (!pendingFence) return nativePresentPending;
         if (!gpu.complete(pendingFence)) return true;

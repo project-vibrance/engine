@@ -875,6 +875,13 @@ private:
     float saturation_ = 1.0f;
 };
 
+struct CompositionDevice
+{
+    LUID adapter {};
+    winrt::com_ptr<ID3D11Device5> device;
+    winrt::com_ptr<ID3D11DeviceContext4> context;
+};
+
 class CompositionBridge
 {
     struct LiquidTile
@@ -987,6 +994,7 @@ public:
         }
         context_ = nullptr;
         device_ = nullptr;
+        sharedDevice_.reset();
         for (HANDLE handle : sharedHandles_)
         {
             if (handle)
@@ -1226,6 +1234,8 @@ public:
             return false;
         }
 
+        if (!sharedTextures_[index] && !create_source_texture(index)) return false;
+
         const std::size_t destinationRowPitch =
             static_cast<std::size_t>(width_) * 4u;
         cpuUploadPixels_.resize(
@@ -1273,7 +1283,7 @@ public:
         const VibranceCompositionPresentInfo* presentInfo)
     {
         lastCompositionError.clear();
-        if (index >= sharedTextures_.size() || !swapchain_ || !swapchain3_ ||
+        if (index >= sharedTextures_.size() || !sharedTextures_[index] || !swapchain_ || !swapchain3_ ||
             !context_ || backBuffers_.empty() || !presentInfo ||
             presentInfo->structSize < sizeof(VibranceCompositionPresentInfo))
         {
@@ -2624,6 +2634,29 @@ private:
             }
         }
 
+        DXGI_ADAPTER_DESC1 adapterDescription {};
+        if (FAILED(adapter->GetDesc1(&adapterDescription)))
+        {
+            lastCompositionError = "DXGI adapter description query failed";
+            return false;
+        }
+        const LUID luid = adapterDescription.AdapterLuid;
+        static thread_local std::vector<std::weak_ptr<CompositionDevice>> devices;
+        std::erase_if(devices, [](const auto& entry) { return entry.expired(); });
+        for (const auto& entry : devices)
+        {
+            const auto existing = entry.lock();
+            if (existing && existing->adapter.LowPart == luid.LowPart &&
+                existing->adapter.HighPart == luid.HighPart &&
+                SUCCEEDED(existing->device->GetDeviceRemovedReason()))
+            {
+                sharedDevice_ = existing;
+                device_ = existing->device;
+                context_ = existing->context;
+                return initialise_buffers(factory.get());
+            }
+        }
+
         UINT flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT;
 #if defined(_DEBUG)
         flags |= D3D11_CREATE_DEVICE_DEBUG;
@@ -2666,7 +2699,84 @@ private:
             return false;
         }
 
+        sharedDevice_ = std::make_shared<CompositionDevice>(CompositionDevice {luid, device_, context_});
+        devices.push_back(sharedDevice_);
         return initialise_buffers(factory.get());
+    }
+
+    bool create_source_texture(std::uint32_t index)
+    {
+        D3D11_TEXTURE2D_DESC textureDescription {};
+        textureDescription.Width = width_;
+        textureDescription.Height = height_;
+        textureDescription.MipLevels = 1u;
+        textureDescription.ArraySize = 1u;
+        textureDescription.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        textureDescription.SampleDesc.Count = 1u;
+        textureDescription.Usage = D3D11_USAGE_DEFAULT;
+        textureDescription.BindFlags = D3D11_BIND_SHADER_RESOURCE |
+            D3D11_BIND_RENDER_TARGET;
+        textureDescription.MiscFlags = cpuUpload_ ?
+            0u : kSharedTextureMiscFlags;
+        const HRESULT textureResult = device_->CreateTexture2D(
+            &textureDescription,
+            nullptr,
+            sharedTextures_[index].put());
+        if (FAILED(textureResult))
+        {
+            lastCompositionError =
+                "D3D11 shared texture creation failed (HRESULT " +
+                std::to_string(static_cast<std::int32_t>(textureResult)) + ")";
+            return false;
+        }
+        return true;
+    }
+
+    bool initialise_shared_source(std::uint32_t index)
+    {
+        if (!create_source_texture(index)) return false;
+        auto& texture = sharedTextures_[index];
+        auto& mutex = sharedMutexes_[index];
+        if (FAILED(texture->QueryInterface(mutex.put())))
+        {
+            lastCompositionError = "D3D11 shared texture does not expose IDXGIKeyedMutex";
+            return false;
+        }
+        const HRESULT acquired = mutex->AcquireSync(VIBRANCE_COMPOSITION_VULKAN_ACQUIRE_KEY,
+            VIBRANCE_COMPOSITION_VULKAN_ACQUIRE_TIMEOUT_MS);
+        if (acquired != S_OK)
+        {
+            lastCompositionError = "D3D11 shared texture initial acquire failed (HRESULT " +
+                std::to_string(static_cast<std::int32_t>(acquired)) + ")";
+            return false;
+        }
+
+        winrt::com_ptr<ID3D11RenderTargetView> initialTarget;
+        const HRESULT target = device_->CreateRenderTargetView(texture.get(), nullptr, initialTarget.put());
+        if (SUCCEEDED(target))
+        {
+            constexpr float transparent[4] {};
+            context_->ClearRenderTargetView(initialTarget.get(), transparent);
+            context_->Flush();
+        }
+        const HRESULT released = mutex->ReleaseSync(VIBRANCE_COMPOSITION_VULKAN_ACQUIRE_KEY);
+        if (FAILED(target) || FAILED(released))
+        {
+            lastCompositionError = FAILED(target) ?
+                "D3D11 shared texture transparent initialisation failed" :
+                "D3D11 shared texture initial release failed";
+            return false;
+        }
+
+        winrt::com_ptr<IDXGIResource1> resource;
+        if (FAILED(texture->QueryInterface(resource.put())) ||
+            FAILED(resource->CreateSharedHandle(nullptr, DXGI_SHARED_RESOURCE_READ | DXGI_SHARED_RESOURCE_WRITE,
+                nullptr, &sharedHandles_[index])))
+        {
+            lastCompositionError = "D3D11 NT shared-handle creation failed";
+            return false;
+        }
+        return true;
     }
 
     bool initialise_buffers(IDXGIFactory2* factory)
@@ -2741,99 +2851,7 @@ private:
         queryPending_.resize(bufferCount_, false);
         for (std::uint32_t index = 0u; index < bufferCount_; ++index)
         {
-            D3D11_TEXTURE2D_DESC textureDescription {};
-            textureDescription.Width = width_;
-            textureDescription.Height = height_;
-            textureDescription.MipLevels = 1u;
-            textureDescription.ArraySize = 1u;
-            textureDescription.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
-            textureDescription.SampleDesc.Count = 1u;
-            textureDescription.Usage = D3D11_USAGE_DEFAULT;
-            textureDescription.BindFlags = D3D11_BIND_SHADER_RESOURCE |
-                D3D11_BIND_RENDER_TARGET;
-
-
-
-
-
-            textureDescription.MiscFlags = cpuUpload_ ?
-                0u : kSharedTextureMiscFlags;
-            const HRESULT textureResult = device_->CreateTexture2D(
-                &textureDescription,
-                nullptr,
-                sharedTextures_[index].put());
-            if (FAILED(textureResult))
-            {
-                lastCompositionError =
-                    "D3D11 shared texture creation failed (HRESULT " +
-                    std::to_string(static_cast<std::int32_t>(textureResult)) + ")";
-                return false;
-            }
-
-            if (!cpuUpload_ &&
-                FAILED(sharedTextures_[index]->QueryInterface(
-                    sharedMutexes_[index].put())))
-            {
-                lastCompositionError =
-                    "D3D11 shared texture does not expose IDXGIKeyedMutex";
-                return false;
-            }
-
-
-
-
-
-            HRESULT initialiseAcquire = S_OK;
-            if (!cpuUpload_)
-            {
-                initialiseAcquire = sharedMutexes_[index]->AcquireSync(
-                    VIBRANCE_COMPOSITION_VULKAN_ACQUIRE_KEY,
-                    VIBRANCE_COMPOSITION_VULKAN_ACQUIRE_TIMEOUT_MS);
-                if (initialiseAcquire != S_OK)
-                {
-                    lastCompositionError =
-                        "D3D11 shared texture initial acquire failed (HRESULT " +
-                        std::to_string(
-                            static_cast<std::int32_t>(initialiseAcquire)) + ")";
-                    return false;
-                }
-            }
-            winrt::com_ptr<ID3D11RenderTargetView> initialTarget;
-            const HRESULT targetResult = device_->CreateRenderTargetView(
-                sharedTextures_[index].get(),
-                nullptr,
-                initialTarget.put());
-            if (SUCCEEDED(targetResult))
-            {
-                constexpr float transparent[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
-                context_->ClearRenderTargetView(initialTarget.get(), transparent);
-                context_->Flush();
-            }
-            const HRESULT initialiseRelease = cpuUpload_ ? S_OK :
-                sharedMutexes_[index]->ReleaseSync(
-                    VIBRANCE_COMPOSITION_VULKAN_ACQUIRE_KEY);
-            if (FAILED(targetResult) || FAILED(initialiseRelease))
-            {
-                lastCompositionError = FAILED(targetResult) ?
-                    "D3D11 shared texture transparent initialisation failed" :
-                    "D3D11 shared texture initial release failed";
-                return false;
-            }
-
-            if (!cpuUpload_)
-            {
-                winrt::com_ptr<IDXGIResource1> resource;
-                if (FAILED(sharedTextures_[index]->QueryInterface(resource.put())) ||
-                    FAILED(resource->CreateSharedHandle(
-                        nullptr,
-                        DXGI_SHARED_RESOURCE_READ | DXGI_SHARED_RESOURCE_WRITE,
-                        nullptr,
-                        &sharedHandles_[index])))
-                {
-                    lastCompositionError = "D3D11 NT shared-handle creation failed";
-                    return false;
-                }
-            }
+            if (!cpuUpload_ && !initialise_shared_source(index)) return false;
 
             D3D11_QUERY_DESC queryDescription { D3D11_QUERY_EVENT, 0u };
             if (FAILED(device_->CreateQuery(
@@ -3551,6 +3569,7 @@ private:
     bool windowClaimed_ = false;
 
     winrt::Windows::System::DispatcherQueueController dispatcherController_ { nullptr };
+    std::shared_ptr<CompositionDevice> sharedDevice_;
     winrt::com_ptr<ID3D11Device5> device_;
     vibrance::win32::LiquidGlassD3D11 liquidRenderer_;
     bool liquidShaderProbeDone_ = false;

@@ -188,6 +188,7 @@ public:
 
 private:
     friend class vibrance::renderer::directx12::Renderer;
+    friend class VulkanRenderer;
     using AtlasUpload = std::function<bool(uint32_t, uint32_t, const std::vector<unsigned char>&)>;
     bool load_with_upload(const std::filesystem::path& path,
         const Renderer2DFontAtlasLoadOptions& options, const AtlasUpload& upload);

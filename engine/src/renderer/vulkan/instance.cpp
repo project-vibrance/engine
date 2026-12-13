@@ -9,7 +9,7 @@
 #include <cstdlib>
 #include "vulkan_api_policy.h"
 
-#if defined(__unix__) && !defined(__APPLE__)
+#if defined(_WIN32) || (defined(__unix__) && !defined(__APPLE__))
 #include <algorithm>
 #include <map>
 #include <memory>
@@ -18,13 +18,11 @@
 
 namespace
 {
-    using WaylandInstanceKey = std::tuple<uint32_t, bool, std::vector<std::string>>;
-    using WaylandInstances = std::map<WaylandInstanceKey, vk::UniqueInstance>;
+    using InstanceKey = std::tuple<std::string, uint32_t, bool, std::vector<std::string>>;
+    std::mutex sharedInstancesMutex;
+    std::map<InstanceKey, std::weak_ptr<vk::UniqueInstance>> sharedInstances;
 
-    std::mutex waylandInstancesMutex;
-    std::weak_ptr<WaylandInstances> waylandInstances;
-
-    vk::Instance acquire_wayland_instance(
+    vk::Instance acquire_shared_instance(
         const vk::InstanceCreateInfo& createInfo,
         const std::vector<const char*>& enabledExtensions,
         uint32_t version,
@@ -32,31 +30,32 @@ namespace
     {
         std::vector<std::string> extensions(enabledExtensions.begin(), enabledExtensions.end());
         std::sort(extensions.begin(), extensions.end());
-        WaylandInstanceKey key(version, createInfo.enabledLayerCount != 0, std::move(extensions));
+#ifdef _WIN32
+        const char* name = createInfo.pApplicationInfo->pApplicationName;
+#else
+        const char* name = "";
+#endif
+        InstanceKey key(name ? name : "", version, createInfo.enabledLayerCount != 0, std::move(extensions));
 
-        std::lock_guard lock(waylandInstancesMutex);
-        auto instances = waylandInstances.lock();
-        if (!instances)
-        {
-            instances = std::make_shared<WaylandInstances>();
-            waylandInstances = instances;
-        }
-
-        auto& sharedInstance = (*instances)[std::move(key)];
-        if (!sharedInstance)
+        std::lock_guard lock(sharedInstancesMutex);
+        std::erase_if(sharedInstances, [](const auto& entry) { return entry.second.expired(); });
+        auto& entry = sharedInstances[std::move(key)];
+        auto shared = entry.lock();
+        if (!shared)
         {
             auto attempt = vk::createInstanceUnique(createInfo);
             if (attempt.result != vk::Result::eSuccess)
             {
                 return nullptr;
             }
-            sharedInstance = std::move(attempt.value);
+            shared = std::make_shared<vk::UniqueInstance>(std::move(attempt.value));
+            entry = shared;
         }
 
-        const auto instance = sharedInstance.get();
-        deletionQueue.emplace_back([instances = std::move(instances)](vk::Instance) mutable {
-            std::lock_guard lock(waylandInstancesMutex);
-            instances.reset();
+        const auto instance = shared->get();
+        deletionQueue.emplace_back([shared = std::move(shared)](vk::Instance) mutable {
+            std::lock_guard lock(sharedInstancesMutex);
+            shared.reset();
         });
         return instance;
     }
@@ -254,10 +253,10 @@ vk::Instance make_instance(
         static_cast<uint32_t>(enabledExtensions.size()), enabledExtensions.data()
     );
 
-#if defined(__unix__) && !defined(__APPLE__)
-    if (isEnabledExtension("VK_KHR_wayland_surface"))
+#if defined(_WIN32) || (defined(__unix__) && !defined(__APPLE__))
+    if (isEnabledExtension("VK_KHR_win32_surface") || isEnabledExtension("VK_KHR_wayland_surface"))
     {
-        const auto instance = acquire_wayland_instance(createInfo, enabledExtensions, version, deletionQueue);
+        const auto instance = acquire_shared_instance(createInfo, enabledExtensions, version, deletionQueue);
         if (!instance)
         {
             logger->vulkan(LogLevel::eError, "Unable to create instance.");

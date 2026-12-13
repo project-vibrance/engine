@@ -919,6 +919,22 @@ public:
 private:
 	Logger* logger { Logger::fetch_logger() };
 
+	struct FontImage
+	{
+		VmaAllocator allocator;
+		vk::Device device;
+		std::deque<std::function<void(VmaAllocator)>> allocations;
+		std::deque<std::function<void(vk::Device)>> views;
+		std::unique_ptr<StorageImage> image;
+
+		~FontImage()
+		{
+			for (auto entry = views.rbegin(); entry != views.rend(); ++entry) (*entry)(device);
+			for (auto entry = allocations.rbegin(); entry != allocations.rend(); ++entry) (*entry)(allocator);
+		}
+	};
+
+	bool replace_font_atlas(const std::filesystem::path& path, const Renderer2DFontAtlasLoadOptions& options);
 	void make_descriptor_sets();
 	void make_pipeline_layouts();
 	void make_pipelines();
@@ -1000,6 +1016,7 @@ private:
 	vk::SampleCountFlagBits hosted3DSamples = vk::SampleCountFlagBits::e1;
 	Renderer2DScene renderer2DScene;
 	Renderer2DFontAtlas renderer2DFontAtlas;
+	std::unique_ptr<FontImage> fontImage;
 	std::filesystem::path renderer2DFontPath {};
 	Renderer2DFontAtlasLoadOptions renderer2DFontOptions {};
 	std::unordered_set<uint32_t> attemptedRenderer2DCodepoints;
@@ -1711,15 +1728,8 @@ VulkanRenderer::VulkanRenderer(const EngineCreateInfo& createInfo)
 	startupStage("font atlas and frame resources");
 	if (!createInfo.defaultRenderer2DFontPath.empty())
 	{
-		if (renderer2DFontAtlas.load_from_file(
-				createInfo.defaultRenderer2DFontPath,
-				createInfo.defaultRenderer2DFontOptions,
-				allocator,
-				mainCommandBuffer,
-				graphicsQueue,
-				logicalDevice,
-				vmaDeletionQueue,
-				deviceDeletionQueue))
+		if (replace_font_atlas(createInfo.defaultRenderer2DFontPath,
+				createInfo.defaultRenderer2DFontOptions))
 		{
 			renderer2DFontPath = createInfo.defaultRenderer2DFontPath;
 			renderer2DFontOptions = createInfo.defaultRenderer2DFontOptions;
@@ -3182,13 +3192,18 @@ bool VulkanRenderer::set_external_backdrop_rgba(
 
 	std::vector<StorageImage*> targets;
 	targets.reserve(frames.size());
-	for (Frame& frame : frames)
+	try
 	{
-		if (!frame.externalBackdropSurface)
+		for (Frame& frame : frames)
 		{
-			return false;
+			frame.prepare_external_backdrop();
+			targets.push_back(frame.externalBackdropSurface);
 		}
-		targets.push_back(frame.externalBackdropSurface);
+	}
+	catch (const std::exception& error)
+	{
+		logger->vulkan(error.what());
+		return false;
 	}
 
 	const bool uploadedAny = upload_rgba_to_images(
@@ -3322,6 +3337,9 @@ Model3DHandle VulkanRenderer::load_model_3d(const std::filesystem::path& path)
 		logger->vulkan("Failed to wait for the graphics queue before loading a 3D model.");
 		return handle;
 	}
+
+	for (Frame& frame : frames)
+		if (!frame.prepare_hosted_3d()) return handle;
 
 	Model3DAsset asset = load_gltf_mesh(
 		absolutePath,
@@ -3588,6 +3606,34 @@ const AudioEngine& VulkanRenderer::audio() const
 	return audioEngine;
 }
 
+bool VulkanRenderer::replace_font_atlas(const std::filesystem::path& path,
+	const Renderer2DFontAtlasLoadOptions& options)
+{
+	auto resources = std::make_unique<FontImage>();
+	resources->allocator = allocator;
+	resources->device = logicalDevice;
+	Renderer2DFontAtlas replacement;
+	replacement.set_pixel_scale(renderer2DFontAtlas.opticalPixelScale);
+	try
+	{
+		const bool loaded = replacement.load_from_file(path, options, allocator, mainCommandBuffer,
+			graphicsQueue, logicalDevice, resources->allocations, resources->views);
+		resources->image.reset(replacement.image());
+		if (!loaded) return false;
+	}
+	catch (const std::exception& error)
+	{
+		resources->image.reset(replacement.image());
+		logger->vulkan(error.what());
+		return false;
+	}
+
+	for (Frame& frame : frames) frame.set_font_atlas_image(replacement.image());
+	renderer2DFontAtlas = std::move(replacement);
+	fontImage = std::move(resources);
+	return true;
+}
+
 bool VulkanRenderer::load_renderer2d_font(const std::filesystem::path& path)
 {
 	Renderer2DFontAtlasLoadOptions options = {};
@@ -3616,16 +3662,7 @@ bool VulkanRenderer::load_renderer2d_font_internal(
 		return false;
 	}
 
-	const bool loaded = renderer2DFontAtlas.load_from_file(
-		path,
-		options,
-		allocator,
-		mainCommandBuffer,
-		graphicsQueue,
-		logicalDevice,
-		vmaDeletionQueue,
-		deviceDeletionQueue);
-	if (!loaded)
+	if (!replace_font_atlas(path, options))
 	{
 		logger->vulkan("Renderer2D font atlas is using its fallback texture.");
 		return false;
@@ -3644,12 +3681,6 @@ bool VulkanRenderer::load_renderer2d_font_internal(
 
 
 
-
-	StorageImage* fontAtlasImage = renderer2DFontAtlas.image();
-	for (Frame& frame : frames)
-	{
-		frame.set_font_atlas_image(fontAtlasImage);
-	}
 
 	refresh_localised_texts();
 	auto textView = renderer2DScene.registry().view<TextComponent>(entt::exclude<LocalisedTextComponent>);
@@ -3920,6 +3951,7 @@ VulkanRenderer::~VulkanRenderer()
 	}
 
 	for (auto &f : frames) f.free_resources();
+	fontImage.reset();
 
 	if (allocator) vmaDestroyAllocator(allocator);
 

@@ -211,6 +211,17 @@ void Pipelines::prepare_window()
     windowPrepared.store(true, std::memory_order_release);
 }
 
+ID3D12CommandQueue* Pipelines::command_queue()
+{
+    std::call_once(queueInitialisation, [this] {
+        D3D12_COMMAND_QUEUE_DESC description {};
+        description.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
+        check(device->CreateCommandQueue(&description, IID_PPV_ARGS(queue.GetAddressOf())),
+            "Create DirectX 12 queue");
+    });
+    return queue.Get();
+}
+
 std::shared_ptr<Pipelines> adapter_pipelines(const ComPtr<ID3D12Device>& device)
 {
     static std::mutex mutex;

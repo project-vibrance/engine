@@ -20,6 +20,7 @@ namespace vibrance::renderer::directx12
 namespace
 {
 constexpr uint32_t viewCount = 32768u;
+constexpr uint32_t initialViewCount = 1024u;
 constexpr uint32_t samplerCount = D3D12_MAX_SHADER_VISIBLE_SAMPLER_HEAP_SIZE;
 constexpr auto shaderRead = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
 constexpr auto unordered = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
@@ -216,15 +217,13 @@ void Device::initialise(HWND window, uint32_t requestedSamples)
             break;
         }
     }
-    D3D12_COMMAND_QUEUE_DESC description {};
-    description.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
-    check(device->CreateCommandQueue(&description, IID_PPV_ARGS(queue.GetAddressOf())), "Create DirectX 12 queue");
+    pipelines = adapter_pipelines(device);
+    queue = pipelines->command_queue();
     check(device->CreateFence(0u, {}, IID_PPV_ARGS(fence.GetAddressOf())), "Create DirectX 12 fence");
     fenceEvent = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     if (!fenceEvent) check(HRESULT_FROM_WIN32(GetLastError()), "Create DirectX 12 fence event");
     viewStep = device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
     samplerStep = device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER);
-    pipelines = adapter_pipelines(device);
 }
 
 std::future<void> Device::prepare_window_pipelines() const
@@ -266,7 +265,26 @@ void Device::wait(uint64_t value)
 
 void Device::drain()
 {
-    if (fence) wait(lastFence);
+    if (fence)
+    {
+        wait(lastFence);
+        release_completed_resources();
+    }
+}
+
+void Device::release_completed_resources()
+{
+    if (!std::ranges::any_of(frames, [this](const auto& submitted) {
+            return &submitted != frame && (!submitted.retained.empty() || !submitted.previousViews.empty());
+        })) return;
+    const auto completed = fence->GetCompletedValue();
+    if (completed == UINT64_MAX) check(device->GetDeviceRemovedReason(), "DirectX 12 device");
+    for (auto& submitted : frames)
+    {
+        if (&submitted == frame || submitted.fence > completed) continue;
+        submitted.retained.clear();
+        submitted.previousViews.clear();
+    }
 }
 
 void Device::log_diagnostics() const noexcept
@@ -308,6 +326,7 @@ bool Device::begin(bool block)
         check(device->CreateCommandList(0u, D3D12_COMMAND_LIST_TYPE_DIRECT, pending.allocator.Get(), nullptr,
             IID_PPV_ARGS(commands.GetAddressOf())), "Create DirectX 12 command list");
     frame = &pending;
+    pending.previousViews.clear();
     pending.retained.clear();
     pending.computeTables.clear();
     pending.samplerTables.clear();
@@ -485,7 +504,10 @@ void Device::bind_draw_heaps(bool withSamplers)
 {
     if (heapsBound && (!withSamplers || frame->samplers)) return;
     if (!frame->views)
-        frame->views = make_heap(device.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, viewCount, true);
+    {
+        frame->views = make_heap(device.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, initialViewCount, true);
+        frame->viewCapacity = initialViewCount;
+    }
     if (withSamplers && !frame->samplers)
         frame->samplers = make_heap(device.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER, samplerCount, true);
     ID3D12DescriptorHeap* heaps[] { frame->views.Get(), frame->samplers.Get() };
@@ -496,8 +518,20 @@ void Device::bind_draw_heaps(bool withSamplers)
 uint32_t Device::allocate_views(uint32_t count)
 {
     bind_draw_heaps(false);
-    if (count > viewCount - frame->nextView)
+    if (count > viewCount)
         throw std::runtime_error("DirectX 12 frame exceeded its descriptor capacity.");
+    if (count > frame->viewCapacity - frame->nextView)
+    {
+        const auto capacity = std::clamp(frame->viewCapacity * 2u, count, viewCount);
+        auto expanded = make_heap(device.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, capacity, true);
+        frame->previousViews.push_back(std::move(frame->views));
+        frame->views = std::move(expanded);
+        frame->viewCapacity = capacity;
+        frame->nextView = 0u;
+        frame->computeTables.clear();
+        heapsBound = false;
+        bind_draw_heaps(false);
+    }
     const uint32_t first = frame->nextView;
     frame->nextView += count;
     return first;

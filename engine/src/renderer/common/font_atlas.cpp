@@ -1708,13 +1708,16 @@ bool Renderer2DFontAtlas::load_with_upload(const std::filesystem::path& path,
                     break;
                 }
             }
-            atlasSize = { atlasSide, atlasSide };
-
-
-
-
+            uint32_t usedRows = 1u;
+            for (std::size_t index = 0u; index < placements.size(); ++index)
+            {
+                const auto& placement = placements[index];
+                if (placement.packed)
+                    usedRows = std::max(usedRows, placement.y + pendingGlyphs[index].height + 1u);
+            }
+            atlasSize = { atlasSide, (usedRows + 63u) & ~63u };
             packedSdf.assign(
-                static_cast<std::size_t>(atlasSide) * atlasSide,
+                static_cast<std::size_t>(atlasSize.x) * atlasSize.y,
                 0u);
 
             for (std::size_t index = 0u;
@@ -1759,13 +1762,13 @@ bool Renderer2DFontAtlas::load_with_upload(const std::filesystem::path& path,
                     static_cast<float>(placement.x) /
                         static_cast<float>(atlasSide),
                     static_cast<float>(placement.y) /
-                        static_cast<float>(atlasSide)
+                        static_cast<float>(atlasSize.y)
                 };
                 record.uvMax = {
                     static_cast<float>(placement.x + glyph.width) /
                         static_cast<float>(atlasSide),
                     static_cast<float>(placement.y + glyph.height) /
-                        static_cast<float>(atlasSide)
+                        static_cast<float>(atlasSize.y)
                 };
                 record.drawable = true;
                 ++renderedGlyphs;
@@ -1883,10 +1886,8 @@ bool Renderer2DFontAtlas::load_with_upload(const std::filesystem::path& path,
 
     if (packedSdf.empty())
     {
-        atlasSize = { kAtlasSides.front(), kAtlasSides.front() };
-        packedSdf.assign(
-            static_cast<std::size_t>(atlasSize.x) * atlasSize.y,
-            0u);
+        atlasSize = { 4u, 1u };
+        packedSdf.assign(4u, 0u);
     }
     if (!upload(std::max(atlasSize.x / 4u, 1u), std::max(atlasSize.y, 1u), packedSdf))
     {

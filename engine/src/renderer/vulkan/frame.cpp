@@ -45,11 +45,6 @@ namespace
 		frame.colorBuffer = new StorageImage(frame.allocator, vk::Format::eR8G8B8A8Unorm, frame.renderExtent,
 			frame.commandBuffer, frame.queue, frame.logicalDevice, frame.vmaDeletionQueue, frame.deviceDeletionQueue,
 			vk::ImageUsageFlagBits::eColorAttachment);
-		frame.modelDepthBuffer = new StorageImage(frame.allocator, vk::Format::eR32Uint, frame.modelRenderExtent,
-			frame.commandBuffer, frame.queue, frame.logicalDevice, frame.vmaDeletionQueue, frame.deviceDeletionQueue);
-		frame.modelColorBuffer = new StorageImage(frame.allocator, vk::Format::eR8G8B8A8Unorm, frame.modelRenderExtent,
-			frame.commandBuffer, frame.queue, frame.logicalDevice, frame.vmaDeletionQueue, frame.deviceDeletionQueue,
-			vk::ImageUsageFlagBits::eColorAttachment);
 		frame.tempSurface = new StorageImage(frame.allocator, vk::Format::eR8G8B8A8Unorm, frame.renderExtent,
 			frame.commandBuffer, frame.queue, frame.logicalDevice, frame.vmaDeletionQueue, frame.deviceDeletionQueue);
 		frame.compositionSurface = new StorageImage(frame.allocator, vk::Format::eR8G8B8A8Unorm, frame.renderExtent,
@@ -68,8 +63,16 @@ namespace
 			vk::ImageUsageFlagBits::eColorAttachment);
 		frame.uiStaticBlurSurface = new StorageImage(frame.allocator, vk::Format::eR8G8B8A8Unorm, frame.renderExtent,
 			frame.commandBuffer, frame.queue, frame.logicalDevice, frame.vmaDeletionQueue, frame.deviceDeletionQueue);
-		frame.externalBackdropSurface = new StorageImage(frame.allocator, vk::Format::eR8G8B8A8Unorm, frame.renderExtent,
+		frame.uiCacheImagesReady = false;
+	}
+
+	void create_hosted_3d_images(Frame& frame)
+	{
+		frame.modelDepthBuffer = new StorageImage(frame.allocator, vk::Format::eR32Uint, frame.modelRenderExtent,
 			frame.commandBuffer, frame.queue, frame.logicalDevice, frame.vmaDeletionQueue, frame.deviceDeletionQueue);
+		frame.modelColorBuffer = new StorageImage(frame.allocator, vk::Format::eR8G8B8A8Unorm, frame.modelRenderExtent,
+			frame.commandBuffer, frame.queue, frame.logicalDevice, frame.vmaDeletionQueue, frame.deviceDeletionQueue,
+			vk::ImageUsageFlagBits::eColorAttachment);
 		const bool usesHosted3DResolve = frame.hosted3DSamples != vk::SampleCountFlagBits::e1;
 		if (usesHosted3DResolve)
 		{
@@ -118,40 +121,41 @@ namespace
 		};
 
 		frame.hosted3DFramebuffer = make_hosted3d_framebuffer();
-		frame.uiCacheImagesReady = false;
 	}
 
 	void update_frame_descriptor_sets(Frame& frame)
 	{
 
 		StorageImage* fontAtlasDescriptorImage = frame.fontAtlasImage != nullptr ? frame.fontAtlasImage : frame.uiBlurSurface;
-		std::vector<vk::WriteDescriptorSet> updates;
-		updates.reserve(24);
+		std::array<vk::WriteDescriptorSet, 26> updates {};
+		uint32_t updateCount = 0u;
 
 		auto add_image_write = [&](DescriptorScope scope, uint32_t binding, StorageImage* image) {
-			vk::WriteDescriptorSet writeOp = {};
+			auto& writeOp = updates[updateCount++];
 			writeOp.dstSet = frame.descriptorSets[scope];
 			writeOp.dstBinding = binding;
 			writeOp.dstArrayElement = 0;
 			writeOp.descriptorCount = 1;
 			writeOp.descriptorType = vk::DescriptorType::eStorageImage;
 			writeOp.pImageInfo = &(image->descriptor);
-			updates.push_back(writeOp);
 		};
 
+		auto* modelDepth = frame.modelDepthBuffer ? frame.modelDepthBuffer : frame.depthBuffer;
+		auto* modelColour = frame.modelColorBuffer ? frame.modelColorBuffer : frame.colorBuffer;
+		auto* backdrop = frame.externalBackdropSurface ? frame.externalBackdropSurface : frame.uiBlurSurface;
 		add_image_write(DescriptorScope::eFrame, 0, frame.depthBuffer);
 		add_image_write(DescriptorScope::eFrame, 1, frame.colorBuffer);
 		add_image_write(DescriptorScope::eForegroundBlur, 0, frame.depthBuffer);
 		add_image_write(DescriptorScope::eForegroundBlur, 1, frame.foregroundBlurSurface);
-		add_image_write(DescriptorScope::eModelFrame, 0, frame.modelDepthBuffer);
-		add_image_write(DescriptorScope::eModelFrame, 1, frame.modelColorBuffer);
+		add_image_write(DescriptorScope::eModelFrame, 0, modelDepth);
+		add_image_write(DescriptorScope::eModelFrame, 1, modelColour);
 		add_image_write(DescriptorScope::ePost, 0, frame.tempSurface);
-		add_image_write(DescriptorScope::ePost, 1, frame.modelColorBuffer);
+		add_image_write(DescriptorScope::ePost, 1, modelColour);
 		add_image_write(DescriptorScope::ePost, 2, frame.uiBlurSurface);
 		add_image_write(DescriptorScope::ePost, 3, fontAtlasDescriptorImage);
 		add_image_write(DescriptorScope::ePost, 4, frame.uiStaticSurface);
 		add_image_write(DescriptorScope::ePost, 5, frame.uiStaticBlurSurface);
-		add_image_write(DescriptorScope::ePost, 6, frame.externalBackdropSurface);
+		add_image_write(DescriptorScope::ePost, 6, backdrop);
 		add_image_write(DescriptorScope::ePost, 7, frame.compositionSurface);
 		add_image_write(DescriptorScope::ePost, 8, frame.mediaBlurSurface);
 
@@ -159,16 +163,16 @@ namespace
 		add_image_write(DescriptorScope::eUICache, 1, frame.uiStaticSurface);
 
 		add_image_write(DescriptorScope::eUICachePost, 0, frame.tempSurface);
-		add_image_write(DescriptorScope::eUICachePost, 1, frame.modelColorBuffer);
+		add_image_write(DescriptorScope::eUICachePost, 1, modelColour);
 		add_image_write(DescriptorScope::eUICachePost, 2, frame.uiStaticBlurSurface);
 		add_image_write(DescriptorScope::eUICachePost, 3, fontAtlasDescriptorImage);
 		add_image_write(DescriptorScope::eUICachePost, 4, frame.uiStaticSurface);
 		add_image_write(DescriptorScope::eUICachePost, 5, frame.uiStaticBlurSurface);
-		add_image_write(DescriptorScope::eUICachePost, 6, frame.externalBackdropSurface);
+		add_image_write(DescriptorScope::eUICachePost, 6, backdrop);
 		add_image_write(DescriptorScope::eUICachePost, 7, frame.compositionSurface);
 		add_image_write(DescriptorScope::eUICachePost, 8, frame.mediaBlurSurface);
 
-		frame.logicalDevice.updateDescriptorSets(static_cast<uint32_t>(updates.size()), updates.data(), 0, nullptr);
+		frame.logicalDevice.updateDescriptorSets(updateCount, updates.data(), 0, nullptr);
 	}
 }
 
@@ -206,6 +210,7 @@ Frame::Frame(
 		imageAcquiredSemaphore = make_semaphore(logicalDevice, deletionQueue);
 		renderFinishedFence = make_fence(logicalDevice, deletionQueue);
 		create_frame_storage_images(*this);
+		if (modelAssets && !modelAssets->empty()) create_hosted_3d_images(*this);
 		update_frame_descriptor_sets(*this);
 	}
 	catch (...)
@@ -375,7 +380,7 @@ void Frame::record_command_buffer(
 		);
 	};
 
-	const bool renderHosted3D =
+	const bool renderHosted3D = hosted3DFramebuffer &&
 		!scene2D.registry().view<Model3DComponent>().empty();
 	const vk::ClearColorValue transparent(
 		std::array<float, 4> { 0.0f, 0.0f, 0.0f, 0.0f });
@@ -869,9 +874,8 @@ bool Frame::take_completed_gpu_timings(GpuRenderTimings& timings)
 void Frame::resize_resources(vk::Extent2D newRenderExtent, vk::Extent2D newModelRenderExtent)
 {
 	if (colorBuffer != nullptr &&
-		modelColorBuffer != nullptr &&
-		same_extent(colorBuffer->extent, newRenderExtent) &&
-		same_extent(modelColorBuffer->extent, newModelRenderExtent))
+		same_extent(renderExtent, newRenderExtent) &&
+		same_extent(modelRenderExtent, newModelRenderExtent))
 	{
 		return;
 	}
@@ -882,6 +886,7 @@ void Frame::resize_resources(vk::Extent2D newRenderExtent, vk::Extent2D newModel
 	try
 	{
 		create_frame_storage_images(*this);
+		if (modelAssets && !modelAssets->empty()) create_hosted_3d_images(*this);
 		update_frame_descriptor_sets(*this);
 	}
 	catch (...)
@@ -889,6 +894,48 @@ void Frame::resize_resources(vk::Extent2D newRenderExtent, vk::Extent2D newModel
 		free_resources();
 		throw;
 	}
+}
+
+bool Frame::prepare_hosted_3d()
+{
+	if (hosted3DFramebuffer) return true;
+	const auto deviceResources = deviceDeletionQueue.size();
+	const auto allocations = vmaDeletionQueue.size();
+	try
+	{
+		create_hosted_3d_images(*this);
+		update_frame_descriptor_sets(*this);
+		return true;
+	}
+	catch (const std::exception& error)
+	{
+		while (deviceDeletionQueue.size() > deviceResources)
+		{
+			deviceDeletionQueue.back()(logicalDevice);
+			deviceDeletionQueue.pop_back();
+		}
+		while (vmaDeletionQueue.size() > allocations)
+		{
+			vmaDeletionQueue.back()(allocator);
+			vmaDeletionQueue.pop_back();
+		}
+		delete_storage_image(modelDepthBuffer);
+		delete_storage_image(modelColorBuffer);
+		delete_color_attachment_image(hosted3DColorBuffer);
+		delete hosted3DDepthBuffer;
+		hosted3DDepthBuffer = nullptr;
+		hosted3DFramebuffer = nullptr;
+		Logger::fetch_logger()->vulkan(error.what());
+		return false;
+	}
+}
+
+void Frame::prepare_external_backdrop()
+{
+	if (externalBackdropSurface) return;
+	externalBackdropSurface = new StorageImage(allocator, vk::Format::eR8G8B8A8Unorm, renderExtent,
+		commandBuffer, queue, logicalDevice, vmaDeletionQueue, deviceDeletionQueue);
+	update_frame_descriptor_sets(*this);
 }
 
 void Frame::set_font_atlas_image(StorageImage* image)
