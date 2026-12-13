@@ -7,7 +7,7 @@
 
 #include <vibranceUI/audio/audio.h>
 #include <vibranceUI/export.h>
-#include <vibranceUI/renderer/media2d.h>
+#include <vibranceUI/renderer/common/media2d.h>
 #include <vibranceUI/ui/resources.h>
 
 class Engine;

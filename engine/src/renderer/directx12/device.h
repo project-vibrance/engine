@@ -3,7 +3,7 @@
 
 #pragma once
 
-#include <vibranceUI/renderer/render_types.h>
+#include <vibranceUI/renderer/common/render_types.h>
 #include <array>
 #include <future>
 #include <memory>

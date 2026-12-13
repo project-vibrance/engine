@@ -17,7 +17,7 @@
 #include <vector>
 #include <entt/entt.hpp>
 #include <glm/glm.hpp>
-#include <vibranceUI/renderer/renderer2d_components.h>
+#include <vibranceUI/renderer/common/renderer2d_components.h>
 
 enum class PointerButton
 {

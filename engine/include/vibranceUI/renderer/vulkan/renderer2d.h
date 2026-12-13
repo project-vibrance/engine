@@ -8,12 +8,12 @@
 #include <glm/glm.hpp>
 #include <cstddef>
 #include <unordered_map>
-#include <vibranceUI/renderer/buffer.h>
-#include <vibranceUI/renderer/render_types.h>
-#include <vibranceUI/renderer/swapchain.h>
-#include <vibranceUI/renderer/renderer2d_components.h>
-#include <vibranceUI/renderer/media2d.h>
-#include <vibranceUI/renderer/detail/scene_recording_state.h>
+#include <vibranceUI/renderer/vulkan/buffer.h>
+#include <vibranceUI/renderer/common/render_types.h>
+#include <vibranceUI/renderer/vulkan/swapchain.h>
+#include <vibranceUI/renderer/common/renderer2d_components.h>
+#include <vibranceUI/renderer/common/media2d.h>
+#include <vibranceUI/renderer/common/detail/scene_recording_state.h>
 
 class Renderer3D;
 class StorageImage;

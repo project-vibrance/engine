@@ -8,14 +8,14 @@
 #include <functional>
 #include <unordered_map>
 #include <vector>
-#include <vibranceUI/renderer/image.h>
-#include <vibranceUI/renderer/swapchain.h>
-#include <vibranceUI/renderer/buffer.h>
+#include <vibranceUI/renderer/vulkan/image.h>
+#include <vibranceUI/renderer/vulkan/swapchain.h>
+#include <vibranceUI/renderer/vulkan/buffer.h>
 #include <vma/vk_mem_alloc.h>
 #include <vibranceUI/factories/mesh_factory.h>
-#include <vibranceUI/renderer/render_types.h>
-#include <vibranceUI/renderer/renderer2d.h>
-#include <vibranceUI/renderer/renderer3d.h>
+#include <vibranceUI/renderer/common/render_types.h>
+#include <vibranceUI/renderer/vulkan/renderer2d.h>
+#include <vibranceUI/renderer/vulkan/renderer3d.h>
 
 namespace vibrance::vulkan { class X11WindowShape; }
 

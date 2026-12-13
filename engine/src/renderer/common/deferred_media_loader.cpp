@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include <vibranceUI/core/path_utf8.h>
-#include <vibranceUI/renderer/deferred_media_loader.h>
+#include <vibranceUI/renderer/common/deferred_media_loader.h>
 #include <vibranceUI/renderer/renderer.h>
 #include <algorithm>
 #include <condition_variable>

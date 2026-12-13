@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #pragma once
-#include <vibranceUI/renderer/media2d.h>
+#include <vibranceUI/renderer/common/media2d.h>
 
 class Engine;
 

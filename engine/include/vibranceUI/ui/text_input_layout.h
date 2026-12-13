@@ -3,7 +3,7 @@
 
 #pragma once
 
-#include <vibranceUI/renderer/font_atlas.h>
+#include <vibranceUI/renderer/common/font_atlas.h>
 #include <vibranceUI/ui/text_editing.h>
 
 struct UiTextInputStop { std::size_t byte = 0u; float x = 0.0f; };

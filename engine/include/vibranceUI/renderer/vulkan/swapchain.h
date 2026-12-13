@@ -7,7 +7,7 @@
 #include <deque>
 #include <functional>
 #include <vector>
-#include <vibranceUI/renderer/present_mode.h>
+#include <vibranceUI/renderer/common/present_mode.h>
 
 struct SurfaceDetails
 {

@@ -4,7 +4,7 @@
 #pragma once
 
 #include <vibranceUI/export.h>
-#include <vibranceUI/renderer/renderer2d_components.h>
+#include <vibranceUI/renderer/common/renderer2d_components.h>
 #include <functional>
 #include <vector>
 

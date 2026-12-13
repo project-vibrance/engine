@@ -9,10 +9,10 @@
 #include <memory>
 #include <string>
 #include <vector>
-#include <vibranceUI/renderer/renderer2d_components.h>
-#include <vibranceUI/renderer/font_atlas.h>
-#include <vibranceUI/renderer/media2d.h>
-#include <vibranceUI/renderer/present_mode.h>
+#include <vibranceUI/renderer/common/renderer2d_components.h>
+#include <vibranceUI/renderer/common/font_atlas.h>
+#include <vibranceUI/renderer/common/media2d.h>
+#include <vibranceUI/renderer/common/present_mode.h>
 #include <vibranceUI/graphics/backend.h>
 #include <vibranceUI/graphics/backdrop.h>
 #include <vibranceUI/audio/audio.h>

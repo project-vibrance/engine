@@ -1,7 +1,7 @@
 // Copyright 2026 59xa
 // SPDX-License-Identifier: Apache-2.0
 
-#include <vibranceUI/renderer/device.h>
+#include <vibranceUI/renderer/vulkan/device.h>
 #include <vibranceUI/core/logger.h>
 
 #include <algorithm>

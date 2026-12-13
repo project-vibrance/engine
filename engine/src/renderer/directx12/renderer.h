@@ -6,7 +6,7 @@
 #include "device.h"
 #include "../common/renderer_backend.h"
 #include "../../platform/composition_presenter.h"
-#include <vibranceUI/renderer/detail/scene_recording_state.h>
+#include <vibranceUI/renderer/common/detail/scene_recording_state.h>
 #include <chrono>
 #include <dcomp.h>
 #include <unordered_set>

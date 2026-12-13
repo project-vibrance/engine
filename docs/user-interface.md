@@ -226,7 +226,7 @@ not define application-specific theme roles or document storage.
 
 ## Fonts and localisation
 
-`renderer/font_file.h` validates font files and exposes their original family,
+`renderer/common/font_file.h` validates font files and exposes their original family,
 style and display names, including faces in a collection and Unicode names.
 `font_files::font_display_name` selects the first face's embedded name with a
 filename fallback. Reading/validation is bounded to 64 MB; Windows and macOS also

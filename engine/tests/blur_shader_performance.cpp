@@ -7,7 +7,7 @@
 #include "../src/renderer/vulkan/timestamp_diagnostics.h"
 #include "../src/renderer/common/text_foreground_bounds.h"
 #include "../src/renderer/vulkan/render_op_order.h"
-#include "../include/vibranceUI/renderer/dispatch_bounds.h"
+#include "../include/vibranceUI/renderer/common/dispatch_bounds.h"
 #include "shape_shader_fixtures.h"
 #include "text_shader_fixtures.h"
 

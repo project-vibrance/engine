@@ -4,8 +4,8 @@
 #pragma once
 
 #include "device.h"
-#include <vibranceUI/renderer/render_types.h>
-#include <vibranceUI/renderer/dispatch_bounds.h>
+#include <vibranceUI/renderer/common/render_types.h>
+#include <vibranceUI/renderer/common/dispatch_bounds.h>
 
 namespace vibrance::metal
 {

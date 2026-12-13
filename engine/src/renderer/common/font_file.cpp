@@ -1,7 +1,7 @@
 // Copyright 2026 59xa
 // SPDX-License-Identifier: Apache-2.0
 
-#include <vibranceUI/renderer/font_file.h>
+#include <vibranceUI/renderer/common/font_file.h>
 #include <algorithm>
 #include <array>
 #include <cctype>

@@ -3,7 +3,7 @@
 
 #pragma once
 
-#include <vibranceUI/renderer/renderer2d_components.h>
+#include <vibranceUI/renderer/common/renderer2d_components.h>
 
 struct Renderer2DRecordingState
 {

@@ -1,13 +1,13 @@
 // Copyright 2026 59xa
 // SPDX-License-Identifier: Apache-2.0
 
-#include <vibranceUI/renderer/frame.h>
-#include <vibranceUI/renderer/image.h>
-#include <vibranceUI/renderer/synchronisation.h>
+#include <vibranceUI/renderer/vulkan/frame.h>
+#include <vibranceUI/renderer/vulkan/image.h>
+#include <vibranceUI/renderer/vulkan/synchronisation.h>
 #include <vibranceUI/core/logger.h>
 #include <vibranceUI/factories/mesh_factory.h>
-#include <vibranceUI/renderer/renderer2d.h>
-#include <vibranceUI/renderer/renderer3d.h>
+#include <vibranceUI/renderer/vulkan/renderer2d.h>
+#include <vibranceUI/renderer/vulkan/renderer3d.h>
 #include "timestamp_diagnostics.h"
 #include "composition_readback.h"
 #ifdef VIBRANCE_HAS_X11_WINDOW_SHAPE

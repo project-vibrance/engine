@@ -5,7 +5,7 @@
 #define STB_IMAGE_IMPLEMENTATION
 #include "../src/renderer/common/emoji_shaper.h"
 #include "../src/renderer/common/colour_bitmap.h"
-#include <vibranceUI/renderer/font_atlas.h>
+#include <vibranceUI/renderer/common/font_atlas.h>
 #include <vibranceUI/glfw/window.h>
 #include <vibranceUI/ui/text.h>
 #include <vibranceUI/notifications/card.h>

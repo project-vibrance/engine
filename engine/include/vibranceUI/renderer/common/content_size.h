@@ -3,7 +3,7 @@
 
 #pragma once
 
-#include <vibranceUI/renderer/renderer2d_components.h>
+#include <vibranceUI/renderer/common/renderer2d_components.h>
 
 inline glm::vec2 ui_padded_content_size(
     glm::vec2 contentSize, glm::vec4 padding, glm::vec2 minimumSize = {})

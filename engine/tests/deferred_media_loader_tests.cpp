@@ -1,7 +1,7 @@
 // Copyright 2026 59xa
 // SPDX-License-Identifier: Apache-2.0
 
-#include <vibranceUI/renderer/deferred_media_loader.h>
+#include <vibranceUI/renderer/common/deferred_media_loader.h>
 #include <vibranceUI/renderer/renderer.h>
 #include <atomic>
 #include <chrono>

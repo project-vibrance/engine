@@ -1,9 +1,9 @@
 // Copyright 2026 59xa
 // SPDX-License-Identifier: Apache-2.0
 
-#include <vibranceUI/renderer/shader.h>
-#include <vibranceUI/renderer/render_types.h>
-#include <vibranceUI/renderer/viewport_fade.h>
+#include <vibranceUI/renderer/vulkan/shader.h>
+#include <vibranceUI/renderer/common/render_types.h>
+#include <vibranceUI/renderer/common/viewport_fade.h>
 #include <vibranceUI/core/logger.h>
 #include "embedded_shaders.h"
 

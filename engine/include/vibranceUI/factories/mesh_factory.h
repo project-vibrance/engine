@@ -13,7 +13,7 @@
 #include <functional>
 #include <filesystem>
 #if !defined(__APPLE__)
-#include <vibranceUI/renderer/buffer.h>
+#include <vibranceUI/renderer/vulkan/buffer.h>
 #endif
 
 struct Vertex

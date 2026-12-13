@@ -1,9 +1,9 @@
 // Copyright 2026 59xa
 // SPDX-License-Identifier: Apache-2.0
 
-#include <vibranceUI/renderer/swapchain.h>
-#include <vibranceUI/renderer/image.h>
-#include <vibranceUI/renderer/synchronisation.h>
+#include <vibranceUI/renderer/vulkan/swapchain.h>
+#include <vibranceUI/renderer/vulkan/image.h>
+#include <vibranceUI/renderer/vulkan/synchronisation.h>
 #include <vibranceUI/core/logger.h>
 #include <algorithm>
 #include <string>

@@ -3,7 +3,7 @@
 
 #pragma once
 
-#include <vibranceUI/renderer/renderer2d_components.h>
+#include <vibranceUI/renderer/common/renderer2d_components.h>
 #include <vibranceUI/graphics/backdrop.h>
 #include <vibranceUI/ui/layout_direction.h>
 #include <algorithm>

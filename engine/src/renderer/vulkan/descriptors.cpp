@@ -1,7 +1,7 @@
 // Copyright 2026 59xa
 // SPDX-License-Identifier: Apache-2.0
 
-#include <vibranceUI/renderer/descriptors.h>
+#include <vibranceUI/renderer/vulkan/descriptors.h>
 #include <vibranceUI/core/logger.h>
 
 DescriptorSetLayoutBuilder::DescriptorSetLayoutBuilder(vk::Device& logicalDevice) : logicalDevice(logicalDevice) { }

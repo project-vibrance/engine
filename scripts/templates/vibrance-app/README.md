@@ -97,9 +97,9 @@ features through public headers under `vibranceUI/`:
 | Layout and input | Retained ECS scenes, grids/stacks, clipping, scroll viewports, focus, pointer/keyboard/drag routing and UTF-8 text editing | `ui/builder.h`, `ui/stack_layout.h`, `ui/input.h`, `ui/controls/` |
 | Navigation and dialogs | Page stacks, navigation history, context menus, confirmation dialogs and modal input blocking | `ui/page_stack.h`, `ui/controls/navigation_history.h`, `ui/context_menu.h`, `ui/modal_lifecycle.h` |
 | Appearance | Light/dark palettes, gradients, shadows, glass materials, colour/image palettes, SVG recolouring and retained theme bindings | `ui/styles.h`, `ui/glass.h`, `ui/colour_palette_panel.h`, `ui/theme_bindings.h` |
-| Text and localisation | Font inspection, fallback and emoji fonts, wrapped text, direction-aware layout, formatted/plural text and live locale selection | `renderer/font_file.h`, `renderer/font_atlas.h`, `ui/text_block.h`, `localisation/localisation.h` |
-| Images and motion | Raster/SVG, SVG animation, Lottie, video, media playback, transitions and cancellable preparation/upload | `renderer/media2d.h`, `ui/animated_text_view.h`, `ui/visuals.h` |
-| Hosted 3D | GLTF/GLB model loading and model batches within the 2D interface | `renderer/renderer3d.h`, `renderer/renderer2d_components.h` |
+| Text and localisation | Font inspection, fallback and emoji fonts, wrapped text, direction-aware layout, formatted/plural text and live locale selection | `renderer/common/font_file.h`, `renderer/common/font_atlas.h`, `ui/text_block.h`, `localisation/localisation.h` |
+| Images and motion | Raster/SVG, SVG animation, Lottie, video, media playback, transitions and cancellable preparation/upload | `renderer/common/media2d.h`, `ui/animated_text_view.h`, `ui/visuals.h` |
+| Hosted 3D | GLTF/GLB model loading and model batches within the 2D interface | `renderer/renderer.h`, `renderer/common/renderer2d_components.h` |
 | Audio | Clip caching, voice playback, volume/pan/looping, output/process capture and spectrum processing | `audio/audio.h`, `audio/loopback_capture.h`, `audio/spectrum.h` |
 | Media sessions | Metadata/timeline snapshots, transport commands, seeking, artwork sizing and playback presentation | `media/session.h`, `media/artwork.h`, `media/presentation.h` |
 | Notifications | Provider/access snapshots, callback-driven cards, text measurement and stack placement | `notifications/provider.h`, `notifications/card.h`, `notifications/stack_layout.h` |

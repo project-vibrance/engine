@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #pragma once
-#include <vibranceUI/renderer/viewport_fade.h>
+#include <vibranceUI/renderer/common/viewport_fade.h>
 #include "vibranceUI/export.h"
 #include <algorithm>
 #include <array>

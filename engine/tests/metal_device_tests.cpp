@@ -5,9 +5,9 @@
 #include "../src/renderer/metal/frame_damage.h"
 #include "../src/renderer/metal/foreground_blur.h"
 #include "../src/renderer/common/text_batch.h"
-#include <vibranceUI/renderer/render_types.h>
-#include <vibranceUI/renderer/renderer2d_components.h>
-#include <vibranceUI/renderer/dispatch_bounds.h>
+#include <vibranceUI/renderer/common/render_types.h>
+#include <vibranceUI/renderer/common/renderer2d_components.h>
+#include <vibranceUI/renderer/common/dispatch_bounds.h>
 #include <array>
 #include <cmath>
 #include <iostream>

@@ -1,7 +1,7 @@
 // Copyright 2026 59xa
 // SPDX-License-Identifier: Apache-2.0
 
-#include <vibranceUI/renderer/buffer.h>
+#include <vibranceUI/renderer/vulkan/buffer.h>
 #include <vibranceUI/core/logger.h>
 
 StorageBuffer make_depth_buffer(

@@ -11,8 +11,8 @@
 #include <vector>
 #include <entt/entt.hpp>
 #include <glm/glm.hpp>
-#include <vibranceUI/renderer/font_atlas.h>
-#include <vibranceUI/renderer/renderer2d_components.h>
+#include <vibranceUI/renderer/common/font_atlas.h>
+#include <vibranceUI/renderer/common/renderer2d_components.h>
 #include <vibranceUI/ui/input.h>
 #include <vibranceUI/ui/visuals.h>
 #include <vibranceUI/ui/text_input_interactions.h>

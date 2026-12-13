@@ -2,8 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include <vibranceUI/core/path_utf8.h>
-#include <vibranceUI/renderer/font_atlas.h>
-#include <vibranceUI/renderer/image.h>
+#include <vibranceUI/renderer/common/font_atlas.h>
+#if defined(__APPLE__)
+#include <vibranceUI/renderer/metal/resources.h>
+#else
+#include <vibranceUI/renderer/vulkan/image.h>
+#endif
 #include <vibranceUI/core/file.h>
 #include <vibranceUI/core/logger.h>
 #include <vibranceUI/localisation/localisation.h>

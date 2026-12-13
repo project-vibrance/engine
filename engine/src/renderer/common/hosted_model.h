@@ -3,8 +3,8 @@
 
 #pragma once
 
-#include <vibranceUI/renderer/render_types.h>
-#include <vibranceUI/renderer/renderer2d_components.h>
+#include <vibranceUI/renderer/common/render_types.h>
+#include <vibranceUI/renderer/common/renderer2d_components.h>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtx/norm.hpp>
 

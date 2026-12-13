@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include <vulkan/vulkan.h>
-#include <vibranceUI/renderer/viewport_fade.h>
+#include <vibranceUI/renderer/common/viewport_fade.h>
 #include <array>
 #include <cmath>
 #include <cstring>

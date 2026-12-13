@@ -5,7 +5,7 @@
 #include <vibranceUI/graphics/svg_colour_template.h>
 #include <vibranceUI/platform/image_services.h>
 #include <vibranceUI/platform/native_dialog.h>
-#include <vibranceUI/renderer/font_file.h>
+#include <vibranceUI/renderer/common/font_file.h>
 #include <vibranceUI/ui/colour_palette_panel.h>
 #include <vibranceUI/ui/control_appearance.h>
 #include <vibranceUI/ui/modal_lifecycle.h>

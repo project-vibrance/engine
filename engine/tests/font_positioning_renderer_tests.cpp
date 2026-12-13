@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include <vibranceUI/glfw/window.h>
-#include <vibranceUI/renderer/font_atlas.h>
+#include <vibranceUI/renderer/common/font_atlas.h>
 #include <vibranceUI/renderer/renderer.h>
 #include <cmath>
 #include <filesystem>

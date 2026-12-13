@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include <vibranceUI/factories/mesh_factory.h>
-#include <vibranceUI/renderer/descriptors.h>
+#include <vibranceUI/renderer/vulkan/descriptors.h>
 #include "../renderer/common/mesh_decode.h"
 namespace {
     static_assert(sizeof(MeshUploadHeader) == 16);

@@ -10,7 +10,7 @@
 #include <memory>
 #include <vector>
 #include <glm/glm.hpp>
-#include <vibranceUI/renderer/image.h>
+#include <vibranceUI/renderer/vulkan/image.h>
 
 class StorageBuffer
 {

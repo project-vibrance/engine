@@ -7,7 +7,7 @@
 #include <vibranceUI/localisation/localisation.h>
 #include <vibranceUI/ui/styles.h>
 #include <vibranceUI/glfw/window.h>
-#include <vibranceUI/renderer/media2d.h>
+#include <vibranceUI/renderer/common/media2d.h>
 #include <chrono>
 #include <cmath>
 #include <fstream>

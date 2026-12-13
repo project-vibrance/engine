@@ -6,9 +6,9 @@
 #include "vibranceUI/export.h"
 #include <vulkan/vulkan.hpp>
 #include <unordered_map>
-#include <vibranceUI/renderer/render_types.h>
-#include <vibranceUI/renderer/swapchain.h>
-#include <vibranceUI/renderer/renderer2d_components.h>
+#include <vibranceUI/renderer/common/render_types.h>
+#include <vibranceUI/renderer/vulkan/swapchain.h>
+#include <vibranceUI/renderer/common/renderer2d_components.h>
 #include <vibranceUI/core/camera.h>
 
 class StorageBuffer;

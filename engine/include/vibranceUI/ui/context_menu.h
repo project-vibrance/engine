@@ -4,7 +4,7 @@
 #pragma once
 
 #include <vibranceUI/export.h>
-#include <vibranceUI/renderer/media2d.h>
+#include <vibranceUI/renderer/common/media2d.h>
 #include <vibranceUI/ui/builder.h>
 
 #include <cstddef>

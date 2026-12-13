@@ -7,7 +7,7 @@
 #include "entity_bounds.h"
 #include "render_op_order.h"
 #include "text_batch.h"
-#include <vibranceUI/renderer/detail/scene_recording_state.h>
+#include <vibranceUI/renderer/common/detail/scene_recording_state.h>
 #include <array>
 
 class Renderer2DSceneRecorder

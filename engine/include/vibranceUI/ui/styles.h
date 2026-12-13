@@ -17,7 +17,7 @@
 #include <glm/glm.hpp>
 #include <vibranceUI/export.h>
 #include <vibranceUI/localisation/localisation.h>
-#include <vibranceUI/renderer/renderer2d_components.h>
+#include <vibranceUI/renderer/common/renderer2d_components.h>
 #include <vibranceUI/ui/layout.h>
 
 inline ShapeStyleComponent make_solid_style(

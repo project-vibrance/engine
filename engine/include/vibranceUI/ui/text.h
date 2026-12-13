@@ -8,8 +8,8 @@
 #include <entt/entt.hpp>
 #include <glm/glm.hpp>
 #include <vibranceUI/localisation/localisation.h>
-#include <vibranceUI/renderer/font_atlas.h>
-#include <vibranceUI/renderer/renderer2d_components.h>
+#include <vibranceUI/renderer/common/font_atlas.h>
+#include <vibranceUI/renderer/common/renderer2d_components.h>
 
 inline void apply_font_layout(const Renderer2DFontAtlas& fontAtlas, entt::registry& registry, entt::entity entity)
 {

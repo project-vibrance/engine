@@ -2,14 +2,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include <vibranceUI/renderer/renderer.h>
-#include <vibranceUI/renderer/device.h>
-#include <vibranceUI/renderer/shader.h>
-#include <vibranceUI/renderer/command.h>
-#include <vibranceUI/renderer/descriptors.h>
+#include <vibranceUI/renderer/vulkan/device.h>
+#include <vibranceUI/renderer/vulkan/shader.h>
+#include <vibranceUI/renderer/vulkan/command.h>
+#include <vibranceUI/renderer/vulkan/descriptors.h>
 #include <vibranceUI/core/logger.h>
-#include <vibranceUI/renderer/instance.h>
-#include <vibranceUI/renderer/frame.h>
-#include <vibranceUI/renderer/swapchain.h>
+#include <vibranceUI/renderer/vulkan/instance.h>
+#include <vibranceUI/renderer/vulkan/frame.h>
+#include <vibranceUI/renderer/vulkan/swapchain.h>
 #include <vibranceUI/factories/mesh_factory.h>
 #include <vibranceUI/ui/text.h>
 #include <vibranceUI/ui/layout_direction.h>

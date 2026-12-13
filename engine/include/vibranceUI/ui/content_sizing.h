@@ -4,7 +4,7 @@
 #pragma once
 
 #include <vibranceUI/ui/builder.h>
-#include <vibranceUI/renderer/content_size.h>
+#include <vibranceUI/renderer/common/content_size.h>
 
 inline void ui_fit_content_size(
     UiBuilder& ui, entt::entity container, entt::entity content,

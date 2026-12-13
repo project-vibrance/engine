@@ -1,8 +1,8 @@
 // Copyright 2026 59xa
 // SPDX-License-Identifier: Apache-2.0
 
-#include <vibranceUI/renderer/renderer2d.h>
-#include <vibranceUI/renderer/renderer3d.h>
+#include <vibranceUI/renderer/vulkan/renderer2d.h>
+#include <vibranceUI/renderer/vulkan/renderer3d.h>
 #include "../common/scene_recorder.h"
 #include "../common/blur_recording.h"
 #include <cstring>

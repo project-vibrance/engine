@@ -190,29 +190,37 @@ entry point. Prefer the portable service facades where available.
 
 ### Renderer
 
+`renderer.h` is the application entry point. Shared renderer headers live in
+`common`, with backend-specific headers in `vulkan` and `metal`. The SDK
+provides forwarding headers for the former include paths.
+
 ```text
-<vibranceUI/renderer/buffer.h>
-<vibranceUI/renderer/command.h>
-<vibranceUI/renderer/content_size.h>
-<vibranceUI/renderer/descriptors.h>
-<vibranceUI/renderer/device.h>
-<vibranceUI/renderer/dispatch_bounds.h>
-<vibranceUI/renderer/font_atlas.h>
-<vibranceUI/renderer/font_file.h>
-<vibranceUI/renderer/frame.h>
-<vibranceUI/renderer/image.h>
-<vibranceUI/renderer/instance.h>
-<vibranceUI/renderer/media2d.h>
-<vibranceUI/renderer/present_mode.h>
 <vibranceUI/renderer/renderer.h>
-<vibranceUI/renderer/renderer2d.h>
-<vibranceUI/renderer/renderer2d_components.h>
-<vibranceUI/renderer/renderer3d.h>
-<vibranceUI/renderer/render_types.h>
-<vibranceUI/renderer/shader.h>
-<vibranceUI/renderer/swapchain.h>
-<vibranceUI/renderer/synchronisation.h>
-<vibranceUI/renderer/viewport_fade.h>
+
+<vibranceUI/renderer/common/content_size.h>
+<vibranceUI/renderer/common/deferred_media_loader.h>
+<vibranceUI/renderer/common/dispatch_bounds.h>
+<vibranceUI/renderer/common/font_atlas.h>
+<vibranceUI/renderer/common/font_file.h>
+<vibranceUI/renderer/common/media2d.h>
+<vibranceUI/renderer/common/present_mode.h>
+<vibranceUI/renderer/common/render_types.h>
+<vibranceUI/renderer/common/renderer2d_components.h>
+<vibranceUI/renderer/common/viewport_fade.h>
+
+<vibranceUI/renderer/vulkan/buffer.h>
+<vibranceUI/renderer/vulkan/command.h>
+<vibranceUI/renderer/vulkan/descriptors.h>
+<vibranceUI/renderer/vulkan/device.h>
+<vibranceUI/renderer/vulkan/frame.h>
+<vibranceUI/renderer/vulkan/image.h>
+<vibranceUI/renderer/vulkan/instance.h>
+<vibranceUI/renderer/vulkan/renderer2d.h>
+<vibranceUI/renderer/vulkan/renderer3d.h>
+<vibranceUI/renderer/vulkan/shader.h>
+<vibranceUI/renderer/vulkan/swapchain.h>
+<vibranceUI/renderer/vulkan/synchronisation.h>
+
 <vibranceUI/renderer/metal/capabilities.h>
 <vibranceUI/renderer/metal/resources.h>
 ```

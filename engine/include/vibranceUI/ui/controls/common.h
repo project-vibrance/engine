@@ -17,10 +17,10 @@
 #include <vector>
 #include <entt/entt.hpp>
 #include <glm/glm.hpp>
-#include <vibranceUI/renderer/font_atlas.h>
-#include <vibranceUI/renderer/media2d.h>
-#include <vibranceUI/renderer/present_mode.h>
-#include <vibranceUI/renderer/renderer2d_components.h>
+#include <vibranceUI/renderer/common/font_atlas.h>
+#include <vibranceUI/renderer/common/media2d.h>
+#include <vibranceUI/renderer/common/present_mode.h>
+#include <vibranceUI/renderer/common/renderer2d_components.h>
 #include <vibranceUI/ui/builder.h>
 #include <vibranceUI/ui/content_sizing.h>
 #include <vibranceUI/ui/glass.h>

@@ -6,7 +6,7 @@
 #include <vibranceUI/export.h>
 #include <vibranceUI/ui/styles.h>
 #include <vibranceUI/ui/glass.h>
-#include <vibranceUI/renderer/renderer2d_components.h>
+#include <vibranceUI/renderer/common/renderer2d_components.h>
 
 #include <glm/vec2.hpp>
 

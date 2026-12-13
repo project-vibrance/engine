@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include <vibranceUI/engine.h>
-#include <vibranceUI/renderer/dispatch_bounds.h>
+#include <vibranceUI/renderer/common/dispatch_bounds.h>
 
 #include <algorithm>
 #include <cmath>

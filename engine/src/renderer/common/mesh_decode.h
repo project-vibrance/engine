@@ -4,7 +4,11 @@
 #pragma once
 #include <vibranceUI/factories/mesh_factory.h>
 #include <vibranceUI/core/logger.h>
-#include <vibranceUI/renderer/image.h>
+#if defined(__APPLE__)
+#include <vibranceUI/renderer/metal/resources.h>
+#else
+#include <vibranceUI/renderer/vulkan/image.h>
+#endif
 #include <fastgltf/glm_element_traits.hpp>
 #include <fastgltf/core.hpp>
 #include <fastgltf/tools.hpp>

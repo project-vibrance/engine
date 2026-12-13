@@ -1,7 +1,7 @@
 // Copyright 2026 59xa
 // SPDX-License-Identifier: Apache-2.0
 
-#include <vibranceUI/renderer/shader.h>
+#include <vibranceUI/renderer/vulkan/shader.h>
 #include <vibranceUI/core/logger.h>
 #include <vibranceUI/core/path_utf8.h>
 #include <vibranceUI/factories/mesh_factory.h>

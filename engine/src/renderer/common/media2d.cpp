@@ -2,12 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include <vibranceUI/core/path_utf8.h>
-#include <vibranceUI/renderer/media2d.h>
+#include <vibranceUI/renderer/common/media2d.h>
 #if defined(_WIN32)
 #include "decoded_media.h"
 #endif
 #if !defined(__APPLE__)
-#include <vibranceUI/renderer/descriptors.h>
+#include <vibranceUI/renderer/vulkan/descriptors.h>
 #include "media_prepared_upload.h"
 #endif
 #include <vibranceUI/core/file.h>

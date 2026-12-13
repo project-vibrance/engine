@@ -3,10 +3,10 @@
 
 #pragma once
 #include <vibranceUI/graphics/liquid_glass_profile.h>
-#include <vibranceUI/renderer/renderer2d_components.h>
-#include <vibranceUI/renderer/render_types.h>
-#include <vibranceUI/renderer/dispatch_bounds.h>
-#include <vibranceUI/renderer/content_size.h>
+#include <vibranceUI/renderer/common/renderer2d_components.h>
+#include <vibranceUI/renderer/common/render_types.h>
+#include <vibranceUI/renderer/common/dispatch_bounds.h>
+#include <vibranceUI/renderer/common/content_size.h>
 #include <vibranceUI/ui/layout_direction.h>
 #include <algorithm>
 #include <cmath>

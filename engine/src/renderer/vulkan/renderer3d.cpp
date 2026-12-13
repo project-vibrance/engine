@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #define GLM_FORCE_DEPTH_ZERO_TO_ONE
-#include <vibranceUI/renderer/renderer3d.h>
-#include <vibranceUI/renderer/buffer.h>
-#include <vibranceUI/renderer/image.h>
+#include <vibranceUI/renderer/vulkan/renderer3d.h>
+#include <vibranceUI/renderer/vulkan/buffer.h>
+#include <vibranceUI/renderer/vulkan/image.h>
 #include <vibranceUI/factories/mesh_factory.h>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtx/norm.hpp>

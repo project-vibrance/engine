@@ -5,7 +5,7 @@
 
 #include <vibranceUI/export.h>
 #include <vibranceUI/media/artwork.h>
-#include <vibranceUI/renderer/media2d.h>
+#include <vibranceUI/renderer/common/media2d.h>
 
 #include <cstdint>
 #include <filesystem>

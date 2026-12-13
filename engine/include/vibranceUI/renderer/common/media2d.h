@@ -16,8 +16,12 @@
 #include <stop_token>
 #include <string>
 #include <vector>
-#include <vibranceUI/renderer/image.h>
-#include <vibranceUI/renderer/renderer2d_components.h>
+#if defined(__APPLE__)
+#include <vibranceUI/renderer/metal/resources.h>
+#else
+#include <vibranceUI/renderer/vulkan/image.h>
+#endif
+#include <vibranceUI/renderer/common/renderer2d_components.h>
 
 struct Media2DLoadOptions
 {

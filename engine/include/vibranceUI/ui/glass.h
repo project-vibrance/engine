@@ -8,7 +8,7 @@
 #include <entt/entt.hpp>
 
 #include <vibranceUI/graphics/backdrop.h>
-#include <vibranceUI/renderer/renderer2d_components.h>
+#include <vibranceUI/renderer/common/renderer2d_components.h>
 #include <vibranceUI/ui/builder.h>
 
 

@@ -21,7 +21,7 @@
 #include <unordered_map>
 #include <vector>
 #include <glm/glm.hpp>
-#include <vibranceUI/renderer/renderer2d_components.h>
+#include <vibranceUI/renderer/common/renderer2d_components.h>
 
 class StorageImage;
 class Renderer2DEmojiShaper;

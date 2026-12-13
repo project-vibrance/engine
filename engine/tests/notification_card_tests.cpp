@@ -3,7 +3,7 @@
 
 #include <vibranceUI/localisation/localisation.h>
 #include <vibranceUI/notifications/card.h>
-#include <vibranceUI/renderer/font_atlas.h>
+#include <vibranceUI/renderer/common/font_atlas.h>
 #include <vibranceUI/ui/builder.h>
 
 #include <cmath>
