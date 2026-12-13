@@ -655,6 +655,18 @@ inline bool ui_update_stretch_dynamics_drag(
     bool hasPoint,
     glm::vec2 point);
 
+inline void ui_start_stretch_button_paint_fade(Renderer2DScene& scene, entt::entity entity)
+{
+    auto& registry = scene.registry();
+    const auto* stretch = registry.try_get<StretchDynamicsComponent>(entity);
+    const auto* button = registry.try_get<ButtonInputComponent>(entity);
+    const auto* paint = registry.try_get<ShapeStyleComponent>(entity);
+    if (!stretch || !stretch->dragMoved || !stretch->options.enabled || !button || !button->enabled ||
+        !button->leftPressed || button->rightPressed || !paint) return;
+    if (const auto* options = registry.try_get<UiStretchButtonPaint>(entity))
+        registry.emplace_or_replace<UiButtonPaintFade>(entity, UiButtonPaintFade { paint->color0, paint->color1, options->fadeSeconds });
+}
+
 inline bool ui_release_stretch_dynamics(
     Renderer2DScene& scene,
     UiInputState& state,
@@ -702,6 +714,8 @@ inline bool ui_release_stretch_dynamics(
         hasPoint ? point : dynamics->pressPoint + dynamics->displacement,
         *dynamics);
     const bool inwardReleaseArmed = event.inwardReleaseArmed;
+    if (state.pressedInputEntity == entity)
+        ui_start_stretch_button_paint_fade(scene, entity);
     const bool consumeClick = dynamics->options.consumeClickAfterDrag && dynamics->dragMoved;
     const auto onRelease = dynamics->options.onRelease;
     const auto onInwardRelease = dynamics->options.onInwardRelease;
@@ -764,7 +778,16 @@ inline bool ui_update_stretch_dynamics_drag(
     dynamics->displacement = point - dynamics->pressPoint;
     const StretchDynamicsOptions& options = dynamics->options;
     const float deadZone = std::max(options.dragDeadZone, 0.0f);
-    dynamics->dragMoved = dynamics->dragMoved || glm::dot(dynamics->displacement, dynamics->displacement) > deadZone * deadZone;
+    if (!dynamics->dragMoved && glm::dot(dynamics->displacement, dynamics->displacement) > deadZone * deadZone)
+    {
+        dynamics->dragMoved = true;
+        if (auto* button = registry.try_get<ButtonInputComponent>(state.pressedInputEntity);
+            button && button->leftPressed)
+        {
+            button->leftPressDragged = true;
+            ui_update_button_visual(scene, state.pressedInputEntity);
+        }
+    }
     const auto updateDirectionAwareSide = [&options, dynamics](
         std::size_t axis,
         uint32_t axisFlag,
@@ -1065,6 +1088,8 @@ inline void ui_handle_window_focus(Renderer2DScene& scene, UiInputState& state, 
     state.hasWindowFocusSample = true;
     state.windowFocused = focused;
     if (!lostFocus) return;
+    if (state.activeStretchDynamics != entt::null && state.pressedInputEntity != entt::null)
+        ui_cancel_pointer_interaction(scene, state);
     if (state.pointerInputCapture == state.activeTextSelection) state.pointerInputCapture = entt::null;
     state.activeTextSelection = entt::null;
     auto& registry = scene.registry();
@@ -1099,6 +1124,9 @@ inline void ui_handle_pointer_button(
         hit = input.hasPoint ? scene.entity_at(input.point) : entt::null;
 
     const entt::entity buttonOwner = ui_component_owner<ButtonInputComponent>(registry, hit);
+    if (input.action == UiInputAction::ePress && state.activeStretchDynamics != entt::null &&
+        state.pressedInputEntity != entt::null && state.pressedInputEntity != buttonOwner)
+        return;
     const entt::entity textOwner = ui_component_owner<TextInputComponent>(registry, hit);
     const entt::entity scrollOwner = ui_component_owner<ScrollInputComponent>(registry, hit);
     const entt::entity scrollBarOwner = ui_component_owner<ScrollBarInputComponent>(registry, hit);
@@ -1113,6 +1141,7 @@ inline void ui_handle_pointer_button(
     bool stretchConsumedRelease = false;
     uint32_t resizeEdges = ePanelResizeNone;
     entt::entity resizeOwner = entt::null;
+    const entt::entity releasedEntity = state.pressedInputEntity;
 
     if (input.button == PointerButton::eLeft &&
         input.action == UiInputAction::eRelease)
@@ -1201,6 +1230,7 @@ inline void ui_handle_pointer_button(
                 if (input.button == PointerButton::eLeft)
                 {
                     button->leftPressed = true;
+                    button->leftPressDragged = false;
                 }
                 else if (input.button == PointerButton::eRight)
                 {
@@ -1301,14 +1331,13 @@ inline void ui_handle_pointer_button(
         return;
     }
 
-    const entt::entity releasedEntity = state.pressedInputEntity;
-
     ButtonInputComponent* button = (releasedEntity != entt::null && registry.valid(releasedEntity)) ?
         registry.try_get<ButtonInputComponent>(releasedEntity) :
         nullptr;
     if (!button)
     {
-        state.pressedInputEntity = entt::null;
+        if (state.pressedInputEntity == releasedEntity)
+            state.pressedInputEntity = entt::null;
         if (input.button == PointerButton::eLeft &&
             state.activeScrollBar != entt::null &&
             registry.valid(state.activeScrollBar))
@@ -1368,6 +1397,7 @@ inline void ui_handle_pointer_button(
             return;
         }
         button->leftPressed = false;
+        button->leftPressDragged = false;
     }
     else if (input.button == PointerButton::eRight)
     {
@@ -1377,18 +1407,19 @@ inline void ui_handle_pointer_button(
         }
         button->rightPressed = false;
     }
-    if (!button->leftPressed && !button->rightPressed)
+    if (!button->leftPressed && !button->rightPressed && state.pressedInputEntity == releasedEntity)
     {
         state.pressedInputEntity = entt::null;
     }
 
     PointerInputEvent event { releasedEntity, input.point, input.button, input.platformButton, input.modifiers };
-    if (button->onRelease)
+    if (const auto onRelease = button->onRelease)
     {
-        button->onRelease(event);
+        onRelease(event);
     }
 
-    if (releasedEntity == buttonOwner && !stretchConsumedRelease)
+    button = registry.try_get<ButtonInputComponent>(releasedEntity);
+    if (button && button->enabled && releasedEntity == buttonOwner && !stretchConsumedRelease)
     {
         if (input.button == PointerButton::eRight && button->onRightClick)
         {
@@ -1450,7 +1481,10 @@ inline bool ui_recover_pointer_button_release(
     const auto onRelease = button->onRelease;
     if (lostLeftRelease)
     {
+        if (state.activeStretchDynamics == entity)
+            ui_start_stretch_button_paint_fade(scene, entity);
         button->leftPressed = false;
+        button->leftPressDragged = false;
         if (state.pointerInputCapture == entity)
         {
             state.pointerInputCapture = entt::null;
@@ -1842,6 +1876,14 @@ inline UiHoverResult ui_update_input_hover_from_hit(
             scrollBarOwner = entt::null;
             dropOwner = entt::null;
         }
+    }
+
+    if (state.activeStretchDynamics != entt::null)
+    {
+        if (const auto* captured = registry.try_get<ButtonInputComponent>(state.pressedInputEntity);
+            captured && captured->leftPressed &&
+            (buttonOwner != state.pressedInputEntity || captured->leftPressDragged))
+            buttonOwner = entt::null;
     }
 
     uint32_t resizeEdges = state.activeResizeEdges;

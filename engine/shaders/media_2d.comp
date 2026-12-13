@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #version 450
-#if defined(VIBRANCE_NVIDIA_MEDIA_SAMPLE_LOOPS)
+#if defined(VIBRANCE_NVIDIA_MEDIA_SAMPLE_LOOPS) || defined(VIBRANCE_DIRECTX12)
 #extension GL_EXT_control_flow_attributes : require
 #endif
 
@@ -453,11 +453,11 @@ vec4 sample_media_texture_cubic_level(vec2 uv, int lodLevel) {
     vec2 maximumUv = vec2(1.0) - minimumUv;
 
     vec4 result = vec4(0.0);
-#if defined(VIBRANCE_NVIDIA_MEDIA_SAMPLE_LOOPS)
+#if defined(VIBRANCE_NVIDIA_MEDIA_SAMPLE_LOOPS) || defined(VIBRANCE_DIRECTX12)
     [[dont_unroll]]
 #endif
     for (int y = 0; y < 3; ++y) {
-#if defined(VIBRANCE_NVIDIA_MEDIA_SAMPLE_LOOPS)
+#if defined(VIBRANCE_NVIDIA_MEDIA_SAMPLE_LOOPS) || defined(VIBRANCE_DIRECTX12)
         [[dont_unroll]]
 #endif
         for (int x = 0; x < 3; ++x) {
@@ -582,7 +582,11 @@ vec4 sample_media_blur_vertical(vec2 samplePoint) {
     int radius = clamp(int(round(pc.effect0.z)), 0, 32);
     int stepSize = max(1, radius / 6);
     float sigma = max(float(radius) * 0.5, 1.0);
+    #if defined(VIBRANCE_DIRECTX12)
+    ivec2 sourceSize = imageSize(colorBuffer);
+#else
     ivec2 sourceSize = imageSize(mediaBlurBuffer);
+#endif
     ivec2 centerPixel = ivec2(floor(samplePoint));
     bool premultiplied = media_premultiplied_alpha();
 
@@ -741,7 +745,7 @@ vec4 resolve_filtered_media(vec2 pixelCenter, float backgroundFactor) {
             vec2(-0.125,  0.375),
             vec2( 0.375,  0.125));
         float coverage = 0.0;
-#if defined(VIBRANCE_NVIDIA_MEDIA_SAMPLE_LOOPS)
+#if defined(VIBRANCE_NVIDIA_MEDIA_SAMPLE_LOOPS) || defined(VIBRANCE_DIRECTX12)
         [[dont_unroll]]
 #endif
         for (int index = 0; index < 4; ++index) {
@@ -769,7 +773,7 @@ vec4 resolve_filtered_media(vec2 pixelCenter, float backgroundFactor) {
     float alpha = 0.0;
     float weightSum = 0.0;
 
-#if defined(VIBRANCE_NVIDIA_MEDIA_SAMPLE_LOOPS)
+#if defined(VIBRANCE_NVIDIA_MEDIA_SAMPLE_LOOPS) || defined(VIBRANCE_DIRECTX12)
 
 
     const vec2 offsets[4] = vec2[4](vec2(-0.375, -0.125), vec2(0.125, -0.375),
@@ -789,7 +793,7 @@ vec4 resolve_filtered_media(vec2 pixelCenter, float backgroundFactor) {
 }
 
 vec4 resolve_transformed_media(vec2 pixelCenter, float backgroundFactor) {
-#if defined(VIBRANCE_NVIDIA_MEDIA_SAMPLE_LOOPS)
+#if defined(VIBRANCE_NVIDIA_MEDIA_SAMPLE_LOOPS) || defined(VIBRANCE_DIRECTX12)
     const vec2 offsets[4] = vec2[4](vec2(-0.375, -0.125), vec2(0.125, -0.375),
         vec2(-0.125, 0.375), vec2(0.375, 0.125));
     vec3 premultiplied = vec3(0.0);

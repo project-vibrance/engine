@@ -189,6 +189,8 @@ using VibranceCompositionUploadFn =
     VibranceCompositionHandle,
     std::uint32_t,
     const VibranceCompositionUploadInfo*);
+using VibranceCompositionSetSharedSourcesFn =
+    std::uint32_t(VIBRANCE_COMPOSITION_CALL*)(VibranceCompositionHandle, void* const*, std::uint32_t);
 using VibranceCompositionSetRegionsFn =
     std::uint32_t(VIBRANCE_COMPOSITION_CALL*)(
     VibranceCompositionHandle,
@@ -211,6 +213,8 @@ constexpr const char* VIBRANCE_COMPOSITION_PRESENT_SYMBOL =
     "vibrance_composition_present";
 constexpr const char* VIBRANCE_COMPOSITION_UPLOAD_SYMBOL =
     "vibrance_composition_upload";
+constexpr const char* VIBRANCE_COMPOSITION_SET_SHARED_SOURCES_SYMBOL =
+    "vibrance_composition_set_shared_sources";
 constexpr const char* VIBRANCE_COMPOSITION_SET_REGIONS_SYMBOL =
     "vibrance_composition_set_regions";
 

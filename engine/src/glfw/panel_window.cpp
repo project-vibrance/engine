@@ -2486,9 +2486,6 @@ Engine* GlfwPanelWindowHost::build_engine_for_window()
         return nullptr;
     }
 
-    uint32_t glfwExtensionCount = 0;
-    const char** glfwExtensions = glfw_required_instance_extensions(glfwExtensionCount);
-
     EngineCreateInfo engineCreateInfo = {};
     engineCreateInfo.applicationName = hostOptions.title.c_str();
     engineCreateInfo.framebufferWidth = static_cast<uint32_t>(framebufferWidth);
@@ -2499,17 +2496,20 @@ Engine* GlfwPanelWindowHost::build_engine_for_window()
     engineCreateInfo.renderBackend = hostOptions.renderBackend;
     engineCreateInfo.presentationBackend = hostOptions.presentationBackend;
     engineCreateInfo.targetFrameRate = hostOptions.targetFrameRate;
-    engineCreateInfo.instanceExtensionCount = glfwExtensionCount;
-    engineCreateInfo.instanceExtensions = glfwExtensions;
     engineCreateInfo.surfaceUserData = hostedWindow;
     engineCreateInfo.nativeWindowHandle = glfw_native_window_handle(hostedWindow);
     engineCreateInfo.createSurface = vibrance_glfw_create_surface;
     engineCreateInfo.transparentFramebuffer = hostOptions.transparentFramebuffer;
     engineCreateInfo.enableAudio = hostOptions.enableAudio;
+    const bool configureVulkan = engineCreateInfo.renderBackend == RenderBackend::eVulkan;
+    if (configureVulkan)
+        engineCreateInfo.instanceExtensions = glfw_required_instance_extensions(engineCreateInfo.instanceExtensionCount);
     if (hostOptions.configureEngine)
     {
         hostOptions.configureEngine(engineCreateInfo);
     }
+    if (!configureVulkan && engineCreateInfo.renderBackend == RenderBackend::eVulkan && !engineCreateInfo.instanceExtensions)
+        engineCreateInfo.instanceExtensions = glfw_required_instance_extensions(engineCreateInfo.instanceExtensionCount);
     return new Engine(engineCreateInfo);
 }
 

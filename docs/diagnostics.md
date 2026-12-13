@@ -45,6 +45,11 @@ credentials and unrelated personal data out of application log messages.
 
 ## Renderer checks
 
+On Windows, set `VIBRANCE_D3D12_DEBUG=1` before launch to use the Direct3D 12
+debug layer when Windows Graphics Tools is installed. The engine log identifies
+the selected renderer and whether Windows Composition uses shared GPU textures
+or readback.
+
 Build with `VIBRANCE_ENABLE_VULKAN_VALIDATION=ON` when diagnosing Vulkan correctness.
 `VIBRANCE_ENABLE_VULKAN_RENDERER_LOGGING=ON` enables detailed renderer records.
 Disable both when measuring normal performance.

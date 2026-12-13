@@ -20,6 +20,7 @@ for multiple architectures.
 | HarfBuzz | `HARFBUZZ_PATH` or a system package on Linux and other non-macOS Unix targets | Text shaping |
 | FreeType | `FREETYPE_PATH` or system discovery | Font rasterisation |
 | Vulkan SDK | `VULKAN_SDK_PATH`, SDK environment or system packages | Vulkan headers, loader and `glslc` |
+| DirectX shader tools | `VIBRANCE_DXC` and `VIBRANCE_SPIRV_CROSS`, or the Vulkan SDK `Bin` directory | Host tools that build the Windows DXIL shaders |
 | Vulkan Memory Allocator | `VMA_PATH` or system discovery | Vulkan resource allocation |
 | Metal-cpp | `METAL_CPP_PATH` or `~/dev/metal-cpp` | Metal builds, with Metal 3 headers |
 | MediaRemote adapter | `MEDIAREMOTE_ADAPTER_ROOT` | macOS media-session companion |

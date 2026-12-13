@@ -976,7 +976,6 @@ public:
         sharedMutexes_.clear();
         sharedTextures_.clear();
         backBuffers_.clear();
-        backBufferInitialised_.clear();
         backBufferContentRects_.clear();
         presentDamage_.reset();
         swapchain3_ = nullptr;
@@ -1124,7 +1123,6 @@ public:
             std::swap(swapchain_, replacement.swapchain_);
             std::swap(swapchain3_, replacement.swapchain3_);
             std::swap(backBuffers_, replacement.backBuffers_);
-            std::swap(backBufferInitialised_, replacement.backBufferInitialised_);
             std::swap(backBufferContentRects_, replacement.backBufferContentRects_);
             std::swap(sharedTextures_, replacement.sharedTextures_);
             std::swap(sharedMutexes_, replacement.sharedMutexes_);
@@ -1190,6 +1188,25 @@ public:
             return false;
         return SUCCEEDED(sharedMutexes_[index]->ReleaseSync(
             VIBRANCE_COMPOSITION_VULKAN_ACQUIRE_KEY));
+    }
+
+    bool set_shared_sources(void* const* handles, std::uint32_t count)
+    {
+        if (!cpuUpload_ || !handles || count != sharedTextures_.size() || !device_) return false;
+        std::vector<winrt::com_ptr<ID3D11Texture2D>> sources(count);
+        for (std::uint32_t index = 0u; index < count; ++index)
+        {
+            if (!handles[index] || queryPending_[index] ||
+                FAILED(device_->OpenSharedResource1(handles[index], __uuidof(ID3D11Texture2D),
+                    sources[index].put_void()))) return false;
+            D3D11_TEXTURE2D_DESC description {};
+            sources[index]->GetDesc(&description);
+            if (description.Width != width_ || description.Height != height_ ||
+                description.Format != DXGI_FORMAT_B8G8R8A8_UNORM || description.SampleDesc.Count != 1u ||
+                description.MipLevels != 1u || description.ArraySize != 1u) return false;
+        }
+        sharedTextures_.swap(sources);
+        return true;
     }
 
     bool upload(
@@ -1306,7 +1323,6 @@ public:
         const std::uint32_t backBufferIndex =
             swapchain3_->GetCurrentBackBufferIndex();
         if (backBufferIndex >= backBuffers_.size() ||
-            backBufferIndex >= backBufferInitialised_.size() ||
             backBufferIndex >= backBufferContentRects_.size() ||
             backBufferIndex >= VIBRANCE_COMPOSITION_MAX_BUFFERS)
         {
@@ -1376,41 +1392,40 @@ public:
         };
 
         RECT opticalDamageRect {};
-        for (const auto& binding : liquidRegionBindings_)
-        {
-            if (!binding.view || !binding.view->active) continue;
+        const auto include_optical_damage = [&](const VibranceCompositionRegion& region) {
+            if (region.material != 2u || region.liquidBackend != 2u ||
+                region.width <= 0.0f || region.height <= 0.0f) return;
 
-
-
-
-
-
-            const auto& lens = *binding.view;
-            const float reach = std::max({ lens.blurRadius * 5.0f,
-                lens.refractionStrength + lens.dispersionStrength + 2.0f,
-                4.0f });
-            const auto margin = static_cast<std::int64_t>(std::ceil(reach));
-            const auto horizontalMargin = margin +
-                static_cast<std::int64_t>(lens.markerInsetX);
-            RECT opticalDamage {
-                static_cast<LONG>(std::max<std::int64_t>(0, lens.x - horizontalMargin)),
-                static_cast<LONG>(std::max<std::int64_t>(0, lens.y - margin)),
-                static_cast<LONG>(std::min<std::int64_t>(width_,
-                    static_cast<std::int64_t>(lens.x) + lens.width + horizontalMargin)),
-                static_cast<LONG>(std::min<std::int64_t>(height_,
-                    static_cast<std::int64_t>(lens.y) + lens.height + margin))
+            const float margin = std::ceil(std::max({ liquid_blur(region) * 5.0f,
+                liquid_refraction(region) + liquid_dispersion(region) + 2.0f, 4.0f }));
+            const float horizontalMargin = margin + liquid_marker_padding(region);
+            const float top = region.y + std::clamp(region.verticalStart, 0.0f, 0.98f) * region.height;
+            const auto clip = [](float coordinate, std::uint32_t extent) {
+                return static_cast<LONG>(std::clamp(coordinate, 0.0f, static_cast<float>(extent)));
             };
-            opticalDamageRect = union_rect(opticalDamageRect, opticalDamage);
+            opticalDamageRect = union_rect(opticalDamageRect, {
+                clip(std::floor(region.x - horizontalMargin), width_),
+                clip(std::floor(top - margin), height_),
+                clip(std::ceil(region.x + region.width + horizontalMargin), width_),
+                clip(std::ceil(region.y + region.height + margin), height_)
+            });
+        };
+        if (pendingRegionsValid_)
+        {
+            if (!liquid_extension_disabled())
+                for (const auto& region : pendingRegions_) include_optical_damage(region);
+        }
+        else
+        {
+            for (const auto& visual : regionVisuals_)
+                if (visual.shaderOnly) include_optical_damage(visual.descriptor);
         }
 
         const auto trackedDamage = presentDamage_.prepare(backBufferIndex, width_, height_,
             {damageRect.left, damageRect.top, damageRect.right, damageRect.bottom},
             {opticalDamageRect.left, opticalDamageRect.top,
                 opticalDamageRect.right, opticalDamageRect.bottom});
-        RECT copyRect {trackedDamage.copy.left, trackedDamage.copy.top,
-            trackedDamage.copy.right, trackedDamage.copy.bottom};
-        const RECT presentRect {trackedDamage.present.left, trackedDamage.present.top,
-            trackedDamage.present.right, trackedDamage.present.bottom};
+        const RECT copyRect {trackedDamage.left, trackedDamage.top, trackedDamage.right, trackedDamage.bottom};
         if (!cpuUpload_ &&
             (index >= sharedMutexes_.size() || !sharedMutexes_[index]))
         {
@@ -1436,20 +1451,14 @@ public:
             }
         }
 
-        if (!backBufferInitialised_[backBufferIndex])
+        if (copyRect.left == 0 && copyRect.top == 0 &&
+            copyRect.right == static_cast<LONG>(width_) && copyRect.bottom == static_cast<LONG>(height_))
         {
-            copyRect = {
-                0,
-                0,
-                static_cast<LONG>(width_),
-                static_cast<LONG>(height_)
-            };
             context_->CopyResource(
                 backBuffers_[backBufferIndex].get(),
                 sharedTextures_[index].get());
-            backBufferInitialised_[backBufferIndex] = true;
         }
-        else if (has_area(copyRect))
+        else
         {
             D3D11_BOX sourceBox {};
             sourceBox.left = static_cast<UINT>(copyRect.left);
@@ -1468,9 +1477,7 @@ public:
                 0u,
                 &sourceBox);
         }
-        if (has_area(copyRect))
-            copyDiagnostics_.copied(static_cast<std::uint64_t>(copyRect.right - copyRect.left) *
-                (copyRect.bottom - copyRect.top) * 4u);
+        copyDiagnostics_.copied(trackedDamage.pixels() * 4u);
         backBufferContentRects_[backBufferIndex] = contentRect;
         context_->End(queries_[index].get());
         queryPending_[index] = true;
@@ -1487,25 +1494,21 @@ public:
             }
         }
         pendingPresentBackBuffer_ = backBufferIndex;
-        pendingPresentDamage_ = union_rect(copyRect, presentRect);
+        pendingPresentDamage_ = copyRect;
         return VIBRANCE_COMPOSITION_PRESENTED;
     }
 
-    bool set_regions(
-        const VibranceCompositionRegion* regions,
-        std::uint32_t count, bool commit = true)
+    bool set_regions(const VibranceCompositionRegion* regions, std::uint32_t count)
     {
-        if (!regions_ || !compositor_)
-        {
-            return false;
-        }
-        if (pendingSurface_)
-        {
-            pendingRegions_.clear();
-            if (count) pendingRegions_.assign(regions, regions + count);
-            pendingRegionsValid_ = true;
-            return true;
-        }
+        if (!regions_ || !compositor_) return false;
+        if (count) pendingRegions_.assign(regions, regions + count);
+        else pendingRegions_.clear();
+        pendingRegionsValid_ = true;
+        return true;
+    }
+
+    bool apply_regions(const VibranceCompositionRegion* regions, std::uint32_t count)
+    {
         std::vector<std::uint32_t> shaderSlots(count,
             vibrance::win32::liquidDwmRegionSlots);
         std::unordered_set<std::uint64_t> nativeIdentities;
@@ -1635,7 +1638,7 @@ public:
                         update_region_geometry(regionVisuals_[index], regions[index]);
                     }
                 }
-                return !commit || commit_composition_changes();
+                return true;
             }
 
             regions_.Children().RemoveAll();
@@ -1675,7 +1678,7 @@ public:
                     continue;
                 }
             }
-            return !commit || commit_composition_changes();
+            return true;
         }
         catch (const winrt::hresult_error& error)
         {
@@ -1715,26 +1718,33 @@ private:
         frameLatencyReady_ = false;
         if (SUCCEEDED(result))
         {
-            if (pendingSurface_)
+            const bool activateSurface = bool(pendingSurface_);
+            if (activateSurface || pendingRegionsValid_)
             {
                 try
                 {
-                    auto surface = std::move(pendingSurface_);
-                    root_.Size({ static_cast<float>(width_), static_cast<float>(height_) });
-                    regions_.Size(root_.Size());
-                    content_.Size(root_.Size());
-                    content_.Brush().as<composition::CompositionSurfaceBrush>().Surface(surface);
-                    if (pendingRegionsValid_ && !set_regions(pendingRegions_.data(),
-                            static_cast<std::uint32_t>(pendingRegions_.size()), false))
+                    if (activateSurface)
+                    {
+                        root_.Size({ static_cast<float>(width_), static_cast<float>(height_) });
+                        regions_.Size(root_.Size());
+                        content_.Size(root_.Size());
+                        content_.Brush().as<composition::CompositionSurfaceBrush>().Surface(pendingSurface_);
+                    }
+                    if (pendingRegionsValid_ && !apply_regions(pendingRegions_.data(),
+                            static_cast<std::uint32_t>(pendingRegions_.size())))
                         return VIBRANCE_COMPOSITION_PRESENT_FAILED;
                     if (!commit_composition_changes()) return VIBRANCE_COMPOSITION_PRESENT_FAILED;
-                    visibleSwapchain_ = swapchain_;
+                    if (activateSurface)
+                    {
+                        visibleSwapchain_ = swapchain_;
+                        pendingSurface_ = nullptr;
+                    }
                     pendingRegions_.clear();
                     pendingRegionsValid_ = false;
                 }
                 catch (const winrt::hresult_error& error)
                 {
-                    set_last_error("activate resized composition surface", error);
+                    set_last_error("publish composition frame", error);
                     return VIBRANCE_COMPOSITION_PRESENT_FAILED;
                 }
             }
@@ -2709,7 +2719,6 @@ private:
             return false;
         }
         backBuffers_.resize(swapchainDescription.BufferCount);
-        backBufferInitialised_.assign(swapchainDescription.BufferCount, false);
         backBufferContentRects_.assign(swapchainDescription.BufferCount, RECT {});
         presentDamage_.reset();
         for (std::uint32_t index = 0u;
@@ -3575,7 +3584,6 @@ private:
     winrt::com_ptr<IDXGISwapChain1> visibleSwapchain_;
     winrt::com_ptr<IDXGISwapChain3> swapchain3_;
     std::vector<winrt::com_ptr<ID3D11Texture2D>> backBuffers_;
-    std::vector<bool> backBufferInitialised_;
     std::vector<RECT> backBufferContentRects_;
     vibrance::win32::CompositionPresentDamageHistory presentDamage_;
     vibrance::win32::CompositionCopyDiagnostics copyDiagnostics_;
@@ -3651,6 +3659,19 @@ vibrance_composition_create(
     catch (...)
     {
         return nullptr;
+    }
+}
+
+extern "C" __declspec(dllexport) std::uint32_t __cdecl
+vibrance_composition_set_shared_sources(VibranceCompositionHandle handle, void* const* handles, std::uint32_t count)
+{
+    try
+    {
+        return handle && static_cast<CompositionBridge*>(handle)->set_shared_sources(handles, count) ? 1u : 0u;
+    }
+    catch (...)
+    {
+        return 0u;
     }
 }
 

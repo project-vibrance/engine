@@ -18,6 +18,8 @@
 #include <vibranceUI/audio/audio.h>
 #include <vibranceUI/localisation/localisation.h>
 
+namespace vibrance::renderer { class RendererBackend; }
+
 struct EngineCreateInfo
 {
     const char* applicationName = "vibranceUI";
@@ -28,7 +30,7 @@ struct EngineCreateInfo
 
     uint32_t msaaSamples = 4;
     RendererPresentMode presentMode = RendererPresentMode::eAuto;
-    RenderBackend renderBackend = default_render_backend();
+    RenderBackend renderBackend = configured_render_backend();
     PresentationBackend presentationBackend = PresentationBackend::eNative;
 
     uint32_t targetFrameRate = 0;
@@ -191,6 +193,10 @@ class VIBRANCE_ENGINE_API Engine
     const Renderer2DFontAtlas& renderer2d_font_atlas() const;
 
     private:
+#if defined(__APPLE__)
     struct Impl;
     std::unique_ptr<Impl> impl;
+#else
+    std::unique_ptr<vibrance::renderer::RendererBackend> impl;
+#endif
 };

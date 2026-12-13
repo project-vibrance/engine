@@ -3,7 +3,7 @@
 
 #version 450
 #extension GL_GOOGLE_include_directive : require
-#if defined(VIBRANCE_VULKAN_SAMPLE_LOOPS)
+#if defined(VIBRANCE_VULKAN_SAMPLE_LOOPS) || defined(VIBRANCE_DIRECTX12)
 #extension GL_EXT_control_flow_attributes : require
 #endif
 #include "../include/vibranceUI/graphics/liquid_glass_refraction.h"
@@ -669,6 +669,33 @@ bool constant_solid_interior(vec2 pixelCenter) {
     return true;
 }
 
+#if defined(VIBRANCE_DIRECTX12)
+vec4 resolve_shape(vec2 pixelCenter, bool transformed, bool foregroundBlur) {
+    bool blurred = !transformed && foregroundBlur;
+    bool centreOnly = !blurred && constant_solid_interior(pixelCenter);
+    float radius = clamp(pc.effect0.z, 0.0, 40.0);
+    const vec2 edgeOffsets[4] = vec2[4](vec2(-0.375, -0.125), vec2(0.125, -0.375),
+        vec2(-0.125, 0.375), vec2(0.375, 0.125));
+    const vec2 blurOffsets[13] = vec2[13](vec2(0.0),
+        vec2(0.36, 0.0), vec2(-0.36, 0.0), vec2(0.0, 0.36), vec2(0.0, -0.36),
+        vec2(0.62, 0.62), vec2(-0.62, 0.62), vec2(0.62, -0.62), vec2(-0.62, -0.62),
+        vec2(0.9, 0.0), vec2(-0.9, 0.0), vec2(0.0, 0.9), vec2(0.0, -0.9));
+    const float blurWeights[13] = float[13](0.18, 0.10, 0.10, 0.10, 0.10,
+        0.07, 0.07, 0.07, 0.07, 0.035, 0.035, 0.035, 0.035);
+
+    vec3 premultiplied = vec3(0.0);
+    float alpha = 0.0;
+    float weightSum = 0.0;
+    int samples = blurred ? 13 : centreOnly ? 1 : 4;
+    [[dont_unroll]] for (int index = 0; index < samples; ++index) {
+        vec2 offset = blurred ? blurOffsets[index] * radius :
+            centreOnly ? vec2(0.0) : edgeOffsets[index];
+        float weight = blurred ? blurWeights[index] : centreOnly ? 1.0 : 0.25;
+        accumulate_shape_sample(pixelCenter + offset, weight, premultiplied, alpha, weightSum);
+    }
+    return resolve_accumulated_shape(premultiplied, alpha, weightSum);
+}
+#else
 vec4 resolve_filtered_shape(vec2 pixelCenter) {
     if (constant_solid_interior(pixelCenter)) {
         return shade_shape_sample(pixelCenter);
@@ -745,6 +772,7 @@ vec4 resolve_blurred_shape(vec2 pixelCenter) {
 
     return resolve_accumulated_shape(premultiplied, alpha, weightSum);
 }
+#endif
 
 void main() {
 
@@ -774,9 +802,13 @@ void main() {
     }
 
     bool foregroundBlur = (pc.data.y & STYLE_BLUR) != 0u && pc.effect0.z > 0.5;
+#if defined(VIBRANCE_DIRECTX12)
+    vec4 src = resolve_shape(p, transformed, foregroundBlur);
+#else
     vec4 src = transformed
         ? resolve_transformed_shape(p)
         : (foregroundBlur ? resolve_blurred_shape(p) : resolve_filtered_shape(p));
+#endif
     if (src.a <= 0.001) {
         return;
     }

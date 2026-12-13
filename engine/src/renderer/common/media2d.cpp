@@ -3,6 +3,9 @@
 
 #include <vibranceUI/core/path_utf8.h>
 #include <vibranceUI/renderer/media2d.h>
+#if defined(_WIN32)
+#include "decoded_media.h"
+#endif
 #if !defined(__APPLE__)
 #include <vibranceUI/renderer/descriptors.h>
 #include "media_prepared_upload.h"
@@ -3204,6 +3207,23 @@ PreparedMedia2D prepare_media_2d(const std::filesystem::path& path,
         return {};
     }
 }
+
+#if defined(_WIN32)
+Media2DHandle vibrance::renderer::prepared_media_handle(const PreparedMedia2D& prepared)
+{
+    const auto* data = Media2DPreparedAccess::get(prepared);
+    return data ? data->metadata.handle() : Media2DHandle {};
+}
+
+vibrance::renderer::DecodedMediaFrameView vibrance::renderer::prepared_media_frame(
+    const PreparedMedia2D& prepared, uint32_t index)
+{
+    const auto* data = Media2DPreparedAccess::get(prepared);
+    if (!data || index >= data->animation.frames.size()) return {};
+    const auto& frame = data->animation.frames[index];
+    return { frame.width, frame.height, frame.rgba };
+}
+#endif
 
 #if !defined(__APPLE__)
 #include "media_prepared_upload.inc"

@@ -37,6 +37,7 @@ std::size_t occurrences(const std::string& text, const std::string& needle)
 int main(int argc, char** argv)
 {
     if (argc < 2 || argc > 3) return 2;
+    const bool directx12 = argc == 3 && std::string_view(argv[2]) == "--directx12";
     const auto directory = std::filesystem::absolute(argv[1]);
     std::filesystem::create_directories(directory);
     LoggerOutputOptions logging;
@@ -47,9 +48,10 @@ int main(int argc, char** argv)
     try
     {
         GlfwPanelWindowHostOptions options;
+        options.renderBackend = directx12 ? default_render_backend() : RenderBackend::eVulkan;
         options.width = options.height = 80;
         options.enableAudio = false;
-        options.msaaSamples = 1u;
+        options.msaaSamples = directx12 ? 4u : 1u;
         options.transparentFramebuffer = false;
         options.focusOnShow = options.showInTaskbar = options.showInAltTab = false;
         options.configureEngine = [](EngineCreateInfo& info) {
@@ -63,7 +65,14 @@ int main(int argc, char** argv)
             return panel;
         };
         GlfwPanelWindowHost host(options);
-        if (!host.open()) return 77;
+        if (!host.open())
+        {
+            if (!directx12) return 77;
+            throw std::runtime_error("The default Windows renderer must initialise its presentation and compute pipelines");
+        }
+        if (directx12)
+            expect(host.engine()->render_backend() == RenderBackend::eDirectX12,
+                "Windows must select DirectX 12 by default");
         expect(host.engine() && host.engine()->ready(), "The 2D renderer must become ready before any model is requested");
         const auto draw = [&] {
 
@@ -86,7 +95,15 @@ int main(int argc, char** argv)
             startupLog.find("pipeline creation: model_3d.") == startupLog.npos,
             "A pure 2D window must not invoke the 3D shader compiler during startup");
 
-        if (argc == 3)
+        if (directx12)
+        {
+            expect(startupLog.find("BEGIN DirectX 12 model pipeline") == startupLog.npos &&
+                startupLog.find("BEGIN DirectX 12 pipeline hosted_3d_composite.comp") == startupLog.npos &&
+                startupLog.find("BEGIN DirectX 12 pipeline media_2d.comp") == startupLog.npos,
+                "An ordinary DirectX 12 window must defer its model and media pipelines");
+        }
+
+        if (argc == 3 && !directx12)
         {
 
 
@@ -115,14 +132,30 @@ int main(int argc, char** argv)
         for (unsigned frame = 0u; frame < 3u; ++frame) draw();
         const auto again = host.engine()->load_model_3d(directory / "triangle.gltf");
         expect(again.id == model.id, "Repeated model requests must retain the existing asset cache");
+        expect(host.engine()->ready(), "The renderer must remain ready after drawing a hosted model");
         const auto modelLog = log_text(logger);
-        for (const auto* name : { "rasterise_small", "hosted_3d_composite", "model_3d" })
-            expect(occurrences(modelLog, std::string("pipeline creation: ") + name + ".") == 1u,
-                "Deferred 3D pipelines must compile once, including after repeated model loads");
+        if (!directx12)
+        {
+            for (const auto* name : { "rasterise_small", "hosted_3d_composite", "model_3d" })
+                expect(occurrences(modelLog, std::string("pipeline creation: ") + name + ".") == 1u,
+                    "Deferred 3D pipelines must compile once, including after repeated model loads");
+        }
         host.close();
+        if (directx12)
+        {
+            expect(host.open(), "The DirectX 12 window must reopen after releasing its previous renderer");
+            draw();
+            expect(host.engine()->ready(), "The reopened window must draw using the shared pipelines");
+            host.close();
+            const auto reopenedLog = log_text(logger);
+            expect(occurrences(reopenedLog, "BEGIN DirectX 12 pipeline shape_2d.comp") == 1u &&
+                occurrences(reopenedLog, "BEGIN DirectX 12 model pipeline") == 1u,
+                "DirectX 12 windows on the same adapter must share compiled pipelines");
+        }
         terminate_glfw();
         const auto completedLog = log_text(logger);
-        expect(completedLog.find("Validation Error") == completedLog.npos &&
+        expect(completedLog.find("D3D12 debug layer:") == completedLog.npos &&
+            completedLog.find("Validation Error") == completedLog.npos &&
             completedLog.find("VUID-") == completedLog.npos,
             "Renderer startup, model upload, drawing and teardown must not produce validation errors");
         return 0;

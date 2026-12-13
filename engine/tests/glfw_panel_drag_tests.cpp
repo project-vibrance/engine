@@ -102,6 +102,70 @@ bool same_colour(COLORREF actual, COLORREF expected)
         std::abs(int(GetBValue(actual)) - int(GetBValue(expected))) <= 4;
 }
 
+int foreground_blur(RenderBackend backend)
+{
+    GlfwWindowHostOptions options;
+    options.title = "Vibrance foreground blur test";
+    options.size = { 300, 240 };
+    options.position = glm::ivec2(80, 80);
+    options.decorated = false;
+    options.alwaysOnTop = true;
+    options.enableAudio = false;
+    options.msaaSamples = 1;
+    options.renderBackend = backend;
+    GlfwWindowHost host(options);
+    if (!host.open()) return 77;
+    auto& engine = *host.engine();
+    auto& scene = engine.renderer2d_scene();
+    UiBuilder ui(scene);
+    const HWND window = static_cast<HWND>(glfw_native_window_handle(host.window()));
+    const auto wait_for_colour = [&](POINT point, auto matches) {
+        for (unsigned frame = 0; frame < 90; ++frame)
+        {
+            poll_glfw_events();
+            engine.draw();
+            if (matches(window_colour(window, point))) return true;
+            Sleep(10);
+        }
+        return false;
+    };
+
+    const auto background = scene.create_shape({ 0, 0 }, { 300, 240 }, make_solid_style("#000000"));
+    auto blur = make_solid_style("#00000000");
+    blur.set_backdrop_blur(12.0f, 1u, 1.0f);
+    const auto seed = scene.create_shape({ 16, 16 }, { 268, 208 }, blur);
+    const auto ready = scene.create_shape({ 8, 8 }, { 12, 12 }, make_solid_style("#00FF00"));
+    ui.set_layer(seed, 1, 0u);
+    ui.set_dynamic_cache(seed);
+    ui.set_layer(ready, 2, 0u);
+    if (!wait_for_colour({ 12, 12 }, [](auto pixel) { return same_colour(pixel, RGB(0, 255, 0)); }))
+        return 77;
+    for (unsigned frame = 0; frame < 12; ++frame)
+    {
+        scene.mark_dirty(seed);
+        engine.draw();
+        Sleep(16);
+    }
+
+    scene.registry().get<ShapeStyleComponent>(background) = make_solid_style("#0080FF");
+    scene.registry().get<RenderLayer2DComponent>(seed).visible = false;
+    const auto group = scene.registry().create();
+    const auto content = scene.create_shape({ 100, 102 }, { 100, 36 }, make_solid_style("#FF0000"));
+    scene.registry().emplace<Parent2DComponent>(content, group);
+    ui.set_layer(content, 3, 0u);
+    ui.set_dynamic_cache(group);
+    scene.registry().emplace<ForegroundBlurGroup2DComponent>(group, 32.0f);
+    scene.mark_dirty();
+
+    require(wait_for_colour({ 150, 120 }, [](auto pixel) {
+        return pixel != CLR_INVALID && GetRValue(pixel) > 150;
+    }), "The foreground blur group must render");
+    const auto edge = window_colour(window, { 150, 70 });
+    require(edge != CLR_INVALID && GetBValue(edge) >= 253,
+        "Foreground blur must only sample scratch pixels written by its own pass");
+    return 0;
+}
+
 struct BoundsChanges
 {
     unsigned placements = 0;
@@ -221,6 +285,7 @@ int transparent_moves(bool composition, bool backdrop = false)
     std::string panelColour = "#E53266D9";
     std::string markerColour = "#FFFFFFFF";
     bool showBackdrop = false;
+    entt::entity movingMarker = entt::null;
     options.makeTemplateOptions = [&](Engine&) {
         GlfwPanelWindowTemplateOptions panel;
         panel.title.clear();
@@ -243,10 +308,10 @@ int transparent_moves(bool composition, bool backdrop = false)
         panel.buildContent = [&](GlfwPanelWindowTemplateContext& context) {
             const auto colour = context.windowSize.x >= 700 ? "#32E566FF" : "#E5BB32FF";
             const auto indicator = context.scene.create_shape({ 80, 100 }, { 40, 40 }, make_solid_style(colour));
-            const auto marker = context.scene.create_shape({ 200, 80 }, { 4, 120 }, make_solid_style(markerColour));
+            movingMarker = context.scene.create_shape({ 200, 80 }, { 4, 120 }, make_solid_style(markerColour));
             const auto horizontal = context.scene.create_shape({ 80, 240 }, { 140, 4 }, make_solid_style(markerColour));
             context.ui.set_layer(indicator, 10, 0);
-            context.ui.set_layer(marker, 10, 1);
+            context.ui.set_layer(movingMarker, 10, 1);
             context.ui.set_layer(horizontal, 10, 2);
         };
         panel.beforeDraw = [&](Engine&) { ++draws; };
@@ -362,6 +427,24 @@ int transparent_moves(bool composition, bool backdrop = false)
         "Live resizing must retain the requested presenter");
     if (backdrop)
     {
+        auto& scene = host.engine()->renderer2d_scene();
+        scene.activate_dynamic(movingMarker, 1.0f);
+        constexpr LONG step = 24;
+        for (LONG offset = step; offset <= 6 * step; offset += step)
+        {
+            scene.registry().get<Transform2DComponent>(movingMarker).position.x = 200.0f + static_cast<float>(offset);
+            scene.mark_dirty(movingMarker);
+            const auto settled = [&] {
+                return same_colour(window_colour(window, { 201 + offset, 110 }), fixedMarker) &&
+                    same_colour(window_colour(window, { 201 + offset - step, 110 }), baseline);
+            };
+            for (unsigned frame = 0; frame < 30u && !settled(); ++frame)
+            {
+                poll_glfw_events(); host.tick();
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            }
+            require(settled(), "Moving content over a native backdrop must redraw its new position and erase its old pixels");
+        }
         showBackdrop = false;
         host.panel()->set_template_options(options.makeTemplateOptions(*host.engine()));
         set_glfw_window_size(host.window(), 650, 330);
@@ -500,6 +583,8 @@ int main(int argc, char** argv)
         if (argc == 2 && std::string_view(argv[1]) == "--transparent") return transparent_moves(true);
         if (argc == 2 && std::string_view(argv[1]) == "--transparent-native") return transparent_moves(false);
         if (argc == 2 && std::string_view(argv[1]) == "--transparent-backdrop") return transparent_moves(true, true);
+        if (argc == 2 && std::string_view(argv[1]) == "--foreground-blur-directx12") return foreground_blur(RenderBackend::eDirectX12);
+        if (argc == 2 && std::string_view(argv[1]) == "--foreground-blur-vulkan") return foreground_blur(RenderBackend::eVulkan);
         return run();
     }
     catch (const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }

@@ -7,6 +7,7 @@
 #include <vibranceUI/ui/controls.h>
 #include <vibranceUI/ui/liquid_controls.h>
 #include "cursor_macos.h"
+#include "window_monitor.h"
 #if defined(__unix__) && !defined(__APPLE__)
 #include "../platform/unix/window_metadata.h"
 #endif
@@ -546,10 +547,6 @@ bool GlfwWindowHost::open()
         return false;
     }
 
-    uint32_t extensionCount = 0;
-    const char** extensions =
-        glfw_required_instance_extensions(extensionCount);
-
     EngineCreateInfo engineInfo = {};
     engineInfo.applicationName = hostOptions.title.c_str();
     engineInfo.framebufferWidth = static_cast<uint32_t>(
@@ -562,8 +559,6 @@ bool GlfwWindowHost::open()
     engineInfo.renderBackend = hostOptions.renderBackend;
     engineInfo.presentationBackend = requestedPresentationBackend;
     engineInfo.targetFrameRate = hostOptions.targetFrameRate;
-    engineInfo.instanceExtensionCount = extensionCount;
-    engineInfo.instanceExtensions = extensions;
     engineInfo.surfaceUserData = hostedWindow;
     engineInfo.nativeWindowHandle =
         glfw_native_window_handle(hostedWindow);
@@ -571,10 +566,15 @@ bool GlfwWindowHost::open()
     engineInfo.transparentFramebuffer =
         hostOptions.transparentFramebuffer;
     engineInfo.enableAudio = hostOptions.enableAudio;
+    const bool configureVulkan = engineInfo.renderBackend == RenderBackend::eVulkan;
+    if (configureVulkan)
+        engineInfo.instanceExtensions = glfw_required_instance_extensions(engineInfo.instanceExtensionCount);
     if (hostOptions.configureEngine)
     {
         hostOptions.configureEngine(engineInfo);
     }
+    if (!configureVulkan && engineInfo.renderBackend == RenderBackend::eVulkan && !engineInfo.instanceExtensions)
+        engineInfo.instanceExtensions = glfw_required_instance_extensions(engineInfo.instanceExtensionCount);
 
     try
     {
@@ -825,149 +825,48 @@ glm::ivec2 glfw_fitted_window_size(
     return glm::min(requestedSize, available);
 }
 
+const GlfwMonitorInfo* vibrance::detail::window_position_monitor(std::span<const GlfwMonitorInfo> monitors,
+    const GlfwWindowPositionOptions& options)
+{
+    if (monitors.empty()) return nullptr;
+    if (!options.monitorId.empty())
+    {
+        const auto match = std::ranges::find(monitors, options.monitorId, &GlfwMonitorInfo::id);
+        if (match != monitors.end()) return &*match;
+    }
+    if (options.referencePoint)
+    {
+        const auto distance = [&](const GlfwMonitorInfo& monitor) {
+            const auto maximum = monitor.position + glm::max(monitor.size, glm::ivec2(1)) - glm::ivec2(1);
+            const auto nearest = glm::clamp(*options.referencePoint, monitor.position, maximum);
+            const auto delta = glm::dvec2(*options.referencePoint) - glm::dvec2(nearest);
+            return glm::dot(delta, delta);
+        };
+        return &*std::ranges::min_element(monitors, {}, distance);
+    }
+    const auto primary = std::ranges::find(monitors, true, &GlfwMonitorInfo::primary);
+    return primary == monitors.end() ? &monitors.front() : &*primary;
+}
+
 std::optional<glm::ivec2> resolve_glfw_window_size(
     glm::ivec2 requestedSize,
     const GlfwWindowPositionOptions& options)
 {
-    const std::vector<GlfwMonitorInfo> monitors =
-        glfw_connected_monitors();
-    if (monitors.empty())
-    {
-        return std::nullopt;
-    }
-
-    const GlfwMonitorInfo* selected = nullptr;
-    if (!options.monitorId.empty())
-    {
-        const auto match = std::find_if(
-            monitors.begin(),
-            monitors.end(),
-            [&options](const GlfwMonitorInfo& monitor) {
-                return monitor.id == options.monitorId;
-            });
-        if (match != monitors.end())
-        {
-            selected = &*match;
-        }
-    }
-    if (!selected && options.referencePoint)
-    {
-        std::int64_t bestDistance =
-            std::numeric_limits<std::int64_t>::max();
-        for (const GlfwMonitorInfo& monitor : monitors)
-        {
-            const glm::ivec2 maximum =
-                monitor.position + monitor.size - glm::ivec2(1);
-            const glm::ivec2 nearest = glm::clamp(
-                *options.referencePoint,
-                monitor.position,
-                maximum);
-            const std::int64_t deltaX =
-                static_cast<std::int64_t>(options.referencePoint->x) -
-                nearest.x;
-            const std::int64_t deltaY =
-                static_cast<std::int64_t>(options.referencePoint->y) -
-                nearest.y;
-            const std::int64_t distance =
-                deltaX * deltaX + deltaY * deltaY;
-            if (distance < bestDistance)
-            {
-                bestDistance = distance;
-                selected = &monitor;
-            }
-        }
-    }
-    if (!selected)
-    {
-        const auto primary = std::find_if(
-            monitors.begin(),
-            monitors.end(),
-            [](const GlfwMonitorInfo& monitor) {
-                return monitor.primary;
-            });
-        selected = primary == monitors.end() ?
-            &monitors.front() :
-            &*primary;
-    }
-    return glfw_fitted_window_size(
-        selected->workSize,
-        requestedSize,
-        options.margins);
+    const auto monitors = glfw_connected_monitors();
+    const auto* selected = vibrance::detail::window_position_monitor(monitors, options);
+    if (!selected) return std::nullopt;
+    return glfw_fitted_window_size(selected->workSize, requestedSize, options.margins);
 }
 
 std::optional<glm::ivec2> resolve_glfw_window_position(
     glm::ivec2 windowSize,
     const GlfwWindowPositionOptions& options)
 {
-    const std::vector<GlfwMonitorInfo> monitors =
-        glfw_connected_monitors();
-    if (monitors.empty())
-    {
-        return std::nullopt;
-    }
-
-    const GlfwMonitorInfo* selected = nullptr;
-    if (!options.monitorId.empty())
-    {
-        const auto match = std::find_if(
-            monitors.begin(),
-            monitors.end(),
-            [&options](const GlfwMonitorInfo& monitor) {
-                return monitor.id == options.monitorId;
-            });
-        if (match != monitors.end())
-        {
-            selected = &*match;
-        }
-    }
-
-    if (!selected && options.referencePoint)
-    {
-        std::int64_t bestDistance =
-            std::numeric_limits<std::int64_t>::max();
-        for (const GlfwMonitorInfo& monitor : monitors)
-        {
-            const glm::ivec2 point = *options.referencePoint;
-            const glm::ivec2 maximum =
-                monitor.position + monitor.size - glm::ivec2(1);
-            const glm::ivec2 nearest = glm::clamp(
-                point,
-                monitor.position,
-                maximum);
-            const std::int64_t deltaX =
-                static_cast<std::int64_t>(point.x) - nearest.x;
-            const std::int64_t deltaY =
-                static_cast<std::int64_t>(point.y) - nearest.y;
-            const std::int64_t distance =
-                deltaX * deltaX + deltaY * deltaY;
-            if (distance < bestDistance)
-            {
-                bestDistance = distance;
-                selected = &monitor;
-            }
-        }
-    }
-
-    if (!selected)
-    {
-        const auto primary = std::find_if(
-            monitors.begin(),
-            monitors.end(),
-            [](const GlfwMonitorInfo& monitor) {
-                return monitor.primary;
-            });
-        selected = primary == monitors.end() ?
-            &monitors.front() :
-            &*primary;
-    }
-
-    return glfw_aligned_window_position(
-        selected->workPosition,
-        selected->workSize,
-        windowSize,
-        options.alignment,
-        options.margins,
-        options.offset);
+    const auto monitors = glfw_connected_monitors();
+    const auto* selected = vibrance::detail::window_position_monitor(monitors, options);
+    if (!selected) return std::nullopt;
+    return glfw_aligned_window_position(selected->workPosition, selected->workSize, windowSize,
+        options.alignment, options.margins, options.offset);
 }
 
 #if !defined(__APPLE__)
@@ -2086,6 +1985,7 @@ void glfw_update_ui_timed_controls(
 
     ui_update_text_input_carets(engine.renderer2d_scene(), inputState, currentTimeSeconds);
     ui_update_scrollbar_fade(engine.renderer2d_scene(), currentTimeSeconds);
+    ui_tick_button_paint_fades(engine.renderer2d_scene(), currentTimeSeconds);
     ui_update_switch_animations(engine.renderer2d_scene(), currentTimeSeconds);
     ui_update_slider_smoothing(engine.renderer2d_scene(), engine.renderer2d_font_atlas(), currentTimeSeconds);
     ui_update_stretch_dynamics_settling(

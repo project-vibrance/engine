@@ -196,6 +196,7 @@ struct ButtonInputComponent
     std::function<void(const PointerInputEvent&)> onClick;
     std::function<void(const PointerInputEvent&)> onRightClick;
     std::function<void(bool)> onHoverChanged;
+    bool leftPressDragged = false;
 };
 
 struct ButtonVisualComponent

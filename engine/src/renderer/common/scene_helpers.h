@@ -3104,7 +3104,7 @@ namespace
             });
     }
 
-    uint32_t render_op_phase(Renderer2DRenderOpType type)
+    uint32_t render_op_phase(Renderer2DRenderOpType type, const Renderer2DBatch* batch = nullptr)
     {
         switch (type)
         {
@@ -3113,18 +3113,21 @@ namespace
         case Renderer2DRenderOpType::eShadow:
             return 1u;
         case Renderer2DRenderOpType::eBlur:
-            return 2u;
+        {
+            constexpr auto paintedGlass = eRenderer2DStyleLiquidGlass | eRenderer2DStyleLiquidPaintedSurface;
+            return batch && (batch->flags & paintedGlass) == paintedGlass ? 4u : 2u;
+        }
         case Renderer2DRenderOpType::eShape:
             return 3u;
         case Renderer2DRenderOpType::eMedia:
-            return 4u;
-        case Renderer2DRenderOpType::eModel3D:
             return 5u;
-        case Renderer2DRenderOpType::eTextUnderlay:
+        case Renderer2DRenderOpType::eModel3D:
             return 6u;
+        case Renderer2DRenderOpType::eTextUnderlay:
+            return 7u;
         case Renderer2DRenderOpType::eText:
         default:
-            return 7u;
+            return 8u;
         }
     }
 
@@ -3267,8 +3270,8 @@ namespace
                 {
                     return false;
                 }
-                const uint32_t leftPhase = render_op_phase(a.type);
-                const uint32_t rightPhase = render_op_phase(b.type);
+                const uint32_t leftPhase = render_op_phase(a.type, a.batch);
+                const uint32_t rightPhase = render_op_phase(b.type, b.batch);
                 if (leftPhase != rightPhase)
                 {
                     return leftPhase < rightPhase;

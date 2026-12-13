@@ -3,6 +3,9 @@
 
 #version 450
 #extension GL_GOOGLE_include_directive : require
+#if defined(VIBRANCE_DIRECTX12)
+#extension GL_EXT_control_flow_attributes : require
+#endif
 #include "../include/vibranceUI/graphics/liquid_glass_refraction.h"
 
 const uint STYLE_GRADIENT = 1u << 0;
@@ -384,6 +387,14 @@ vec2 blur_axis(uint passIndex, bool perpendicular) {
 }
 
 vec4 blur_input_color(ivec2 pixel, bool readScratch) {
+    if ((pc.data.y & STYLE_BLUR_FOREGROUND_GROUP_SOURCE) != 0u) {
+        ivec2 start = ivec2(pc.rect.xy);
+        ivec2 end = ivec2(pc.rect.xy + pc.rect.zw);
+        if (pixel.y < start.y || pixel.y >= end.y ||
+            (!readScratch && (pixel.x < start.x || pixel.x >= end.x))) {
+            return vec4(0.0);
+        }
+    }
     return readScratch ? imageLoad(tempSurface, pixel) : source_color(pixel);
 }
 
@@ -538,6 +549,21 @@ void main() {
                 imageStore(sceneColorBuffer, pixel, vec4(mix(dst.rgb, src.rgb, coverage), dst.a));
                 return;
             }
+            if ((pc.data.z & BLUR_USE_STATIC_BACKDROP) != 0u &&
+                (pc.data.y & (STYLE_LIQUID_GLASS | STYLE_LIQUID_PAINTED_SURFACE)) ==
+                    (STYLE_LIQUID_GLASS | STYLE_LIQUID_PAINTED_SURFACE)) {
+                vec4 cached = imageLoad(uiStaticSurface, pixel);
+                vec4 combined = blend_over(cached, dst);
+                float combinedAlpha = mix(combined.a, src.a, coverage);
+                float alpha = cached.a < 1.0 ?
+                    clamp((combinedAlpha - cached.a) / (1.0 - cached.a), 0.0, 1.0) :
+                    mix(dst.a, 1.0, coverage);
+                vec3 premultiplied = mix(combined.rgb * combined.a, src.rgb * src.a, coverage) -
+                    cached.rgb * cached.a * (1.0 - alpha);
+                vec3 colour = alpha > 0.0001 ? clamp(premultiplied / alpha, 0.0, 1.0) : vec3(0.0);
+                imageStore(sceneColorBuffer, pixel, vec4(colour, alpha));
+                return;
+            }
             float alpha = mix(dst.a, src.a, coverage);
             vec3 premultiplied = mix(dst.rgb * dst.a, src.rgb * src.a, coverage);
             imageStore(sceneColorBuffer, pixel,
@@ -609,8 +635,17 @@ void main() {
         float rimWidth = glass_rim_width(shortSide);
         vec2 normal = vec2(0.0);
         if (glass_lens_band(distance, edge, pc.rect.z, pc.rect.w, 1.0) > 0.0 || distance > -5.0 * rimWidth) {
+#if defined(VIBRANCE_DIRECTX12)
+            const vec2 offsets[4] = vec2[4](vec2(0.5, 0.0), vec2(-0.5, 0.0),
+                vec2(0.0, 0.5), vec2(0.0, -0.5));
+            vec4 distances;
+            [[dont_unroll]] for (int sampleIndex = 0; sampleIndex < 4; ++sampleIndex)
+                distances[sampleIndex] = shape_sdf(p + offsets[sampleIndex]);
+            normal = distances.xz - distances.yw;
+#else
             normal = vec2(shape_sdf(p + vec2(0.5, 0.0)) - shape_sdf(p - vec2(0.5, 0.0)),
                 shape_sdf(p + vec2(0.0, 0.5)) - shape_sdf(p - vec2(0.0, 0.5)));
+#endif
             normal /= max(length(normal), 0.0001);
         }
         float band = glass_lens_band(distance, edge, pc.rect.z, pc.rect.w, normal.x);
@@ -649,8 +684,17 @@ void main() {
 
 
         if (dispersion > 0.0) {
+#if defined(VIBRANCE_DIRECTX12)
+            [[dont_unroll]] for (int channel = 0; channel <= 2; channel += 2) {
+                float direction = channel == 0 ? 1.0 : -1.0;
+                vec4 dispersed = liquid_backdrop(samplePoint + opticalNormal * (dispersion * direction),
+                    radius, diffusion, paintedGlass, preserveColour, opticalNormal, footprint);
+                source[channel] = dispersed[channel];
+            }
+#else
             source.r = liquid_backdrop(samplePoint + opticalNormal * dispersion, radius, diffusion, paintedGlass, preserveColour, opticalNormal, footprint).r;
             source.b = liquid_backdrop(samplePoint - opticalNormal * dispersion, radius, diffusion, paintedGlass, preserveColour, opticalNormal, footprint).b;
+#endif
         }
         if (!paintedGlass && !preserveColour && opticalTone)
             source.rgb = mix(source.rgb, liquid_tone(source.rgb), 1.0 - 0.5 * band * band);
@@ -688,9 +732,15 @@ void main() {
 #endif
                 vec2 tangent = vec2(-normal.y, normal.x);
                 vec3 nearby = vec3(0.0);
+#if defined(VIBRANCE_DIRECTX12)
+                [[dont_unroll]]
+#endif
                 for (int row = 0; row < 3; ++row) {
                     float radialWeight = row == 1 ? 0.5 : 0.25;
                     vec2 centre = vec2(pixel) + normal * reach * (0.15 + 0.35 * float(row));
+#if defined(VIBRANCE_DIRECTX12)
+                    [[dont_unroll]]
+#endif
                     for (int column = 0; column < 3; ++column) {
                         float weight = radialWeight * (column == 1 ? 0.5 : 0.25);
                         nearby += blur_input_color_at(centre + tangent * spread * float(column - 1), false).rgb * weight;

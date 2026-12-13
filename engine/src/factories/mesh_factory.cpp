@@ -789,3 +789,47 @@ Model3DAsset load_gltf_mesh(
 	std::vector<LoadedTexture> textures = collect_fastgltf_textures(asset);
 	return upload_loaded_mesh(mergedMesh, images, textures, "glTF scene mesh");
 }
+
+#if defined(_WIN32)
+#include "../renderer/common/decoded_model.h"
+
+vibrance::renderer::DecodedModel vibrance::renderer::decode_model(const std::filesystem::path& path)
+{
+    const auto absolute = std::filesystem::absolute(path);
+    LoadedMesh mesh;
+    std::vector<LoadedImage> images;
+    std::vector<LoadedTexture> textures;
+    if (absolute.extension() == ".glb" || absolute.extension() == ".GLB")
+    {
+        std::vector<LoadedMesh> meshes;
+        if (!load_glb_meshes_json(absolute, meshes, images, textures)) return {};
+        mesh = merge_loaded_meshes(meshes);
+    }
+    else
+    {
+        auto buffer = fastgltf::GltfDataBuffer::FromPath(absolute);
+        if (buffer.error() != fastgltf::Error::None) return {};
+        fastgltf::Parser parser(fastgltf::Extensions::KHR_mesh_quantization);
+        auto asset = parser.loadGltf(buffer.get(), absolute.parent_path(),
+            fastgltf::Options::LoadExternalBuffers | fastgltf::Options::LoadExternalImages);
+        if (asset.error() != fastgltf::Error::None) return {};
+        mesh = merge_scene_mesh(asset.get());
+        images = decode_fastgltf_images(asset.get(), absolute.parent_path());
+        textures = collect_fastgltf_textures(asset.get());
+    }
+    DecodedModel result;
+    result.vertices = flatten_mesh(mesh);
+    normalise_for_demo_view(result.vertices);
+    for (auto& image : images)
+        result.images.push_back({ image.width, image.height, std::move(image.rgba) });
+    for (const auto& texture : textures)
+        result.textures.push_back({ texture.imageIndex, texture.sampler.minFilter,
+            texture.sampler.magFilter, texture.sampler.wrapS, texture.sampler.wrapT });
+    for (const auto& range : mesh.ranges)
+        result.ranges.push_back({ range.firstIndex, range.indexCount,
+            { range.material.baseColorTexture, range.material.normalTexture,
+                range.material.metallicRoughnessTexture, range.material.occlusionTexture,
+                range.material.emissiveTexture } });
+    return result;
+}
+#endif

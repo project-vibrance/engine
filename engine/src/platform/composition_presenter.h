@@ -14,6 +14,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <vector>
 
 class CompositionPresenter
@@ -42,6 +43,12 @@ public:
         std::uint32_t graphicsQueueFamilyIndex,
         bool transparentFramebuffer,
         bool enableVulkanInterop);
+#if defined(_WIN32)
+    bool set_shared_sources(std::span<void* const> handles);
+    bool initialise_cpu(void* nativeWindow, std::uint32_t adapterLow, std::int32_t adapterHigh,
+        std::uint32_t width, std::uint32_t height, std::uint32_t bufferCount,
+        bool transparentFramebuffer);
+#endif
     bool resize(vk::PhysicalDevice physicalDevice, vk::Device logicalDevice,
         std::uint32_t width, std::uint32_t height);
     void shutdown(vk::Device logicalDevice);

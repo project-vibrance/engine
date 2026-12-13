@@ -28,6 +28,13 @@ endif()
 
 if(WIN32)
     target_compile_definitions(vibrance_engine PRIVATE VK_USE_PLATFORM_WIN32_KHR)
+    if(MSVC)
+        target_link_options(vibrance_engine PRIVATE "/DELAYLOAD:vulkan-1.dll")
+        target_link_libraries(vibrance_engine PRIVATE delayimp)
+    elseif(MINGW AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+        target_link_options(vibrance_engine PRIVATE "-Wl,--delayload=vulkan-1.dll")
+        target_link_libraries(vibrance_engine PRIVATE delayimp)
+    endif()
     if(MINGW)
 
 
@@ -36,7 +43,7 @@ if(WIN32)
             "-Wl,--wrap=__imp_CreateWindowExW")
     endif()
     target_link_libraries(vibrance_engine PRIVATE
-        windowscodecs comdlg32 dwrite advapi32 bcrypt dwmapi mmdevapi ole32 uuid winmm user32 gdi32 shell32 comctl32 wtsapi32)
+        d3d12 dxgi dcomp windowscodecs comdlg32 dwrite advapi32 bcrypt dwmapi mmdevapi ole32 uuid winmm user32 gdi32 shell32 comctl32 wtsapi32)
 elseif(APPLE)
 
     find_package(ZLIB REQUIRED)

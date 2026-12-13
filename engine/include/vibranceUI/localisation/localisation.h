@@ -5,10 +5,16 @@
 #include "vibranceUI/export.h"
 #include <cstdint>
 #include <filesystem>
+#include <span>
 #include <string>
 #include <string_view>
 #include <unordered_map>
 #include <vector>
+
+VIBRANCE_ENGINE_API std::string normalise_locale_tag(std::string_view locale);
+VIBRANCE_ENGINE_API std::string_view match_locale_tag(std::string_view locale,
+    std::span<const std::string_view> available);
+VIBRANCE_ENGINE_API std::string system_locale_tag();
 
 enum class TextKind
 {
@@ -74,6 +80,7 @@ public:
 
     std::vector<std::string> available_locales() const;
     bool has_locale(std::string_view locale) const;
+    std::string match_locale(std::string_view locale, std::string_view fallback = {}) const;
     bool has_translation(std::string_view key, std::string_view locale = {}) const;
 
     std::string translate(std::string_view key, std::string_view fallback = {}) const;

@@ -2,6 +2,16 @@
 # SPDX-License-Identifier: Apache-2.0
 
 
+function(vibrance_install_runtime_companions destination)
+    foreach(companion IN LISTS vibrance_engine_RUNTIME_COMPANIONS)
+        if(companion STREQUAL vibrance_engine_LIQUID_DWM_EXTENSION)
+            vibrance_install_locked_runtime("${companion}" "${destination}")
+        else()
+            install(FILES "${companion}" DESTINATION "${destination}")
+        endif()
+    endforeach()
+endfunction()
+
 function(vibrance_add_application target_name)
     cmake_parse_arguments(PARSE_ARGV 1 APP "" "ASSETS" "SOURCES")
     if(APP_UNPARSED_ARGUMENTS OR APP_KEYWORDS_MISSING_VALUES OR NOT APP_SOURCES)
@@ -33,13 +43,7 @@ function(vibrance_add_application target_name)
     install(IMPORTED_RUNTIME_ARTIFACTS vibrance::engine
         RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}"
         LIBRARY DESTINATION "${CMAKE_INSTALL_BINDIR}")
-    foreach(companion IN LISTS vibrance_engine_RUNTIME_COMPANIONS)
-        if(companion STREQUAL vibrance_engine_LIQUID_DWM_EXTENSION)
-            vibrance_install_locked_runtime("${companion}" "${CMAKE_INSTALL_BINDIR}")
-            continue()
-        endif()
-        install(FILES "${companion}" DESTINATION "${CMAKE_INSTALL_BINDIR}")
-    endforeach()
+    vibrance_install_runtime_companions("${CMAKE_INSTALL_BINDIR}")
     if(APP_ASSETS)
         get_filename_component(assets "${APP_ASSETS}" ABSOLUTE BASE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
         if(NOT IS_DIRECTORY "${assets}")

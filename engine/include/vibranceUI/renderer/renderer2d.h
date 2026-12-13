@@ -13,6 +13,7 @@
 #include <vibranceUI/renderer/swapchain.h>
 #include <vibranceUI/renderer/renderer2d_components.h>
 #include <vibranceUI/renderer/media2d.h>
+#include <vibranceUI/renderer/detail/scene_recording_state.h>
 
 class Renderer3D;
 class StorageImage;
@@ -208,17 +209,7 @@ public:
 class VIBRANCE_ENGINE_API Renderer2D
 {
 public:
-    struct RecordDiagnostics
-    {
-        uint32_t cacheRebuilds = 0u;
-        uint32_t cachedBatchReplays = 0u;
-        uint32_t dynamicBatchReplays = 0u;
-        uint32_t textGlyphs = 0u;
-        uint32_t textDispatches = 0u;
-        uint32_t textBatchDispatches = 0u;
-        uint32_t layeredBarriers = 0u;
-    };
-
+    using RecordDiagnostics = Renderer2DRecordingState::RecordDiagnostics;
 
     void record(
         vk::CommandBuffer commandBuffer,
@@ -273,17 +264,5 @@ private:
     MediaPipeline mediaPipeline;
     Hosted3DCompositePipeline hosted3DCompositePipeline;
     CompositePipeline compositePipeline;
-    mutable Renderer2DRenderPlan renderPlanCache;
-    mutable Renderer2DRenderPlan cachedLayerPlanCache;
-    mutable RecordDiagnostics recordDiagnostics;
-    mutable uint64_t cachedLayerGeneration = 0;
-    mutable std::vector<std::pair<uint32_t, std::size_t>> cachedLayerReplayBatches;
-    mutable std::vector<std::pair<uint32_t, std::size_t>> currentCachedLayerReplayBatches;
-    mutable bool dynamicSurfaceInitialized = false;
-    mutable std::vector<uint32_t> cachedDynamicEntities;
-    mutable std::vector<std::pair<entt::entity, glm::uvec4>> presentedBounds;
-    mutable std::vector<std::pair<entt::entity, glm::uvec4>> currentEntityBounds;
-    mutable glm::uvec4 dynamicSurfaceBounds { 0u };
-    mutable glm::uvec4 contentBounds { 0u };
-    mutable glm::uvec4 damageBounds { 0u };
+    Renderer2DRecordingState recording;
 };

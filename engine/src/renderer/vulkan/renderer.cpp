@@ -20,6 +20,8 @@
 #include "composition_readback.h"
 #include "composition_frame_delivery.h"
 #include "../common/media_prepared_upload.h"
+#include "../common/renderer_backend.h"
+#include "../common/backdrop_regions.h"
 #ifdef VIBRANCE_HAS_X11_WINDOW_SHAPE
 #include "x11_window_shape.h"
 #endif
@@ -71,6 +73,8 @@
 #include <cerrno>
 #include <ctime>
 #endif
+
+using namespace vibrance::renderer;
 
 namespace
 {
@@ -137,26 +141,6 @@ namespace
 
 
 
-	thread_local bool rendererDrawSeen = false;
-	thread_local bool allRendererDrawsSettled = true;
-	thread_local bool rendererHostUsesIdleEventWait = false;
-	thread_local bool externallyPacedFrameActive = false;
-	thread_local uint32_t externallyPacedFrameRate = 60u;
-
-	struct RendererDrawActivity
-	{
-		bool settled = false;
-
-		RendererDrawActivity()
-		{
-			rendererDrawSeen = true;
-		}
-
-		~RendererDrawActivity()
-		{
-			allRendererDrawsSettled &= settled;
-		}
-	};
 
 	vk::Extent2D hosted_3d_extent(
 		vk::Extent2D renderExtent,
@@ -317,62 +301,6 @@ namespace
 		};
 	}
 
-	bool same_backdrop_region(
-		const SystemBackdropRegion& left,
-		const SystemBackdropRegion& right)
-	{
-		const auto close = [](float a, float b) {
-			return a == b ||
-				(std::isfinite(a) && std::isfinite(b) &&
-					std::abs(a - b) <= 0.05f);
-		};
-        return left.identity == right.identity &&
-            left.material == right.material &&
-			left.liquidBackend == right.liquidBackend &&
-			left.provider == right.provider &&
-			left.shape == right.shape &&
-			close(left.x, right.x) && close(left.y, right.y) &&
-			close(left.width, right.width) && close(left.height, right.height) &&
-			close(left.cornerRadius, right.cornerRadius) &&
-			close(left.topLeftRadius, right.topLeftRadius) &&
-			close(left.topRightRadius, right.topRightRadius) &&
-			close(left.bottomRightRadius, right.bottomRightRadius) &&
-			close(left.bottomLeftRadius, right.bottomLeftRadius) &&
-            left.squircleAmount == right.squircleAmount &&
-            left.squirclePower == right.squirclePower &&
-            left.notchAmount == right.notchAmount &&
-			close(left.notchDepth, right.notchDepth) &&
-
-
-			left.liquidRefraction == right.liquidRefraction &&
-			left.liquidBlur == right.liquidBlur &&
-			left.liquidRim == right.liquidRim &&
-			left.liquidRimAnimated == right.liquidRimAnimated &&
-            left.liquidDispersion == right.liquidDispersion &&
-            left.liquidTint.red == right.liquidTint.red &&
-            left.liquidTint.green == right.liquidTint.green &&
-            left.liquidTint.blue == right.liquidTint.blue &&
-            left.liquidTint.alpha == right.liquidTint.alpha &&
-            left.liquidPreserveBackdropColour == right.liquidPreserveBackdropColour &&
-            left.contourCount == right.contourCount &&
-            left.hasExclusion == right.hasExclusion &&
-            left.clipRawBackdropToShape == right.clipRawBackdropToShape &&
-            left.paintCapGradient == right.paintCapGradient &&
-            left.capGradient == right.capGradient && left.capColour == right.capColour &&
-            left.viewportRect == right.viewportRect && left.viewportFade == right.viewportFade &&
-            std::memcmp(left.contours.data(), right.contours.data(),
-                sizeof(left.contours)) == 0 &&
-            (!left.hasExclusion || std::memcmp(&left.exclusion,
-                &right.exclusion, sizeof(left.exclusion)) == 0) &&
-			close(left.verticalStart, right.verticalStart) &&
-			std::abs(left.opacity - right.opacity) <= 0.002f &&
-			close(left.blurRadius, right.blurRadius) &&
-			close(left.saturation, right.saturation) &&
-			close(left.tint.red, right.tint.red) &&
-			close(left.tint.green, right.tint.green) &&
-			close(left.tint.blue, right.tint.blue) &&
-			close(left.tint.alpha, right.tint.alpha);
-	}
 
 #ifdef _WIN32
 	uint32_t monitor_refresh_rate(void* nativeWindowHandle) noexcept
@@ -932,60 +860,61 @@ namespace
 	}
 }
 
-struct Engine::Impl
+class VulkanRenderer final : public RendererBackend
 {
-	Impl(const EngineCreateInfo& createInfo);
-	~Impl();
+public:
+	VulkanRenderer(const EngineCreateInfo& createInfo);
+	~VulkanRenderer() override;
 
-	void draw();
-	bool poll_pending_presentation();
-	int update_timing(double currentTimeSeconds);
-	bool set_present_mode(RendererPresentMode mode);
-	RendererPresentMode present_mode_preference() const;
-	RendererPresentMode active_present_mode() const;
-	std::vector<RendererPresentMode> available_present_modes() const;
-	void set_target_frame_rate(uint32_t frameRate);
-	uint32_t target_frame_rate() const;
-	uint32_t recommended_ui_update_rate() const;
-	void resize(uint32_t width, uint32_t height);
-	Model3DHandle load_model_3d(const std::filesystem::path& path);
-	Media2DHandle load_media_2d(const std::filesystem::path& path, const Media2DLoadOptions& options);
-	Media2DUploadResult upload_media_2d(const PreparedMedia2D& prepared, uint32_t maxFrameUploads);
-	void cancel_media_2d_upload(const PreparedMedia2D& prepared);
+	void draw() override;
+	bool poll_pending_presentation() override;
+	int update_timing(double currentTimeSeconds) override;
+	bool set_present_mode(RendererPresentMode mode) override;
+	RendererPresentMode present_mode_preference() const override;
+	RendererPresentMode active_present_mode() const override;
+	std::vector<RendererPresentMode> available_present_modes() const override;
+	void set_target_frame_rate(uint32_t frameRate) override;
+	uint32_t target_frame_rate() const override;
+	uint32_t recommended_ui_update_rate() const override;
+	void resize(uint32_t width, uint32_t height) override;
+	Model3DHandle load_model_3d(const std::filesystem::path& path) override;
+	Media2DHandle load_media_2d(const std::filesystem::path& path, const Media2DLoadOptions& options) override;
+	Media2DUploadResult upload_media_2d(const PreparedMedia2D& prepared, uint32_t maxFrameUploads) override;
+	void cancel_media_2d_upload(const PreparedMedia2D& prepared) override;
 	void clear_pending_media_uploads();
 	void poll_retired_media_uploads();
-	AudioClipHandle load_audio_clip(const std::filesystem::path& path);
-	AudioEngine& audio();
-	const AudioEngine& audio() const;
-	bool load_renderer2d_font(const std::filesystem::path& path);
-	bool load_renderer2d_font(const std::filesystem::path& path, const Renderer2DFontAtlasLoadOptions& options);
+	AudioClipHandle load_audio_clip(const std::filesystem::path& path) override;
+	AudioEngine& audio() override;
+	const AudioEngine& audio() const override;
+	bool load_renderer2d_font(const std::filesystem::path& path) override;
+	bool load_renderer2d_font(const std::filesystem::path& path, const Renderer2DFontAtlasLoadOptions& options) override;
 	bool load_renderer2d_font_internal(
 		const std::filesystem::path& path,
 		const Renderer2DFontAtlasLoadOptions& options,
 		bool explicitRequest);
 	void ensure_renderer2d_scene_glyphs();
-	bool load_localisation_directory(const std::filesystem::path& directory);
-	bool load_localisation_directories(const std::vector<std::filesystem::path>& directories);
-	bool set_locale(const std::string& locale);
-	std::string locale() const;
-	std::string resolve_text(const Text& text) const;
-	RenderBackend render_backend() const;
-	PresentationBackend presentation_backend() const;
-	bool system_backdrop_available() const;
-	bool ready() const;
-	std::string vulkan_api_version() const;
-	void refresh_localised_texts();
-	Localisation& localisation();
-	const Localisation& localisation() const;
-	bool set_external_backdrop_rgba(uint32_t width, uint32_t height, const unsigned char* rgba, std::size_t byteCount);
-	void clear_external_backdrop();
+	bool load_localisation_directory(const std::filesystem::path& directory) override;
+	bool load_localisation_directories(const std::vector<std::filesystem::path>& directories) override;
+	bool set_locale(const std::string& locale) override;
+	std::string locale() const override;
+	std::string resolve_text(const Text& text) const override;
+	RenderBackend render_backend() const override;
+	PresentationBackend presentation_backend() const override;
+	bool system_backdrop_available() const override;
+	bool ready() const override;
+	std::string vulkan_api_version() const override;
+	void refresh_localised_texts() override;
+	Localisation& localisation() override;
+	const Localisation& localisation() const override;
+	bool set_external_backdrop_rgba(uint32_t width, uint32_t height, const unsigned char* rgba, std::size_t byteCount) override;
+	void clear_external_backdrop() override;
 	bool recreate_surface();
-	uint32_t render_width() const;
-	uint32_t render_height() const;
-	Renderer2DScene& renderer2d_scene();
-	const Renderer2DScene& renderer2d_scene() const;
-	Renderer2DFontAtlas& renderer2d_font_atlas();
-	const Renderer2DFontAtlas& renderer2d_font_atlas() const;
+	uint32_t render_width() const override;
+	uint32_t render_height() const override;
+	Renderer2DScene& renderer2d_scene() override;
+	const Renderer2DScene& renderer2d_scene() const override;
+	Renderer2DFontAtlas& renderer2d_font_atlas() override;
+	const Renderer2DFontAtlas& renderer2d_font_atlas() const override;
 
 private:
 	Logger* logger { Logger::fetch_logger() };
@@ -1147,17 +1076,24 @@ private:
 	bool externalBackdropAvailable = false;
 };
 
-Engine::Engine(const EngineCreateInfo& createInfo) : impl(std::make_unique<Impl>(createInfo))
+Engine::Engine(const EngineCreateInfo& createInfo)
 {
+#if defined(_WIN32)
+    if (createInfo.renderBackend == RenderBackend::eDirectX12)
+        impl = make_directx12_renderer(createInfo);
+    else
+#endif
+        impl = std::make_unique<VulkanRenderer>(createInfo);
     Logger::fetch_logger()->log(ready() ? LogLevel::eInfo : LogLevel::eError,
-        ready() ? "Engine renderer ready: vulkan." : "Engine renderer initialisation failed: vulkan.");
-	register_live_engine(this);
+        std::string(render_backend_name(render_backend())) +
+        (ready() ? " renderer ready." : " renderer initialisation failed."));
+    register_live_engine(this);
 }
 
 Engine::~Engine()
 {
-    Logger::fetch_logger()->info("Engine instance shutting down: vulkan.");
-	unregister_live_engine(this);
+    Logger::fetch_logger()->info(std::string(render_backend_name(render_backend())) + " renderer shutting down.");
+    unregister_live_engine(this);
 }
 
 void Engine::begin_externally_paced_frame(uint32_t frameRate)
@@ -1188,7 +1124,7 @@ int Engine::update_timing(double currentTimeSeconds)
 
 bool Engine::set_present_mode(RendererPresentMode mode)
 {
-    const LogOperation diagnosticOperation("vulkan: Engine::set_present_mode");
+    const LogOperation diagnosticOperation("Engine::set_present_mode");
 	return impl->set_present_mode(mode);
 }
 
@@ -1241,13 +1177,13 @@ void Engine::resize(uint32_t framebufferWidth, uint32_t framebufferHeight)
 
 Model3DHandle Engine::load_model_3d(const std::filesystem::path& path)
 {
-    const LogOperation diagnosticOperation("vulkan: Engine::load_model_3d");
+    const LogOperation diagnosticOperation("Engine::load_model_3d");
 	return impl->load_model_3d(path);
 }
 
 Media2DHandle Engine::load_media_2d(const std::filesystem::path& path, const Media2DLoadOptions& options)
 {
-    const LogOperation diagnosticOperation("vulkan: Engine::load_media_2d");
+    const LogOperation diagnosticOperation("Engine::load_media_2d");
 	return impl->load_media_2d(path, options);
 }
 
@@ -1283,19 +1219,19 @@ const AudioEngine& Engine::audio() const
 
 bool Engine::load_renderer2d_font(const std::filesystem::path& path)
 {
-    const LogOperation diagnosticOperation("vulkan: Engine::load_renderer2d_font");
+    const LogOperation diagnosticOperation("Engine::load_renderer2d_font");
 	return impl->load_renderer2d_font(path);
 }
 
 bool Engine::load_renderer2d_font(const std::filesystem::path& path, const Renderer2DFontAtlasLoadOptions& options)
 {
-    const LogOperation diagnosticOperation("vulkan: Engine::load_renderer2d_font");
+    const LogOperation diagnosticOperation("Engine::load_renderer2d_font");
 	return impl->load_renderer2d_font(path, options);
 }
 
 bool Engine::load_localisation_directory(const std::filesystem::path& directory)
 {
-    const LogOperation diagnosticOperation("vulkan: Engine::load_localisation_directory");
+    const LogOperation diagnosticOperation("Engine::load_localisation_directory");
 	const bool loaded = impl->load_localisation_directory(directory);
 	if (loaded)
 	{
@@ -1307,7 +1243,7 @@ bool Engine::load_localisation_directory(const std::filesystem::path& directory)
 bool Engine::load_localisation_directories(
 	const std::vector<std::filesystem::path>& directories)
 {
-    const LogOperation diagnosticOperation("vulkan: Engine::load_localisation_directories");
+    const LogOperation diagnosticOperation("Engine::load_localisation_directories");
 	const bool loaded = impl->load_localisation_directories(directories);
 	if (loaded)
 	{
@@ -1319,13 +1255,13 @@ bool Engine::load_localisation_directories(
 
 bool Engine::set_locale(const std::string& locale)
 {
-    const LogOperation diagnosticOperation("vulkan: Engine::set_locale");
+    const LogOperation diagnosticOperation("Engine::set_locale");
 	return impl->set_locale(locale);
 }
 
 bool Engine::set_shared_locale(const std::string& locale)
 {
-    const LogOperation diagnosticOperation("vulkan: Engine::set_shared_locale");
+    const LogOperation diagnosticOperation("Engine::set_shared_locale");
 	{
 		std::lock_guard<std::mutex> lock(live_engine_mutex());
 		shared_locale_value() = locale;
@@ -1442,7 +1378,7 @@ const Renderer2DFontAtlas& Engine::renderer2d_font_atlas() const
 	return impl->renderer2d_font_atlas();
 }
 
-Engine::Impl::Impl(const EngineCreateInfo& createInfo)
+VulkanRenderer::VulkanRenderer(const EngineCreateInfo& createInfo)
     : framebufferWidth(createInfo.framebufferWidth),
 	framebufferHeight(createInfo.framebufferHeight),
 	maxRenderPixels(createInfo.maxRenderPixels),
@@ -1481,6 +1417,15 @@ Engine::Impl::Impl(const EngineCreateInfo& createInfo)
         logger->error("The requested render backend is not implemented. vibranceUI currently renders with Vulkan.");
         return;
     }
+#if defined(_WIN32)
+    const HMODULE loader = LoadLibraryW(L"vulkan-1.dll");
+    if (!loader)
+    {
+        logger->error("The Vulkan loader was unavailable.");
+        return;
+    }
+    instanceDeletionQueue.push_back([loader](vk::Instance) { FreeLibrary(loader); });
+#endif
     logger->vulkan("Initialising renderer.");
 
     startupStage("Vulkan instance");
@@ -1859,7 +1804,7 @@ Engine::Impl::Impl(const EngineCreateInfo& createInfo)
     }
 }
 
-void Engine::Impl::make_descriptor_sets() 
+void VulkanRenderer::make_descriptor_sets()
 {
 	DescriptorSetLayoutBuilder builder(logicalDevice);
 
@@ -1896,7 +1841,7 @@ void Engine::Impl::make_descriptor_sets()
 	descriptorSetLayouts[DescriptorScope::eUICachePost] = descriptorSetLayouts[DescriptorScope::ePost];
 }
 
-void Engine::Impl::make_pipeline_layouts() 
+void VulkanRenderer::make_pipeline_layouts()
 {
 	PipelineLayoutBuilder builder(logicalDevice);
 
@@ -1954,7 +1899,7 @@ void Engine::Impl::make_pipeline_layouts()
 	pipelineLayouts[PipelineType::eModel3D] = builder.build(deviceDeletionQueue);
 }
 
-void Engine::Impl::make_pipelines() 
+void VulkanRenderer::make_pipelines()
 {
 	vk::PipelineCache cache {};
 	try
@@ -2005,7 +1950,7 @@ void Engine::Impl::make_pipelines()
 	if (pipelineCache) pipelineCache->persist();
 }
 
-bool Engine::Impl::ensure_model_pipelines()
+bool VulkanRenderer::ensure_model_pipelines()
 {
 	if (!modelPipelineCreationAttempted)
 	{
@@ -2027,7 +1972,7 @@ bool Engine::Impl::ensure_model_pipelines()
 		pipelines[PipelineType::eCompositeHosted3D] && pipelines[PipelineType::eModel3D];
 }
 
-bool Engine::Impl::initialise_composition_presenter()
+bool VulkanRenderer::initialise_composition_presenter()
 {
 	const auto initialise = [this] {
 		return compositionPresenter.initialise(nativeWindowHandle, physicalDevice,
@@ -2046,7 +1991,7 @@ bool Engine::Impl::initialise_composition_presenter()
 	return initialise();
 }
 
-bool Engine::Impl::rebuild_composition_presenter(bool retainTarget)
+bool VulkanRenderer::rebuild_composition_presenter(bool retainTarget)
 {
 	const bool wasPrimed = nativeTransparencyPrimed;
 	const bool resized = retainTarget && compositionPresenter.available() &&
@@ -2108,7 +2053,7 @@ bool Engine::Impl::rebuild_composition_presenter(bool retainTarget)
 	return false;
 }
 
-bool Engine::Impl::ensure_composition_readback(vk::Extent2D extent)
+bool VulkanRenderer::ensure_composition_readback(vk::Extent2D extent)
 {
 	if (extent.width == 0u || extent.height == 0u || !allocator)
 	{
@@ -2170,7 +2115,7 @@ bool Engine::Impl::ensure_composition_readback(vk::Extent2D extent)
 	return true;
 }
 
-void Engine::Impl::destroy_composition_readback()
+void VulkanRenderer::destroy_composition_readback()
 {
 	if (allocator && compositionReadbackBuffer &&
 		compositionReadbackAllocation)
@@ -2186,7 +2131,7 @@ void Engine::Impl::destroy_composition_readback()
 	compositionReadbackExtent = vk::Extent2D{};
 }
 
-bool Engine::Impl::upload_software_composition(std::uint32_t bufferIndex, glm::uvec4 damage)
+bool VulkanRenderer::upload_software_composition(std::uint32_t bufferIndex, glm::uvec4 damage)
 {
     const auto cpuTiming = measure_cpu_phase(RendererCpuPhase::eHostUpload);
 	if (!compositionPresenter.available() ||
@@ -2220,297 +2165,16 @@ bool Engine::Impl::upload_software_composition(std::uint32_t bufferIndex, glm::u
 }
 
 std::vector<SystemBackdropRegion>
-Engine::Impl::collect_system_backdrop_regions(double renderTimeSeconds)
+VulkanRenderer::collect_system_backdrop_regions(double renderTimeSeconds)
 {
-	const auto cpuTiming = measure_cpu_phase(RendererCpuPhase::eBackdropGeometry);
-	if (!system_backdrop_available())
-	{
-		return {};
-	}
-
-    struct OrderedBackdropRegion
-	{
-		entt::entity entity = entt::null;
-        SystemBackdropRegion region = {};
-        Renderer2DShapeVisualState visual = {};
-	};
-	std::vector<OrderedBackdropRegion> orderedRegions;
-	entt::registry& registry = renderer2DScene.registry();
-	auto view = registry.view<
-		const Transform2DComponent,
-		const ShapeComponent,
-		const SystemBackdropComponent,
-		const RenderLayer2DComponent>();
-	orderedRegions.reserve(view.size_hint());
-	const float outputScaleX = renderExtent.width > 0u ?
-		static_cast<float>(outputExtent.width) / static_cast<float>(renderExtent.width) : 1.0f;
-	const float outputScaleY = renderExtent.height > 0u ?
-		static_cast<float>(outputExtent.height) / static_cast<float>(renderExtent.height) : 1.0f;
-	view.each([&](
-		entt::entity entity,
-		const Transform2DComponent& transform,
-		const ShapeComponent& shape,
-		const SystemBackdropComponent& backdrop,
-		const RenderLayer2DComponent& layer) {
-		if (!layer.visible ||
-			(backdrop.region.material != GlassMaterial::eSystemGlass &&
-			 backdrop.region.material != GlassMaterial::eLiquid) ||
-			std::abs(transform.rotationRadians) > 0.0001f ||
-			glm::length(transform.rotation3DRadians) > 0.0001f)
-		{
-			return;
-		}
-		const std::optional<Renderer2DShapeVisualState> visual =
-			renderer2DScene.resolved_shape_visual_state(
-				entity,
-				renderTimeSeconds);
-		if (!visual)
-		{
-			return;
-		}
-		const glm::vec2 framebufferSize {
-			visual->rect.z,
-			visual->rect.w
-		};
-		const glm::vec2 topLeft {
-			visual->rect.x,
-			visual->rect.y
-		};
-		if (framebufferSize.x <= 0.0f || framebufferSize.y <= 0.0f)
-		{
-			return;
-		}
-
-        SystemBackdropRegion region = backdrop.region;
-        region.identity = static_cast<std::uint64_t>(entt::to_integral(entity)) + 1u;
-		region.opacity = std::clamp(
-			region.opacity * visual->opacity,
-			0.0f,
-			1.0f);
-		region.x = topLeft.x * outputScaleX;
-		region.y = topLeft.y * outputScaleY;
-		region.width = framebufferSize.x * outputScaleX;
-		region.height = framebufferSize.y * outputScaleY;
-		const float shapeScale = std::max(outputScaleX, outputScaleY);
-		if (region.deriveShapeFromEntity)
-		{
-			const glm::vec4 radii = ui_layout_corner_radii(registry, entity, shape, framebufferSize) * shapeScale;
-
-
-			region.cornerRadius = shape.customCornerRadii ?
-				0.0f :
-				shape.corner_radius_for_size(framebufferSize) * shapeScale;
-			region.topLeftRadius = radii.x;
-			region.topRightRadius = radii.y;
-			region.bottomRightRadius = radii.z;
-			region.bottomLeftRadius = radii.w;
-			region.squircleAmount = shape.squircleAmount;
-			region.squirclePower = shape.squirclePower;
-			region.notchAmount = shape.notchAmount;
-			region.notchDepth = shape.notchDepth * shapeScale;
-			switch (shape.primitive)
-			{
-			case Renderer2DPrimitive::eRectangle:
-				region.shape = SystemBackdropShape::eRectangle;
-				break;
-			case Renderer2DPrimitive::eEllipse:
-				region.shape = SystemBackdropShape::eEllipse;
-				break;
-			case Renderer2DPrimitive::eSquircle:
-				region.shape = SystemBackdropShape::eSquircle;
-				break;
-            case Renderer2DPrimitive::eNotchedSquircle:
-                region.shape = SystemBackdropShape::eNotchedSquircle;
-                break;
-            case Renderer2DPrimitive::eLiquidBridge:
-                region.shape = SystemBackdropShape::eLiquidBridge;
-                break;
-			default:
-				region.shape = SystemBackdropShape::eRoundedRectangle;
-				break;
-			}
-		}
-		else
-		{
-			region.cornerRadius *= shapeScale;
-
-
-            const auto radii = ui_layout_corner_radii(registry, entity, glm::vec4 {
-                region.topLeftRadius, region.topRightRadius,
-                region.bottomRightRadius, region.bottomLeftRadius }) * shapeScale;
-            region.topLeftRadius = radii.x;
-            region.topRightRadius = radii.y;
-            region.bottomRightRadius = radii.z;
-            region.bottomLeftRadius = radii.w;
-		}
-        orderedRegions.push_back({ entity, region, *visual });
-	});
-
-    const auto contourForRegion = [](const SystemBackdropRegion& region,
-        float originX, float originY) {
-        SystemBackdropRegion::Contour contour {};
-        contour.x = region.x - originX;
-        contour.y = region.y - originY;
-        contour.width = region.width;
-        contour.height = region.height;
-        contour.cornerRadius = region.cornerRadius;
-        contour.topLeftRadius = region.topLeftRadius;
-        contour.topRightRadius = region.topRightRadius;
-        contour.bottomRightRadius = region.bottomRightRadius;
-        contour.bottomLeftRadius = region.bottomLeftRadius;
-        contour.squircleAmount = region.squircleAmount;
-        contour.squirclePower = region.squirclePower;
-        contour.notchAmount = region.notchAmount;
-        contour.notchDepth = region.notchDepth;
-        contour.shape = static_cast<std::uint32_t>(region.shape);
-        return contour;
-    };
-    const auto contourForEntity = [&](entt::entity entity, float originX,
-        float originY) -> std::optional<SystemBackdropRegion::Contour> {
-        const auto* shape = registry.try_get<ShapeComponent>(entity);
-        const auto visual = renderer2DScene.resolved_shape_visual_state(entity,
-            renderTimeSeconds);
-        if (!shape || !visual) return std::nullopt;
-        SystemBackdropRegion source {};
-        source.x = visual->rect.x * outputScaleX;
-        source.y = visual->rect.y * outputScaleY;
-        source.width = visual->rect.z * outputScaleX;
-        source.height = visual->rect.w * outputScaleY;
-        const float scale = std::max(outputScaleX, outputScaleY);
-        const glm::vec2 visualSize { visual->rect.z, visual->rect.w };
-        const auto radii = ui_layout_corner_radii(registry, entity, *shape, visualSize) * scale;
-        source.cornerRadius = shape->customCornerRadii ? 0.0f :
-            shape->corner_radius_for_size(visualSize) * scale;
-        source.topLeftRadius = radii.x;
-        source.topRightRadius = radii.y;
-        source.bottomRightRadius = radii.z;
-        source.bottomLeftRadius = radii.w;
-        source.squircleAmount = shape->squircleAmount;
-        source.squirclePower = shape->squirclePower;
-        source.notchAmount = shape->notchAmount;
-        source.notchDepth = shape->notchDepth * scale;
-        switch (shape->primitive)
-        {
-        case Renderer2DPrimitive::eRectangle: source.shape = SystemBackdropShape::eRectangle; break;
-        case Renderer2DPrimitive::eEllipse: source.shape = SystemBackdropShape::eEllipse; break;
-        case Renderer2DPrimitive::eSquircle: source.shape = SystemBackdropShape::eSquircle; break;
-        case Renderer2DPrimitive::eNotchedSquircle: source.shape = SystemBackdropShape::eNotchedSquircle; break;
-        case Renderer2DPrimitive::eLiquidBridge: source.shape = SystemBackdropShape::eLiquidBridge; break;
-        default: source.shape = SystemBackdropShape::eRoundedRectangle; break;
-        }
-        return contourForRegion(source, originX, originY);
-    };
-
-    for (auto& entry : orderedRegions)
-    {
-        const auto* cutout = registry.try_get<ShapeCutout2DComponent>(entry.entity);
-        if (!cutout || !cutout->affectBackdrop || cutout->source == entt::null ||
-            !registry.valid(cutout->source)) continue;
-        if (const auto exclusion = contourForEntity(cutout->source,
-                entry.region.x, entry.region.y))
-        {
-            entry.region.exclusion = *exclusion;
-            entry.region.hasExclusion = true;
-        }
-    }
-    std::unordered_set<entt::entity> mergedParticipants;
-    for (auto& owner : orderedRegions)
-    {
-        const auto* group = registry.try_get<SystemBackdropUnionComponent>(owner.entity);
-        if (!group || owner.region.material != GlassMaterial::eLiquid) continue;
-        std::array<const OrderedBackdropRegion*, 3> participants {};
-        std::size_t count = 0u;
-        for (const auto entity : group->participants)
-        {
-            if (entity == entt::null || mergedParticipants.count(entity)) continue;
-            const auto found = std::find_if(orderedRegions.begin(), orderedRegions.end(),
-                [entity](const auto& entry) { return entry.entity == entity; });
-            if (found != orderedRegions.end() &&
-                found->region.material == owner.region.material &&
-                found->region.liquidBackend == owner.region.liquidBackend &&
-                std::none_of(participants.begin(), participants.begin() + count,
-                    [entity](const auto* entry) { return entry->entity == entity; }))
-                participants[count++] = &*found;
-        }
-        if (count < 2u || std::none_of(participants.begin(), participants.begin() + count,
-                [&](const auto* entry) { return entry->entity == owner.entity; })) continue;
-        float left = std::numeric_limits<float>::max();
-        float top = left;
-        float right = std::numeric_limits<float>::lowest();
-        float bottom = right;
-        for (std::size_t index = 0u; index < count; ++index)
-        {
-            const auto& region = participants[index]->region;
-            float flare = 0.0f;
-            if (region.shape == SystemBackdropShape::eNotchedSquircle)
-            {
-                const float progress = std::clamp((region.notchAmount - 0.85f) / 0.15f, 0.0f, 1.0f);
-                const float depth = region.notchDepth > 0.5f ? region.notchDepth :
-                    std::clamp(region.height * 0.62f, 0.0f, 92.0f);
-                flare = std::ceil(std::clamp(depth * 0.18f, 0.0f, region.height * 0.5f) *
-                    progress * progress);
-            }
-            left = std::min(left, region.x - flare);
-            top = std::min(top, region.y);
-            right = std::max(right, region.x + region.width + flare);
-            bottom = std::max(bottom, region.y + region.height);
-        }
-        auto merged = owner.region;
-        merged.x = left;
-        merged.y = top;
-        merged.width = right - left;
-        merged.height = bottom - top;
-        merged.shape = SystemBackdropShape::eRectangle;
-        merged.verticalStart = 0.0f;
-        merged.hasExclusion = false;
-        merged.contourCount = static_cast<std::uint32_t>(count);
-        merged.paintCapGradient = group->paintCapGradient;
-        merged.capGradient = group->capGradient;
-        merged.capColour = group->capColour;
-        for (std::size_t index = 0u; index < count; ++index)
-        {
-            merged.contours[index] = contourForRegion(participants[index]->region, left, top);
-            if (participants[index]->entity != owner.entity)
-                mergedParticipants.insert(participants[index]->entity);
-        }
-        owner.region = merged;
-    }
-    orderedRegions.erase(std::remove_if(orderedRegions.begin(), orderedRegions.end(),
-        [&](const auto& entry) { return mergedParticipants.count(entry.entity) != 0u; }),
-        orderedRegions.end());
-
-
-
-
-	std::stable_sort(
-		orderedRegions.begin(),
-		orderedRegions.end(),
-		[](const OrderedBackdropRegion& left, const OrderedBackdropRegion& right) {
-            const auto& a = left.visual;
-            const auto& b = right.visual;
-            if (a.alwaysOnTop != b.alwaysOnTop) return b.alwaysOnTop;
-            if (a.stackLayer != b.stackLayer) return a.stackLayer < b.stackLayer;
-            if (a.stackOrder != b.stackOrder) return a.stackOrder < b.stackOrder;
-            if (a.layer != b.layer) return a.layer < b.layer;
-            if (a.order != b.order) return a.order < b.order;
-			return entt::to_integral(left.entity) < entt::to_integral(right.entity);
-		});
-	std::vector<SystemBackdropRegion> regions;
-	regions.reserve(orderedRegions.size());
-	for (const OrderedBackdropRegion& entry : orderedRegions)
-	{
-        auto fade = entry.visual.viewportFade;
-        fade.rect *= glm::vec4(outputScaleX, outputScaleY, outputScaleX, outputScaleY);
-        fade.topHeight *= outputScaleY;
-        fade.bottomHeight *= outputScaleY;
-        const auto clip = entry.visual.clipRect * glm::vec4(outputScaleX, outputScaleY, outputScaleX, outputScaleY);
-        auto clipped = renderer2d_clip_backdrop_region(entry.region, clip, fade);
-        regions.insert(regions.end(), clipped.begin(), clipped.end());
-	}
-	return regions;
+    const auto cpuTiming = measure_cpu_phase(RendererCpuPhase::eBackdropGeometry);
+    if (!system_backdrop_available())
+        return {};
+    return vibrance::renderer::collect_backdrop_regions(renderer2DScene, renderTimeSeconds,
+        { renderExtent.width, renderExtent.height }, { outputExtent.width, outputExtent.height });
 }
 
-void Engine::Impl::apply_system_backdrop_regions(
+void VulkanRenderer::apply_system_backdrop_regions(
 	const std::vector<SystemBackdropRegion>& regions)
 {
 	const auto cpuTiming = measure_cpu_phase(RendererCpuPhase::eBackdropApply);
@@ -2558,7 +2222,7 @@ void Engine::Impl::apply_system_backdrop_regions(
 	}
 }
 
-void Engine::Impl::collect_gpu_render_timings(Frame& frame)
+void VulkanRenderer::collect_gpu_render_timings(Frame& frame)
 {
 	if (!gpuTimestampDiagnosticsEnabled)
 	{
@@ -2578,7 +2242,7 @@ void Engine::Impl::collect_gpu_render_timings(Frame& frame)
 		diagnosticGpuMaxMilliseconds, timings.totalMilliseconds);
 }
 
-void Engine::Impl::publish_completed_composition_frames()
+void VulkanRenderer::publish_completed_composition_frames()
 {
 	if (!compositionPresenter.available())
 	{
@@ -2649,7 +2313,7 @@ void Engine::Impl::publish_completed_composition_frames()
 	}
 }
 
-bool Engine::Impl::poll_pending_presentation()
+bool VulkanRenderer::poll_pending_presentation()
 {
 #if defined(_WIN32)
 	if (!rendererReady || compositionRecoveryPending || !compositionPresenter.available())
@@ -2673,7 +2337,7 @@ bool Engine::Impl::poll_pending_presentation()
 #endif
 }
 
-void Engine::Impl::draw()
+void VulkanRenderer::draw()
 {
     poll_retired_media_uploads();
 	RendererDrawActivity activity;
@@ -3489,7 +3153,7 @@ void Engine::Impl::draw()
 	frameIndex = (frameIndex + 1) % frameCountLocal;
 }
 
-bool Engine::Impl::set_external_backdrop_rgba(
+bool VulkanRenderer::set_external_backdrop_rgba(
 	uint32_t width,
 	uint32_t height,
 	const unsigned char* rgba,
@@ -3544,7 +3208,7 @@ bool Engine::Impl::set_external_backdrop_rgba(
 	return uploadedAny;
 }
 
-void Engine::Impl::clear_external_backdrop()
+void VulkanRenderer::clear_external_backdrop()
 {
 	if (!externalBackdropAvailable)
 	{
@@ -3554,7 +3218,7 @@ void Engine::Impl::clear_external_backdrop()
 	renderer2DScene.mark_dirty();
 }
 
-int Engine::Impl::update_timing(double currentTimeSeconds) 
+int VulkanRenderer::update_timing(double currentTimeSeconds)
 {
 	currentTime = currentTimeSeconds;
 	double delta = currentTime - lastTime;
@@ -3573,7 +3237,7 @@ int Engine::Impl::update_timing(double currentTimeSeconds)
 	return 0;
 }
 
-bool Engine::Impl::recreate_surface()
+bool VulkanRenderer::recreate_surface()
 {
 	if (!createSurface || !instance)
 	{
@@ -3611,7 +3275,7 @@ bool Engine::Impl::recreate_surface()
 	return true;
 }
 
-void Engine::Impl::resize(uint32_t width, uint32_t height)
+void VulkanRenderer::resize(uint32_t width, uint32_t height)
 {
 	if (framebufferWidth == width && framebufferHeight == height) return;
 
@@ -3621,7 +3285,7 @@ void Engine::Impl::resize(uint32_t width, uint32_t height)
 	swapchain.outdated = true;
 }
 
-Model3DHandle Engine::Impl::load_model_3d(const std::filesystem::path& path)
+Model3DHandle VulkanRenderer::load_model_3d(const std::filesystem::path& path)
 {
 	Model3DHandle handle = {};
 	if (!logicalDevice || !allocator || !mainCommandBuffer || !graphicsQueue)
@@ -3688,7 +3352,7 @@ Model3DHandle Engine::Impl::load_model_3d(const std::filesystem::path& path)
 	return handle;
 }
 
-Media2DHandle Engine::Impl::load_media_2d(const std::filesystem::path& path, const Media2DLoadOptions& options)
+Media2DHandle VulkanRenderer::load_media_2d(const std::filesystem::path& path, const Media2DLoadOptions& options)
 {
 	Media2DHandle handle = {};
 	if (!logicalDevice || !allocator || !mainCommandBuffer || !graphicsQueue)
@@ -3740,7 +3404,7 @@ Media2DHandle Engine::Impl::load_media_2d(const std::filesystem::path& path, con
 	return handle;
 }
 
-Media2DUploadResult Engine::Impl::upload_media_2d(
+Media2DUploadResult VulkanRenderer::upload_media_2d(
     const PreparedMedia2D& prepared, uint32_t maxFrameUploads)
 {
     poll_retired_media_uploads();
@@ -3796,7 +3460,7 @@ Media2DUploadResult Engine::Impl::upload_media_2d(
     return result;
 }
 
-void Engine::Impl::cancel_media_2d_upload(const PreparedMedia2D& prepared)
+void VulkanRenderer::cancel_media_2d_upload(const PreparedMedia2D& prepared)
 {
     const auto found = pendingMediaUploads.find(prepared.cache_key());
     if (found == pendingMediaUploads.end() || found->second.published) return;
@@ -3805,7 +3469,7 @@ void Engine::Impl::cancel_media_2d_upload(const PreparedMedia2D& prepared)
     poll_retired_media_uploads();
 }
 
-void Engine::Impl::poll_retired_media_uploads()
+void VulkanRenderer::poll_retired_media_uploads()
 {
     if (!hasRetiredPreparedMediaUploads) return;
     hasRetiredPreparedMediaUploads = false;
@@ -3828,7 +3492,7 @@ void Engine::Impl::poll_retired_media_uploads()
     }
 }
 
-void Engine::Impl::clear_pending_media_uploads()
+void VulkanRenderer::clear_pending_media_uploads()
 {
 
 
@@ -3839,7 +3503,7 @@ void Engine::Impl::clear_pending_media_uploads()
     hasRetiredPreparedMediaUploads = false;
 }
 
-bool Engine::Impl::set_present_mode(RendererPresentMode mode)
+bool VulkanRenderer::set_present_mode(RendererPresentMode mode)
 {
 	if (swapchain.presentModePreference == mode)
 	{
@@ -3854,22 +3518,22 @@ bool Engine::Impl::set_present_mode(RendererPresentMode mode)
 	return true;
 }
 
-RendererPresentMode Engine::Impl::present_mode_preference() const
+RendererPresentMode VulkanRenderer::present_mode_preference() const
 {
 	return swapchain.presentModePreference;
 }
 
-RendererPresentMode Engine::Impl::active_present_mode() const
+RendererPresentMode VulkanRenderer::active_present_mode() const
 {
 	return swapchain.activePresentMode;
 }
 
-std::vector<RendererPresentMode> Engine::Impl::available_present_modes() const
+std::vector<RendererPresentMode> VulkanRenderer::available_present_modes() const
 {
 	return swapchain.supportedPresentModes;
 }
 
-void Engine::Impl::set_target_frame_rate(uint32_t frameRate)
+void VulkanRenderer::set_target_frame_rate(uint32_t frameRate)
 {
 	targetFrameRate = std::min(frameRate, 1000u);
 	nextFrameDeadline = {};
@@ -3879,12 +3543,12 @@ void Engine::Impl::set_target_frame_rate(uint32_t frameRate)
 	nextCompositionBufferIndex = 0u;
 }
 
-uint32_t Engine::Impl::target_frame_rate() const
+uint32_t VulkanRenderer::target_frame_rate() const
 {
 	return targetFrameRate;
 }
 
-uint32_t Engine::Impl::recommended_ui_update_rate() const
+uint32_t VulkanRenderer::recommended_ui_update_rate() const
 {
 	if (externallyPacedFrameActive)
 	{
@@ -3909,33 +3573,33 @@ uint32_t Engine::Impl::recommended_ui_update_rate() const
 	return std::clamp(visibleRate, 60u, 240u);
 }
 
-AudioClipHandle Engine::Impl::load_audio_clip(const std::filesystem::path& path)
+AudioClipHandle VulkanRenderer::load_audio_clip(const std::filesystem::path& path)
 {
 	return audioEngine.load_clip(path);
 }
 
-AudioEngine& Engine::Impl::audio()
+AudioEngine& VulkanRenderer::audio()
 {
 	return audioEngine;
 }
 
-const AudioEngine& Engine::Impl::audio() const
+const AudioEngine& VulkanRenderer::audio() const
 {
 	return audioEngine;
 }
 
-bool Engine::Impl::load_renderer2d_font(const std::filesystem::path& path)
+bool VulkanRenderer::load_renderer2d_font(const std::filesystem::path& path)
 {
 	Renderer2DFontAtlasLoadOptions options = {};
 	return load_renderer2d_font(path, options);
 }
 
-bool Engine::Impl::load_renderer2d_font(const std::filesystem::path& path, const Renderer2DFontAtlasLoadOptions& options)
+bool VulkanRenderer::load_renderer2d_font(const std::filesystem::path& path, const Renderer2DFontAtlasLoadOptions& options)
 {
 	return load_renderer2d_font_internal(path, options, true);
 }
 
-bool Engine::Impl::load_renderer2d_font_internal(
+bool VulkanRenderer::load_renderer2d_font_internal(
 	const std::filesystem::path& path,
 	const Renderer2DFontAtlasLoadOptions& options,
 	bool explicitRequest)
@@ -3999,7 +3663,7 @@ bool Engine::Impl::load_renderer2d_font_internal(
 	return true;
 }
 
-void Engine::Impl::ensure_renderer2d_scene_glyphs()
+void VulkanRenderer::ensure_renderer2d_scene_glyphs()
 {
 	const auto cpuTiming = measure_cpu_phase(RendererCpuPhase::eGlyphScan);
 	const uint64_t sceneGeneration = renderer2DScene.frame_generation();
@@ -4080,7 +3744,7 @@ void Engine::Impl::ensure_renderer2d_scene_glyphs()
 	lastRenderer2DGlyphScanGeneration = renderer2DScene.frame_generation();
 }
 
-bool Engine::Impl::load_localisation_directory(const std::filesystem::path& directory)
+bool VulkanRenderer::load_localisation_directory(const std::filesystem::path& directory)
 {
 	const bool loaded = localisation_.load_directory(directory);
 	if (loaded)
@@ -4090,7 +3754,7 @@ bool Engine::Impl::load_localisation_directory(const std::filesystem::path& dire
 	return loaded;
 }
 
-bool Engine::Impl::load_localisation_directories(
+bool VulkanRenderer::load_localisation_directories(
 	const std::vector<std::filesystem::path>& directories)
 {
 	localisation_.clear();
@@ -4109,7 +3773,7 @@ bool Engine::Impl::load_localisation_directories(
 	return loadedAny;
 }
 
-bool Engine::Impl::set_locale(const std::string& localeValue)
+bool VulkanRenderer::set_locale(const std::string& localeValue)
 {
 	if (!localisation_.set_locale(localeValue))
 	{
@@ -4122,27 +3786,27 @@ bool Engine::Impl::set_locale(const std::string& localeValue)
 	return true;
 }
 
-std::string Engine::Impl::locale() const
+std::string VulkanRenderer::locale() const
 {
 	return localisation_.locale();
 }
 
-std::string Engine::Impl::resolve_text(const Text& text) const
+std::string VulkanRenderer::resolve_text(const Text& text) const
 {
 	return localisation_.resolve(text);
 }
 
-RenderBackend Engine::Impl::render_backend() const
+RenderBackend VulkanRenderer::render_backend() const
 {
 	return renderBackend;
 }
 
-PresentationBackend Engine::Impl::presentation_backend() const
+PresentationBackend VulkanRenderer::presentation_backend() const
 {
 	return activePresentationBackend;
 }
 
-bool Engine::Impl::system_backdrop_available() const
+bool VulkanRenderer::system_backdrop_available() const
 {
 #ifdef VIBRANCE_HAS_DESKTOP_BACKDROP
 	if (desktopBackdrop && desktopBackdrop->available()) return true;
@@ -4150,12 +3814,12 @@ bool Engine::Impl::system_backdrop_available() const
 	return compositionPresenter.available();
 }
 
-bool Engine::Impl::ready() const
+bool VulkanRenderer::ready() const
 {
 	return rendererReady;
 }
 
-std::string Engine::Impl::vulkan_api_version() const
+std::string VulkanRenderer::vulkan_api_version() const
 {
 	if (!physicalDevice)
 	{
@@ -4167,17 +3831,17 @@ std::string Engine::Impl::vulkan_api_version() const
 		std::to_string(vk::apiVersionPatch(version));
 }
 
-Localisation& Engine::Impl::localisation()
+Localisation& VulkanRenderer::localisation()
 {
 	return localisation_;
 }
 
-const Localisation& Engine::Impl::localisation() const
+const Localisation& VulkanRenderer::localisation() const
 {
 	return localisation_;
 }
 
-void Engine::Impl::refresh_localised_texts()
+void VulkanRenderer::refresh_localised_texts()
 {
 	auto view = renderer2DScene.registry().view<TextComponent, LocalisedTextComponent>();
 	bool refreshedAny = false;
@@ -4196,37 +3860,37 @@ void Engine::Impl::refresh_localised_texts()
 	}
 }
 
-uint32_t Engine::Impl::render_width() const
+uint32_t VulkanRenderer::render_width() const
 {
 	return renderExtent.width;
 }
 
-uint32_t Engine::Impl::render_height() const
+uint32_t VulkanRenderer::render_height() const
 {
 	return renderExtent.height;
 }
 
-Renderer2DScene& Engine::Impl::renderer2d_scene()
+Renderer2DScene& VulkanRenderer::renderer2d_scene()
 {
 	return renderer2DScene;
 }
 
-const Renderer2DScene& Engine::Impl::renderer2d_scene() const
+const Renderer2DScene& VulkanRenderer::renderer2d_scene() const
 {
 	return renderer2DScene;
 }
 
-Renderer2DFontAtlas& Engine::Impl::renderer2d_font_atlas()
+Renderer2DFontAtlas& VulkanRenderer::renderer2d_font_atlas()
 {
 	return renderer2DFontAtlas;
 }
 
-const Renderer2DFontAtlas& Engine::Impl::renderer2d_font_atlas() const
+const Renderer2DFontAtlas& VulkanRenderer::renderer2d_font_atlas() const
 {
 	return renderer2DFontAtlas;
 }
 
-Engine::Impl::~Impl()
+VulkanRenderer::~VulkanRenderer()
 {
 	if (logicalDevice && graphicsQueue)
 	{
@@ -4274,4 +3938,4 @@ Engine::Impl::~Impl()
     }
 }
 
-std::string Engine::graphics_api_version() const { return vulkan_api_version(); }
+std::string Engine::graphics_api_version() const { return impl->graphics_api_version(); }

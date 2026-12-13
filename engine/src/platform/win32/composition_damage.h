@@ -30,48 +30,37 @@ inline CompositionDamageRect composition_damage_union(CompositionDamageRect a,
         std::max(a.right, b.right), std::max(a.bottom, b.bottom)};
 }
 
-struct CompositionPresentDamage
-{
-    CompositionDamageRect copy, present;
-};
-
-
-
-
 class CompositionPresentDamageHistory
 {
 public:
-    CompositionPresentDamage prepare(std::uint32_t index, std::uint32_t width,
+    CompositionDamageRect prepare(std::uint32_t index, std::uint32_t width,
         std::uint32_t height, CompositionDamageRect ui, CompositionDamageRect optical) noexcept
     {
-        if (index >= copy_.size() || !width || !height) return {};
+        if (index >= pending_.size() || !width || !height) return {};
+        const CompositionDamageRect full {0, 0, static_cast<std::int32_t>(width),
+            static_cast<std::int32_t>(height)};
         if (width_ != width || height_ != height)
         {
             width_ = width;
             height_ = height;
-            const CompositionDamageRect full {0, 0, static_cast<std::int32_t>(width),
-                static_cast<std::int32_t>(height)};
-            copy_.fill(full);
-            present_.fill(full);
+            pending_.fill(full);
             previousOptical_ = {};
             preparedOptical_.fill({});
         }
 
-
         const auto invalidation = composition_damage_union(ui,
             composition_damage_union(previousOptical_, optical));
         preparedOptical_[index] = optical;
-        for (auto& pending : copy_) pending = composition_damage_union(pending, ui);
-        for (auto& pending : present_) pending = composition_damage_union(pending, invalidation);
-        return {copy_[index], present_[index]};
+        for (auto& pending : pending_)
+            pending = composition_damage_union(pending, invalidation);
+        return pending_[index].empty() ? full : pending_[index];
     }
 
     void commit(std::uint32_t index) noexcept
     {
-        if (index < copy_.size())
+        if (index < pending_.size())
         {
-            copy_[index] = {};
-            present_[index] = {};
+            pending_[index] = {};
             previousOptical_ = preparedOptical_[index];
         }
     }
@@ -79,7 +68,7 @@ public:
 
 private:
     std::uint32_t width_ = 0u, height_ = 0u;
-    std::array<CompositionDamageRect, VIBRANCE_COMPOSITION_MAX_BUFFERS> copy_ {}, present_ {};
+    std::array<CompositionDamageRect, VIBRANCE_COMPOSITION_MAX_BUFFERS> pending_ {};
     std::array<CompositionDamageRect, VIBRANCE_COMPOSITION_MAX_BUFFERS> preparedOptical_ {};
     CompositionDamageRect previousOptical_ {};
 };

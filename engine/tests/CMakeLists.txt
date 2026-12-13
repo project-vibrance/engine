@@ -20,7 +20,7 @@ target_compile_features(vibrance_playback_seek_policy_tests PRIVATE cxx_std_20)
 target_include_directories(vibrance_playback_seek_policy_tests PRIVATE ../include)
 add_test(NAME vibrance_playback_seek_policy_tests COMMAND vibrance_playback_seek_policy_tests)
 
-if(VIBRANCE_RENDER_BACKEND STREQUAL "Vulkan")
+if(NOT APPLE)
     add_executable(vibrance_liquid_refraction_profile_tests liquid_refraction_profile_tests.cpp)
     target_compile_features(vibrance_liquid_refraction_profile_tests PRIVATE cxx_std_20)
     target_include_directories(vibrance_liquid_refraction_profile_tests PRIVATE ../include)
@@ -117,6 +117,8 @@ if(WIN32)
     target_compile_definitions(vibrance_logger_utf8_tests PRIVATE VIBRANCE_TEST_UTF8_CODE_PAGE=1)
     set_tests_properties(vibrance_logger_utf8_tests PROPERTIES SKIP_RETURN_CODE 77)
 endif()
+vibrance_add_engine_test(vibrance_deferred_media_loader_tests deferred_media_loader_tests.cpp)
+set_tests_properties(vibrance_deferred_media_loader_tests PROPERTIES TIMEOUT 30)
 vibrance_add_engine_test(vibrance_media_preparation_tests media_preparation_tests.cpp)
 add_test(NAME vibrance_media_preparation_renderer_tests COMMAND vibrance_media_preparation_tests --renderer)
 set_tests_properties(vibrance_media_preparation_renderer_tests PROPERTIES SKIP_RETURN_CODE 77)
@@ -242,7 +244,7 @@ vibrance_add_engine_test(vibrance_animated_control_masks_tests animated_control_
 vibrance_add_engine_test(vibrance_scene_cache_ownership_tests scene_cache_ownership_tests.cpp)
 vibrance_add_engine_test(vibrance_horizontal_scroll_fade_tests horizontal_scroll_fade_tests.cpp)
 vibrance_add_engine_test(vibrance_viewport_fade_tests viewport_fade_tests.cpp)
-if(VIBRANCE_RENDER_BACKEND STREQUAL "Vulkan")
+if(NOT APPLE)
     add_executable(vibrance_media_pipeline_policy_tests media_pipeline_policy_tests.cpp)
     target_compile_features(vibrance_media_pipeline_policy_tests PRIVATE cxx_std_20)
     add_test(NAME vibrance_media_pipeline_policy_tests COMMAND vibrance_media_pipeline_policy_tests)
@@ -260,13 +262,25 @@ if(VIBRANCE_RENDER_BACKEND STREQUAL "Vulkan")
     add_test(NAME vibrance_vulkan_legacy_pipeline_tests COMMAND vibrance_vulkan_shader_profile_tests --pipelines)
     set_tests_properties(vibrance_vulkan_legacy_pipeline_tests PROPERTIES SKIP_RETURN_CODE 77)
     if(WIN32)
+        if(MSVC OR (MINGW AND CMAKE_CXX_COMPILER_ID MATCHES "Clang"))
+            set(expect_delayed_vulkan ON)
+            get_filename_component(toolchain_bin "${CMAKE_CXX_COMPILER}" DIRECTORY)
+            find_program(VIBRANCE_LLVM_READOBJ NAMES llvm-readobj HINTS "${toolchain_bin}")
+        endif()
         add_test(NAME vibrance_vulkan_loader_imports
             COMMAND "${CMAKE_COMMAND}"
                 "-DENGINE_BINARY=$<TARGET_FILE:vibrance_engine>"
                 "-DOBJDUMP=${CMAKE_OBJDUMP}"
+                "-DREADOBJ=${VIBRANCE_LLVM_READOBJ}"
+                "-DEXPECT_DELAYED=${expect_delayed_vulkan}"
                 -P "${CMAKE_CURRENT_SOURCE_DIR}/check_vulkan_loader_imports.cmake")
         vibrance_add_engine_test(vibrance_vulkan_pipeline_initialisation_tests vulkan_pipeline_initialisation_tests.cpp
             "${CMAKE_CURRENT_BINARY_DIR}/pipeline-initialisation-modern")
+        add_test(NAME vibrance_directx12_pipeline_initialisation_tests
+            COMMAND vibrance_vulkan_pipeline_initialisation_tests
+                "${CMAKE_CURRENT_BINARY_DIR}/pipeline-initialisation-directx12" --directx12)
+        set_tests_properties(vibrance_directx12_pipeline_initialisation_tests
+            PROPERTIES ENVIRONMENT "VIBRANCE_D3D12_DEBUG=1")
         add_test(NAME vibrance_vulkan_pipeline_initialisation_vulkan12_tests
             COMMAND vibrance_vulkan_pipeline_initialisation_tests
                 "${CMAKE_CURRENT_BINARY_DIR}/pipeline-initialisation-vulkan12")
@@ -539,6 +553,13 @@ if(WIN32)
     add_test(NAME vibrance_glfw_panel_native_resize_tests
         COMMAND vibrance_glfw_panel_drag_tests --native-resize)
     set_tests_properties(vibrance_glfw_panel_native_resize_tests PROPERTIES
+        SKIP_RETURN_CODE 77 TIMEOUT 30 RESOURCE_LOCK desktop_cursor)
+    add_test(NAME vibrance_glfw_foreground_blur_directx12_tests
+        COMMAND vibrance_glfw_panel_drag_tests --foreground-blur-directx12)
+    add_test(NAME vibrance_glfw_foreground_blur_vulkan_tests
+        COMMAND vibrance_glfw_panel_drag_tests --foreground-blur-vulkan)
+    set_tests_properties(vibrance_glfw_foreground_blur_directx12_tests
+        vibrance_glfw_foreground_blur_vulkan_tests PROPERTIES
         SKIP_RETURN_CODE 77 TIMEOUT 30 RESOURCE_LOCK desktop_cursor)
     if(VIBRANCE_WIN32_COMPOSITION_AVAILABLE)
         add_test(NAME vibrance_glfw_panel_retained_resize_tests

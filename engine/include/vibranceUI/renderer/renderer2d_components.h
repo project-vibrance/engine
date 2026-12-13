@@ -1815,6 +1815,7 @@ public:
 
 private:
     friend class Renderer2D;
+    friend class Renderer2DSceneRecorder;
     bool damage_pending(entt::entity entity, double currentTimeSeconds) const;
     void commit_presented_bounds(
         std::vector<std::pair<entt::entity, glm::uvec4>> bounds);

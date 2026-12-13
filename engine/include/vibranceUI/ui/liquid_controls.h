@@ -139,6 +139,7 @@ inline void ui_set_liquid_thumb_resting_style(Renderer2DScene& scene, entt::enti
 struct UiLiquidAutomaticStretch
 {
     std::optional<InteractiveVisual2DComponent> authored;
+    bool ownsPaintFade = false;
 };
 
 
@@ -247,6 +248,8 @@ inline void ui_update_liquid_controls(Renderer2DScene& scene, bool enabled,
             {
                 const auto authored = automatic->authored;
                 ui_disable_stretch_dynamics(scene, entity);
+                if (automatic->ownsPaintFade) ui_set_stretch_button_paint_fade(scene, entity, 0.0f);
+                else registry.remove<UiButtonPaintFade>(entity);
                 if (authored) registry.emplace_or_replace<InteractiveVisual2DComponent>(entity, *authored);
                 registry.remove<UiLiquidAutomaticStretch>(entity);
             }
@@ -355,7 +358,11 @@ inline void ui_update_liquid_controls(Renderer2DScene& scene, bool enabled,
                 desired = !input->enabled && visual.hasDisabled ? visual.disabled :
                     input->focused ? visual.focused : visual.idle;
             }
-            desired = ui_liquid_control_paint(desired, surface->preserveColour, options.liquidRim, appearance, options.liquidBackend);
+            const auto* button = registry.try_get<ButtonInputComponent>(entity);
+            if (button && saved->buttonVisual)
+                desired = ui_button_paint(registry, entity, *button, *saved->buttonVisual);
+            if (!button || !saved->buttonVisual || button->enabled || !saved->buttonVisual->hasDisabled)
+                desired = ui_liquid_control_paint(desired, surface->preserveColour, options.liquidRim, appearance, options.liquidBackend);
         }
         else
         {
@@ -444,6 +451,8 @@ inline void ui_update_liquid_controls(Renderer2DScene& scene, bool enabled,
         }
 #endif
         desired.opacity = style.opacity;
+        if (const auto* button = registry.try_get<ButtonInputComponent>(entity); button && surface)
+            ui_apply_button_paint_fade(registry, entity, *button, desired);
         if (saved->buttonVisual && surface)
         {
             auto& visual = registry.get<ButtonVisualComponent>(entity);
@@ -536,6 +545,8 @@ inline void ui_update_liquid_controls(Renderer2DScene& scene, bool enabled,
             gesture.returnResponse = 0.24f;
             gesture.returnDampingFraction = 0.64f;
             ui_enable_stretch_dynamics(scene, entity, gesture);
+            automatic.ownsPaintFade = !registry.any_of<UiStretchButtonPaint>(entity);
+            if (automatic.ownsPaintFade) ui_set_stretch_button_paint_fade(scene, entity, gesture.returnResponse);
             registry.emplace<UiLiquidAutomaticStretch>(entity, automatic);
         }
     };

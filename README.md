@@ -1,9 +1,9 @@
 # vibranceUI
 
 vibranceUI is a C++20 engine and installed SDK for retained UI, graphics,
-windowing, audio, media and native desktop integration. Windows and Linux use
-Vulkan; macOS uses Metal. Applications link to the installed `vibrance::engine`
-CMake target.
+windowing, audio, media and native desktop integration. Windows defaults to
+DirectX 12 and supports Vulkan as an alternative. Linux uses Vulkan and macOS
+uses Metal. Applications link to the installed `vibrance::engine` CMake target.
 
 | Task | Guide |
 | --- | --- |

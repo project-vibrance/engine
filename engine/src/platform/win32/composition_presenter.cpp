@@ -67,6 +67,7 @@ struct CompositionPresenter::Impl
     VibranceCompositionPresentFn present = nullptr;
     VibranceCompositionUploadFn upload = nullptr;
     VibranceCompositionSetRegionsFn setRegions = nullptr;
+    VibranceCompositionSetSharedSourcesFn setSharedSources = nullptr;
     VibranceCompositionLastErrorFn lastError = nullptr;
 #endif
     std::string lastRegionError;
@@ -79,6 +80,59 @@ struct CompositionPresenter::Impl
     bool ready = false;
 
 #if defined(_WIN32)
+    VibranceCompositionCreateFn create = nullptr;
+
+    bool load_bridge()
+    {
+        module = load_module();
+        if (!module)
+        {
+            Logger::fetch_logger()->warning(
+                "Windows Composition presenter is unavailable: "
+                "vibrance_win32_composition.dll was not found.");
+            return false;
+        }
+
+        const auto abiVersion = load_function<VibranceCompositionAbiVersionFn>(
+            module,
+            VIBRANCE_COMPOSITION_ABI_VERSION_SYMBOL);
+        create = load_function<VibranceCompositionCreateFn>(
+            module,
+            VIBRANCE_COMPOSITION_CREATE_SYMBOL);
+        lastError = load_function<VibranceCompositionLastErrorFn>(
+            module,
+            VIBRANCE_COMPOSITION_LAST_ERROR_SYMBOL);
+        destroy = load_function<VibranceCompositionDestroyFn>(
+            module,
+            VIBRANCE_COMPOSITION_DESTROY_SYMBOL);
+        resize = load_function<VibranceCompositionResizeFn>(
+            module, VIBRANCE_COMPOSITION_RESIZE_SYMBOL);
+        acquire = load_function<VibranceCompositionAcquireFn>(
+            module,
+            VIBRANCE_COMPOSITION_ACQUIRE_SYMBOL);
+        present = load_function<VibranceCompositionPresentFn>(
+            module,
+            VIBRANCE_COMPOSITION_PRESENT_SYMBOL);
+        upload = load_function<VibranceCompositionUploadFn>(
+            module,
+            VIBRANCE_COMPOSITION_UPLOAD_SYMBOL);
+        setRegions = load_function<VibranceCompositionSetRegionsFn>(
+            module,
+            VIBRANCE_COMPOSITION_SET_REGIONS_SYMBOL);
+        setSharedSources = load_function<VibranceCompositionSetSharedSourcesFn>(
+            module, VIBRANCE_COMPOSITION_SET_SHARED_SOURCES_SYMBOL);
+        if (!abiVersion || !create || !destroy || !resize || !acquire ||
+            !present || !upload || !setRegions ||
+            abiVersion() != VIBRANCE_COMPOSITION_ABI_VERSION)
+        {
+            Logger::fetch_logger()->warning(
+                "Windows Composition presenter ABI is missing or incompatible.");
+            return false;
+        }
+
+        return true;
+    }
+
     static HMODULE load_module()
     {
         wchar_t enginePath[MAX_PATH] {};
@@ -258,7 +312,10 @@ CompositionPresenter::CompositionPresenter() :
 {
 }
 
-CompositionPresenter::~CompositionPresenter() = default;
+CompositionPresenter::~CompositionPresenter()
+{
+    shutdown({});
+}
 
 bool CompositionPresenter::initialise(
     void* nativeWindow,
@@ -290,47 +347,8 @@ bool CompositionPresenter::initialise(
     }
 
     shutdown(logicalDevice);
-    impl->module = Impl::load_module();
-    if (!impl->module)
+    if (!impl->load_bridge())
     {
-        Logger::fetch_logger()->warning(
-            "Windows Composition presenter is unavailable: "
-            "vibrance_win32_composition.dll was not found.");
-        return false;
-    }
-
-    const auto abiVersion = Impl::load_function<VibranceCompositionAbiVersionFn>(
-        impl->module,
-        VIBRANCE_COMPOSITION_ABI_VERSION_SYMBOL);
-    const auto create = Impl::load_function<VibranceCompositionCreateFn>(
-        impl->module,
-        VIBRANCE_COMPOSITION_CREATE_SYMBOL);
-    impl->lastError = Impl::load_function<VibranceCompositionLastErrorFn>(
-        impl->module,
-        VIBRANCE_COMPOSITION_LAST_ERROR_SYMBOL);
-    impl->destroy = Impl::load_function<VibranceCompositionDestroyFn>(
-        impl->module,
-        VIBRANCE_COMPOSITION_DESTROY_SYMBOL);
-    impl->resize = Impl::load_function<VibranceCompositionResizeFn>(
-        impl->module, VIBRANCE_COMPOSITION_RESIZE_SYMBOL);
-    impl->acquire = Impl::load_function<VibranceCompositionAcquireFn>(
-        impl->module,
-        VIBRANCE_COMPOSITION_ACQUIRE_SYMBOL);
-    impl->present = Impl::load_function<VibranceCompositionPresentFn>(
-        impl->module,
-        VIBRANCE_COMPOSITION_PRESENT_SYMBOL);
-    impl->upload = Impl::load_function<VibranceCompositionUploadFn>(
-        impl->module,
-        VIBRANCE_COMPOSITION_UPLOAD_SYMBOL);
-    impl->setRegions = Impl::load_function<VibranceCompositionSetRegionsFn>(
-        impl->module,
-        VIBRANCE_COMPOSITION_SET_REGIONS_SYMBOL);
-    if (!abiVersion || !create || !impl->destroy || !impl->resize || !impl->acquire ||
-        !impl->present || !impl->upload || !impl->setRegions ||
-        abiVersion() != VIBRANCE_COMPOSITION_ABI_VERSION)
-    {
-        Logger::fetch_logger()->warning(
-            "Windows Composition presenter ABI is missing or incompatible.");
         shutdown(logicalDevice);
         return false;
     }
@@ -378,7 +396,7 @@ bool CompositionPresenter::initialise(
     {
         buffers[index].index = index;
     }
-    impl->bridge = create(
+    impl->bridge = impl->create(
         &createInfo,
         buffers.data(),
         static_cast<std::uint32_t>(buffers.size()));
@@ -428,12 +446,46 @@ bool CompositionPresenter::initialise(
 #endif
 }
 
+bool CompositionPresenter::set_shared_sources(std::span<void* const> handles)
+{
+    return available() && impl->setSharedSources &&
+        impl->setSharedSources(impl->bridge, handles.data(), static_cast<std::uint32_t>(handles.size())) != 0u;
+}
+
+bool CompositionPresenter::initialise_cpu(void* nativeWindow, std::uint32_t adapterLow,
+    std::int32_t adapterHigh, std::uint32_t width, std::uint32_t height,
+    std::uint32_t bufferCount, bool transparentFramebuffer)
+{
+    shutdown({});
+    if (!nativeWindow || !width || !height || !impl->load_bridge()) return false;
+    const auto count = std::clamp(bufferCount, 2u, VIBRANCE_COMPOSITION_MAX_BUFFERS);
+    const auto flags = VIBRANCE_COMPOSITION_CREATE_CPU_UPLOAD |
+        (transparentFramebuffer ? VIBRANCE_COMPOSITION_CREATE_TRANSPARENT_FRAMEBUFFER : 0u);
+    const VibranceCompositionCreateInfo info {
+        sizeof(VibranceCompositionCreateInfo), width, height, count, adapterLow, adapterHigh, flags, nativeWindow };
+    std::vector<VibranceCompositionBuffer> buffers(count);
+    impl->bridge = impl->create(&info, buffers.data(), count);
+    if (!impl->bridge)
+    {
+        const char* detail = impl->lastError ? impl->lastError() : nullptr;
+        if (detail && detail[0])
+            Logger::fetch_logger()->warning(std::string("Windows Composition bridge: ") + detail);
+        shutdown({});
+        return false;
+    }
+    impl->images.resize(count);
+    impl->width = width;
+    impl->height = height;
+    impl->ready = true;
+    return true;
+}
+
 bool CompositionPresenter::resize(vk::PhysicalDevice physicalDevice,
     vk::Device logicalDevice, std::uint32_t width, std::uint32_t height)
 {
-    if (!available() || !physicalDevice || !logicalDevice || !width || !height)
+    if (!available() || !width || !height || (impl->gpuInterop && (!physicalDevice || !logicalDevice)))
         return false;
-    if (logicalDevice.waitIdle() != vk::Result::eSuccess) return false;
+    if (logicalDevice && logicalDevice.waitIdle() != vk::Result::eSuccess) return false;
     std::vector<VibranceCompositionBuffer> buffers(impl->images.size());
     if (!impl->resize(impl->bridge, width, height, buffers.data(),
             static_cast<std::uint32_t>(buffers.size())))
@@ -484,6 +536,7 @@ void CompositionPresenter::shutdown(vk::Device logicalDevice)
     impl->present = nullptr;
     impl->upload = nullptr;
     impl->setRegions = nullptr;
+    impl->setSharedSources = nullptr;
     impl->lastError = nullptr;
     impl->lastRegionError.clear();
     impl->gpuInterop = false;

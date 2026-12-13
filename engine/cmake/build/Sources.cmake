@@ -5,6 +5,7 @@ set(ENGINE_SOURCES
     src/renderer/common/scene.cpp
     src/renderer/common/font_atlas.cpp
     src/renderer/common/media2d.cpp
+    src/renderer/common/deferred_media_loader.cpp
     src/renderer/common/text_direction.cpp
     src/animation/lottie.cpp
     src/audio/audio.cpp
@@ -15,12 +16,14 @@ set(ENGINE_SOURCES
     src/core/logger.cpp
     src/core/liquid_glass_runtime.cpp
     src/core/process.cpp
+    src/core/offering_context.cpp
     src/core/secure_credential.cpp
     src/core/single_instance.cpp
     src/display/foreground.cpp
     src/display/placement.cpp
     src/display/preferences.cpp
     src/glfw/panel_window.cpp
+    src/glfw/panel_window_scaling.cpp
     src/glfw/ui_surface.cpp
     src/glfw/ui_window.cpp
     src/glfw/window.cpp
@@ -50,6 +53,8 @@ set(ENGINE_SOURCES
 )
 if(APPLE)
     list(APPEND ENGINE_SOURCES
+        src/platform/macos/locale.mm
+        src/glfw/window_glass_macos.mm
         src/platform/macos/native_files.mm
         src/platform/macos/font_file.mm
         src/platform/macos/image_services.mm
@@ -59,7 +64,7 @@ if(APPLE)
         src/renderer/metal/surface.mm
         src/renderer/metal/native_glass.mm
         src/renderer/metal/mesh.cpp)
-    set_source_files_properties(src/platform/macos/native_files.mm src/platform/macos/font_file.mm src/platform/macos/image_services.mm src/platform/macos/desktop_wallpaper.mm src/renderer/metal/native_glass.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+    set_source_files_properties(src/glfw/window_glass_macos.mm src/platform/macos/locale.mm src/platform/macos/native_files.mm src/platform/macos/font_file.mm src/platform/macos/image_services.mm src/platform/macos/desktop_wallpaper.mm src/renderer/metal/native_glass.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
 else()
     list(APPEND ENGINE_SOURCES src/core/vma_usage.cpp src/factories/mesh_factory.cpp
         src/renderer/vulkan/buffer.cpp
@@ -88,7 +93,12 @@ if(WIN32)
         src/platform/win32/image_services.cpp
         src/platform/win32/native_files.cpp
         src/platform/win32/native_tray.cpp
-        src/platform/win32/composition_presenter.cpp)
+        src/platform/win32/composition_presenter.cpp
+        src/renderer/directx12/device.cpp
+        src/renderer/directx12/pipelines.cpp
+        src/renderer/directx12/renderer.cpp
+        src/renderer/directx12/scene.cpp
+        src/renderer/directx12/resources.cpp)
 elseif(APPLE)
     list(APPEND ENGINE_SOURCES src/glfw/window_macos.mm src/platform/macos/native_tray.mm
         src/media/session_macos.mm src/audio/loopback_capture_macos.mm)

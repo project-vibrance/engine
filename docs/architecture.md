@@ -36,6 +36,7 @@ one source of truth in `engine/include/vibranceUI`; installation copies that tre
 | `glfw` | Native window ownership, event routing, UI surfaces and hosted panels |
 | `graphics` | Backdrop contracts, CPU colour/image utilities and SVG colour templates |
 | `renderer/common` | Retained scenes, render planning, fonts, text positioning and media preparation |
+| `renderer/directx12` | Direct3D 12 device resources, command recording and Windows presentation |
 | `renderer/vulkan` | Vulkan device resources, commands, shaders and presentation |
 | `renderer/metal` | Metal resources, shaders, presentation and AppKit glass integration |
 | `ui` | Layout, input, styles, controls, dialogs, modal lifecycle and colour picking |
@@ -64,6 +65,23 @@ Public APIs describe generic state and operations. Private headers under `src/`
 may describe backend policies and native companion protocols; applications should
 use installed headers. Platform helpers are reached through the public facade
 for their service.
+
+## Reusing application services
+
+- `ui_set_stretch_button_paint_fade` opts a button into a release fade with a
+  duration in seconds. GLFW hosts advance it with the other timed controls.
+- `DeferredMediaLoader` prepares an image on its worker. Request and pump on the
+  owning UI thread, supply a placeholder while the request is pending, and
+  clear the loader with the owning engine before replacing that engine.
+- `Localisation::match_locale` resolves a locale against the dictionaries an
+  application has loaded. `renderer2d_append_locale_font_fallbacks` prioritises
+  matching entries from a caller's font list.
+- `vibrance::relaunch_offering` uses the same host launch context as Bootstrap.
+  `vibrance_install_runtime_companions` installs the engine companions into the
+  caller's chosen runtime directory.
+- Call `vibrance_enable_https()` and link `vibrance::https` to opt into streaming
+  downloads. Set the size, deadline and redirect limit per request. A bearer
+  token disables redirects.
 
 ## Rendering and lifetime
 
@@ -101,3 +119,16 @@ preview composition remain outside the engine.
 
 The engine is distributed as one shared library plus its required companions.
 These source modules organise ownership without introducing extra runtime layers.
+
+The Vulkan and DirectX 12 renderers share scene shader sources. On Windows,
+SPIRV-Cross translates them to HLSL and DXC embeds the compiled DXIL in the
+engine. The DirectX 12 presentation shaders are authored in HLSL.
+
+DXC can also compile HLSL to Vulkan SPIR-V. A clear-pass prototype produced
+validated Vulkan 1.2 SPIR-V with an RGBA8 storage image and a push constant,
+as well as Shader Model 6.0 DXIL. A full HLSL migration would need to preserve
+descriptor locations, buffer and constant layouts, texture formats and the
+Vulkan shader profiles. Rendering comparisons are needed for the blur, text,
+media and 3D passes before replacing their shared sources. SPIRV-Cross also
+generated Metal Shading Language from the prototype. Metal pipeline bindings
+and rendering still need validation on macOS.

@@ -375,7 +375,7 @@ struct GlfwPanelWindowHostOptions
     uint32_t maxRenderPixels = 0;
     uint32_t msaaSamples = 4;
     RendererPresentMode presentMode = RendererPresentMode::eAuto;
-    RenderBackend renderBackend = default_render_backend();
+    RenderBackend renderBackend = configured_render_backend();
     PresentationBackend presentationBackend = PresentationBackend::eNative;
     uint32_t targetFrameRate = 0;
 

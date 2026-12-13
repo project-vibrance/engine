@@ -407,6 +407,49 @@ try
         ++checks;
     }
 
+    for (const auto alpha : { uint8_t(176), uint8_t(255) })
+    {
+        const std::array<uint8_t, 4> backdrop { 56u, 92u, 126u, alpha };
+        std::vector<uint8_t> pixels(width * height * 4u);
+        for (size_t offset = 0u; offset < pixels.size(); offset += backdrop.size())
+            std::copy(backdrop.begin(), backdrop.end(), pixels.begin() + offset);
+        gpu.set_input_pixels(0u, pixels);
+        gpu.set_input_pixels(3u, pixels);
+
+        Case paint;
+        paint.constants.rect = { 48.0f, 48.0f, 104.0f, 42.0f };
+        paint.constants.color0 = { 0.82f, 0.69f, 0.44f, 0.55f };
+        paint.constants.effect0 = { 21.0f, 0.0f, 0.65f, 1.0f };
+        paint.constants.data = { 2u, 0u, 0u, 0u };
+        paint.dispatchWidth = width;
+        paint.dispatchHeight = height;
+        auto lens = paint;
+        lens.constants.effect0 = { 5.0f, 21.0f, 1.0f, 1.0f };
+        lens.constants.data = { 2u, liquidFlag | (1u << 13u) | (1u << 19u), 40u, 0u };
+        const auto retained = gpu.run(lens, true, 1u, false, false, false, false, nullptr, true, 0u,
+            nullptr, nullptr, &paint);
+
+        std::fill(pixels.begin(), pixels.end(), 0u);
+        gpu.set_input_pixels(0u, pixels);
+        lens.constants.data[2] |= staticBackdrop;
+        const auto active = gpu.run(lens, true, 1u, false, false, false, false, nullptr, true, 0u,
+            nullptr, nullptr, &paint);
+        const auto centre = (69u * width + 100u) * 4u;
+        const float activeAlpha = active.bytes[centre + 3u] / 255.0f;
+        const float cachedWeight = alpha / 255.0f * (1.0f - activeAlpha);
+        const float combinedAlpha = activeAlpha + cachedWeight;
+        if (std::abs(combinedAlpha * 255.0f - retained.bytes[centre + 3u]) > 2.0f)
+            throw std::runtime_error("A moving painted lens must retain its resting alpha over cached glass");
+        for (size_t channel = 0u; channel < 3u; ++channel)
+        {
+            const float colour = (active.bytes[centre + channel] * activeAlpha +
+                backdrop[channel] * cachedWeight) / combinedAlpha;
+            if (std::abs(colour - retained.bytes[centre + channel]) > 2.0f)
+                throw std::runtime_error("A moving painted lens must retain its resting colour over cached glass");
+        }
+        ++checks;
+    }
+
 
     Harness contactGpu(width, height, shape, shape);
     for (const float scale : { 1.0f, 2.0f })

@@ -3,6 +3,8 @@
 
 if(APPLE)
     set(VIBRANCE_RENDER_BACKEND Metal)
+elseif(WIN32)
+    set(VIBRANCE_RENDER_BACKEND DirectX12)
 else()
     set(VIBRANCE_RENDER_BACKEND Vulkan)
 endif()
@@ -16,6 +18,9 @@ if(APPLE)
     include("${CMAKE_CURRENT_SOURCE_DIR}/src/renderer/metal/shaders.cmake")
 else()
     include("${CMAKE_CURRENT_SOURCE_DIR}/src/renderer/vulkan/shaders.cmake")
+    if(WIN32)
+        include(src/renderer/directx12/shaders.cmake)
+    endif()
 endif()
 
 

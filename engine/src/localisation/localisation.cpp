@@ -8,25 +8,102 @@
 #include <algorithm>
 #include <cctype>
 #include <charconv>
+#include <cstdlib>
 #include <filesystem>
 #include <iomanip>
 #include <optional>
 #include <sstream>
 
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
+std::string normalise_locale_tag(std::string_view locale)
+{
+    std::string result(locale.substr(0, locale.find_first_of(".@")));
+    for (auto& character : result)
+    {
+        if (character == '-') character = '_';
+        else if (character >= 'A' && character <= 'Z') character += 'a' - 'A';
+    }
+    const auto language = std::string_view(result).substr(0, result.find('_'));
+    if (language == "iw") result.replace(0, 2, "he");
+    if (language == "in") result.replace(0, 2, "id");
+    return result;
+}
+
 namespace
 {
-    std::string normalise_locale(std::string_view locale)
+    std::string_view locale_language(std::string_view locale)
     {
-
-        std::string out;
-        out.reserve(locale.size());
-        for (char ch : locale)
-        {
-            out.push_back(ch == '-' ? '_' : static_cast<char>(std::tolower(static_cast<unsigned char>(ch))));
-        }
-        return out;
+        return locale.substr(0, locale.find('_'));
     }
 
+    std::string_view chinese_script(std::string_view tag)
+    {
+        std::string_view script = "hans";
+        for (auto separator = tag.find('_'); separator != tag.npos; separator = tag.find('_'))
+        {
+            tag.remove_prefix(separator + 1);
+            const auto part = tag.substr(0, tag.find('_'));
+            if (part.size() == 1) break;
+            if (part == "hans" || part == "hant") return part;
+            if (part == "tw" || part == "hk" || part == "mo") script = "hant";
+        }
+        return script;
+    }
+}
+
+std::string_view match_locale_tag(std::string_view locale, std::span<const std::string_view> available)
+{
+    const auto tag = normalise_locale_tag(locale);
+    if (tag.empty()) return {};
+    auto candidateTag = tag;
+    while (!candidateTag.empty())
+    {
+        for (auto candidate : available)
+            if (normalise_locale_tag(candidate) == candidateTag) return candidate;
+        const auto split = candidateTag.rfind('_');
+        if (split == candidateTag.npos) break;
+        candidateTag.resize(split);
+    }
+
+    const auto language = locale_language(tag);
+    std::string_view languageMatch;
+    for (auto candidate : available)
+    {
+        const auto normalised = normalise_locale_tag(candidate);
+        if (locale_language(normalised) != language) continue;
+        if (language != "zh" || chinese_script(normalised) == chinese_script(tag)) return candidate;
+        if (languageMatch.empty()) languageMatch = candidate;
+    }
+    return languageMatch;
+}
+
+#if !defined(__APPLE__)
+std::string system_locale_tag()
+{
+#if defined(_WIN32)
+    wchar_t name[LOCALE_NAME_MAX_LENGTH] {};
+    const auto length = GetUserDefaultLocaleName(name, LOCALE_NAME_MAX_LENGTH);
+    return length > 1 ? std::string(name, name + length - 1) : std::string {};
+#else
+    for (const auto variable : { "LANGUAGE", "LC_ALL", "LC_MESSAGES", "LANG" })
+        if (const auto* value = std::getenv(variable); value && *value)
+        {
+            const std::string_view locale(value);
+            return std::string(locale.substr(0, locale.find(':')));
+        }
+    return {};
+#endif
+}
+#endif
+
+namespace
+{
     void append_utf8(std::string& out, uint32_t codepoint)
     {
 
@@ -424,7 +501,7 @@ bool Localisation::load_file(
     {
         locale = vibrance::path_utf8(path.stem());
     }
-    locale = normalise_locale(locale);
+    locale = normalise_locale_tag(locale);
     if (locale.empty())
     {
         return false;
@@ -473,7 +550,7 @@ void Localisation::clear()
 
 bool Localisation::set_locale(std::string locale)
 {
-    locale = normalise_locale(locale);
+    locale = normalise_locale_tag(locale);
     if (locale.empty() || !has_locale(locale))
     {
         return false;
@@ -489,7 +566,7 @@ const std::string& Localisation::locale() const
 
 void Localisation::set_default_locale(std::string locale)
 {
-    locale = normalise_locale(locale);
+    locale = normalise_locale_tag(locale);
     if (!locale.empty())
     {
         defaultLocale_ = std::move(locale);
@@ -516,6 +593,15 @@ std::vector<std::string> Localisation::available_locales() const
 bool Localisation::has_locale(std::string_view locale) const
 {
     return dictionary_for(locale) != nullptr;
+}
+
+std::string Localisation::match_locale(std::string_view locale, std::string_view fallback) const
+{
+    const auto locales = available_locales();
+    const std::vector<std::string_view> available(locales.begin(), locales.end());
+    const auto selected = match_locale_tag(locale, available);
+    if (!selected.empty()) return std::string(selected);
+    return std::string(match_locale_tag(fallback, available));
 }
 
 bool Localisation::has_translation(std::string_view key, std::string_view locale) const
@@ -626,13 +712,13 @@ std::string Localisation::locale_text(std::string_view locale) const
 
 const Localisation::Dictionary* Localisation::dictionary_for(std::string_view locale) const
 {
-    const auto it = dictionaries_.find(normalise_locale(locale));
+    const auto it = dictionaries_.find(normalise_locale_tag(locale));
     return it != dictionaries_.end() ? &it->second : nullptr;
 }
 
 const Localisation::Dictionary* Localisation::language_dictionary_for(std::string_view locale) const
 {
-    const std::string normalised = normalise_locale(locale);
+    const std::string normalised = normalise_locale_tag(locale);
     const std::size_t underscore = normalised.find('_');
     if (underscore == std::string::npos)
     {

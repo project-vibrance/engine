@@ -151,27 +151,26 @@ int main()
     for (std::uint32_t index = 0; index < VIBRANCE_COMPOSITION_MAX_BUFFERS; ++index)
     {
         const auto first = history.prepare(index, 64, 32, {}, largeOptical);
-        check(first.copy == full && first.present == full,
+        check(first == full,
             "Every rotating back buffer must initialise its complete image");
         history.commit(index);
     }
     const CompositionDamageRect a {10, 8, 14, 12}, b {24, 9, 28, 13};
     const auto partial = history.prepare(0, 64, 32, a, largeOptical);
-    check(partial.copy == a && partial.present == largeOptical,
-        "A complete optical invalidation halo must not widen sharp UI copy damage");
+    check(partial == largeOptical,
+        "The fresh UI copy must cover the complete optical invalidation");
 
 
     history.prepare(1, 64, 32, b, {});
     history.commit(1);
     const auto accumulated = history.prepare(0, 64, 32, {}, {});
-    check(accumulated.copy == composition_damage_union(a, b) &&
-        accumulated.present == largeOptical,
-        "Both copy and optical histories must survive until successful present");
+    check(accumulated == largeOptical,
+        "Optical damage must survive until a successful present");
     history.commit(0);
     const auto opticalOnly = history.prepare(0, 64, 32, {}, largeOptical);
-    check(opticalOnly.copy.empty() && opticalOnly.present == largeOptical,
-        "Optical-only invalidation must retain fresh UI pixels without another GPU copy");
-    check(history.prepare(0, 80, 40, {}, {}).copy == CompositionDamageRect{0, 0, 80, 40},
+    check(opticalOnly == largeOptical,
+        "Optical-only invalidation must refresh the pixels declared dirty");
+    check(history.prepare(0, 80, 40, {}, {}) == CompositionDamageRect{0, 0, 80, 40},
         "Resize must discard old damage history and initialise the new image");
 
 
@@ -196,19 +195,19 @@ int main()
             for (auto column = current.left; column < current.right; ++column)
                 source[y * 64u + column] = 0xffff0000u;
         const auto update = history.prepare(index, 64u, 32u,
-            composition_damage_union(previous, current), largeOptical);
-        for (auto y = update.copy.top; y < update.copy.bottom; ++y)
-            for (auto column = update.copy.left; column < update.copy.right; ++column)
+            composition_damage_union(previous, current), {});
+        for (auto y = update.top; y < update.bottom; ++y)
+            for (auto column = update.left; column < update.right; ++column)
                 retained[index][y * 64u + column] = source[y * 64u + column];
         check(retained[index] == source,
             "Partial copies must match complete copies, including erased positions and retained background");
-        copiedPixels += update.copy.pixels();
+        copiedPixels += update.pixels();
         fullCopyPixels += full.pixels();
         history.commit(index);
         previous = current;
     }
     check(copiedPixels * 4u < fullCopyPixels,
-        "Small UI changes under a large glass halo should copy substantially fewer pixels");
+        "Small UI changes should copy substantially fewer pixels");
     history.reset();
     const CompositionDamageRect oldLens { 2, 2, 18, 18 };
     const CompositionDamageRect newLens { 40, 8, 60, 28 };
@@ -225,10 +224,10 @@ int main()
     for (int y = 0; y < 32; ++y)
         for (int x = 0; x < 64; ++x) desktop[y * 64 + x] = nativePixel(x, y, oldLens);
     const auto moved = history.prepare(0, 64, 32, a, newLens);
-    check(moved.copy == a && moved.present == composition_damage_union(oldLens, newLens),
-        "Moving a lens must invalidate its old optical footprint without widening the UI copy");
-    for (int y = moved.present.top; y < moved.present.bottom; ++y)
-        for (int x = moved.present.left; x < moved.present.right; ++x)
+    check(moved == composition_damage_union(oldLens, newLens),
+        "Moving a lens must refresh both its old and new footprints");
+    for (int y = moved.top; y < moved.bottom; ++y)
+        for (int x = moved.left; x < moved.right; ++x)
             desktop[y * 64 + x] = nativePixel(x, y, newLens);
     for (int y = 0; y < 32; ++y)
         for (int x = 0; x < 64; ++x)
@@ -236,14 +235,14 @@ int main()
                 "A moved native lens must leave every exposed desktop pixel equal to a complete repaint");
 
     const auto deferred = history.prepare(0, 64, 32, {}, newLens);
-    check(deferred.present == composition_damage_union(oldLens, newLens),
+    check(deferred == composition_damage_union(oldLens, newLens),
         "A deferred optical move must retain the previous accepted lens footprint");
     history.commit(0);
     const auto removed = history.prepare(0, 64, 32, {}, {});
-    check(removed.copy.empty() && removed.present == newLens,
-        "Removing a lens must repaint its former desktop halo without another UI texture copy");
-    for (int y = removed.present.top; y < removed.present.bottom; ++y)
-        for (int x = removed.present.left; x < removed.present.right; ++x)
+    check(removed == newLens,
+        "Removing a lens must refresh its former desktop halo");
+    for (int y = removed.top; y < removed.bottom; ++y)
+        for (int x = removed.left; x < removed.right; ++x)
             desktop[y * 64 + x] = nativePixel(x, y, {});
     for (int y = 0; y < 32; ++y)
         for (int x = 0; x < 64; ++x)
@@ -251,7 +250,7 @@ int main()
                 "Removing a native lens must restore the desktop without retained optical trails");
     history.commit(0);
     const auto settled = history.prepare(0, 64, 32, {}, {});
-    check(settled.copy.empty() && settled.present.empty(),
-        "A completed optical removal must not retain recurring desktop invalidation");
+    check(settled == full,
+        "A present without a dirty rectangle requires a complete fresh copy");
     return passed ? 0 : 1;
 }

@@ -1,6 +1,6 @@
 # Platforms
 
-The build selects one renderer backend and one set of native providers. Service
+The build selects platform renderers and native providers. Service
 availability is queried separately from renderer readiness. A valid API call can
 return an unsupported or unavailable result when its provider is absent.
 
@@ -8,9 +8,26 @@ return an unsupported or unavailable result when its provider is absent.
 
 | Host | Renderer | Contract |
 | --- | --- | --- |
-| Windows | Vulkan with optional Windows Composition presentation | Vulkan 1.2 through 1.4 |
+| Windows | DirectX 12 by default, with Vulkan selectable | Shader Model 6.0 and typed UAV loads, or Vulkan 1.2 through 1.4 |
 | Linux | Vulkan | Vulkan 1.2 through 1.4 |
 | macOS | Metal | Metal 3; deployment target macOS 13 or newer |
+
+On Windows, set the renderer for a process before launch. This PowerShell
+example selects Vulkan for Vibrance and its child processes.
+
+```powershell
+$env:VIBRANCE_RENDER_BACKEND = "vulkan"
+.\Vibrance.exe
+```
+
+Remove the environment variable to restore the default. SDK callers can set
+the `renderBackend` field in `EngineCreateInfo` or the GLFW host options. Backend
+selection applies when each `Engine` is created.
+
+DirectX 12 and Vulkan share scene recording and shader sources for retained UI,
+text, effects, media and hosted 3D. DirectX 12 uses DXGI for native windows and
+can share textures with the Windows Composition companion for system backdrops.
+The companion also accepts readback when resource sharing is unavailable.
 
 The Vulkan loader and physical device are negotiated independently. The supported
 range is defined in `renderer/vulkan/vulkan_api_policy.h`; newer loaders remain
@@ -19,13 +36,13 @@ variants. Vulkan 1.3/1.4 use the modern SPIR-V 1.6 variants. Selection occurs du
 initialisation; the existing frame and rendering command paths are shared.
 
 The Vulkan allocator resolves functions dynamically using the negotiated device
-version. The Windows engine DLL must not statically import Vulkan 1.3 allocator
-entry points: an older loader would reject the DLL before version negotiation
-or the Vulkan 1.2 compatibility path can run. The loader-import regression test
+version. The Windows engine DLL delay-loads Vulkan with LLVM-MinGW and MSVC. Its Vulkan
+imports use entry points available in Vulkan 1.2, so older loaders can reach
+version negotiation. The loader-import regression test
 inspects the built DLL as well as exercising renderer initialisation.
 
 The renderer also requires suitable hardware limits and formats. In particular,
-it checks for at least 11 compute-stage storage-image descriptors. The current
+Vulkan checks for at least 11 compute-stage storage-image descriptors. The current
 workloads also use 64-invocation compute groups, 128-byte push constants, three
 bound descriptor sets and `rgba8`, `rgba16f` and `r32ui` storage images.
 A Vulkan version alone does not guarantee those limits.
@@ -65,8 +82,8 @@ controls and material state are shared across the rendering paths.
 
 macOS can use native AppKit Liquid Glass on macOS 26 or later. Earlier supported
 macOS releases retain the applicable renderer/system-glass path. On Windows,
-Vulkan renders UI and can share its result with the D3D11/Composition presenter.
-D3D11 presentation is separate from Vulkan UI command generation.
+both renderers can send UI to the D3D11/Composition presenter, which applies
+system backdrop regions and handles native Liquid Glass integration.
 
 ## Windows Liquid Glass
 

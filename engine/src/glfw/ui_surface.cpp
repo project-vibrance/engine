@@ -64,8 +64,8 @@ void GlfwUiSurface::detach()
         set_glfw_window_user_pointer(window, nullptr);
     }
     destroy_glfw_standard_cursors(cursors);
-    inputState.clear_capture();
-    inputState.clear_hover();
+    if (surfaceEngine)
+        ui_cancel_pointer_interaction(surfaceEngine->renderer2d_scene(), inputState);
     inputState.clear_focus();
     window = nullptr;
     surfaceEngine = nullptr;
@@ -298,8 +298,7 @@ void GlfwUiSurface::rebuild_if_needed()
     rebuildRequested = false;
     lastRenderWidth = renderWidth;
     lastRenderHeight = renderHeight;
-    inputState.clear_capture();
-    inputState.clear_hover();
+    ui_cancel_pointer_interaction(surfaceEngine->renderer2d_scene(), inputState);
     inputState.clear_focus();
     if (surfaceOptions.build)
     {

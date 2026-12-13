@@ -161,6 +161,147 @@ namespace
             "the next ordinary click must work immediately after a text input loses its release");
         return passed;
     }
+    bool stretch_drag_clears_button_paint()
+    {
+        bool passed = true;
+        Renderer2DScene scene;
+        auto& registry = scene.registry();
+        const Renderer2DFontAtlas atlas;
+        UiInputState state;
+        ButtonVisualComponent paint;
+        paint.idle = make_solid_style("#172131FF");
+        paint.hovered = make_solid_style("#526181FF");
+        paint.pressed = make_solid_style("#96B0EEFF");
+        const auto cluster = scene.create_shape({}, { 180.0f, 60.0f }, ui_clear_surface_style());
+        const auto first = scene.create_shape({ 10.0f, 10.0f }, { 65.0f, 38.0f }, paint.idle);
+        const auto second = scene.create_shape({ 90.0f, 10.0f }, { 65.0f, 38.0f }, paint.idle);
+        unsigned clicks = 0u;
+        unsigned releases = 0u;
+        for (auto entity : { first, second })
+        {
+            registry.emplace<Parent2DComponent>(entity, cluster);
+            registry.emplace<HitRegion2DComponent>(entity);
+            registry.emplace<ButtonVisualComponent>(entity, paint);
+            registry.emplace<ButtonInputComponent>(entity).onClick = [&](const auto&) { ++clicks; };
+        }
+        registry.get<ButtonInputComponent>(first).onRelease = [&](const auto&) { ++releases; };
+        StretchDynamicsOptions stretch;
+        stretch.requireLiquidGlass = false;
+        stretch.consumeClickAfterDrag = true;
+        stretch.onRelease = [&](const auto&) { state.clear_capture(); };
+        ui_enable_stretch_dynamics(scene, cluster, stretch);
+        const auto colour = [&](entt::entity entity) { return registry.get<ShapeStyleComponent>(entity).color0; };
+        const auto button = [&](UiInputAction action, glm::vec2 point) {
+            ui_handle_pointer_button(scene, atlas, state, { true, point, PointerButton::eLeft, 0, action });
+        };
+        const glm::vec2 start { 40.0f, 28.0f }, neighbour { 120.0f, 28.0f };
+        ui_update_input_hover(scene, atlas, state, true, start);
+        button(UiInputAction::ePress, start);
+        ui_update_stretch_dynamics_drag(scene, state, true, true, start + glm::vec2(1.0f, 0.0f));
+        passed &= expect(colour(first) == paint.pressed.color0,
+            "Movement below the stretch threshold must preserve the ordinary pressed paint");
+        ui_update_stretch_dynamics_drag(scene, state, true, true, neighbour);
+        ui_update_input_hover(scene, atlas, state, true, neighbour);
+        passed &= expect(registry.get<StretchDynamicsComponent>(cluster).dragMoved &&
+            colour(first) == paint.idle.color0 && colour(second) == paint.idle.color0,
+            "A stretch drag must clear the original press paint and keep its neighbour idle");
+        ui_handle_pointer_button(scene, atlas, state,
+            { true, neighbour, PointerButton::eRight, 0, UiInputAction::ePress });
+        passed &= expect(state.pressedInputEntity == first && !registry.get<ButtonInputComponent>(second).rightPressed,
+            "A second button must not gain a pressed state while the stretch has pointer capture");
+        button(UiInputAction::eRelease, neighbour);
+        passed &= expect(!registry.get<ButtonInputComponent>(first).leftPressed &&
+            registry.get<StretchDynamicsComponent>(cluster).settling &&
+            state.pressedInputEntity == entt::null && releases == 1u && clicks == 0u,
+            "A stretch release callback that clears capture must still finish the original button press");
+        ui_update_input_hover(scene, atlas, state, true, neighbour);
+        passed &= expect(colour(first) == paint.idle.color0 && colour(second) == paint.hovered.color0,
+            "Normal hover must resume as soon as the stretch is released");
+        button(UiInputAction::ePress, neighbour);
+        button(UiInputAction::eRelease, neighbour);
+        passed &= expect(clicks == 1u && !registry.get<ButtonInputComponent>(second).leftPressed,
+            "The next ordinary click must work even if the stretch is still settling");
+
+        ui_handle_window_focus(scene, state, true);
+        button(UiInputAction::ePress, neighbour);
+        ui_handle_window_focus(scene, state, false);
+        button(UiInputAction::eRelease, neighbour);
+        passed &= expect(state.pressedInputEntity == entt::null && state.hoveredButton == entt::null &&
+            !registry.get<ButtonInputComponent>(second).leftPressed &&
+            colour(second) == paint.idle.color0 && clicks == 1u,
+            "Losing focus during a stretch press must restore resting paint without clicking");
+        return passed;
+    }
+
+    bool stretch_button_paint_fades_back()
+    {
+        Renderer2DScene scene;
+        auto& registry = scene.registry();
+        const Renderer2DFontAtlas atlas;
+        UiInputState state;
+        ButtonVisualComponent paint;
+        paint.idle = make_solid_style("#203040FF");
+        paint.hovered = make_solid_style("#304050FF");
+        paint.pressed = make_solid_style("#607080FF");
+        const auto target = scene.create_shape({ 10.0f, 10.0f }, { 60.0f, 38.0f }, paint.idle);
+        const auto neighbour = scene.create_shape({ 90.0f, 10.0f }, { 60.0f, 38.0f }, paint.idle);
+        for (const auto entity : { target, neighbour })
+        {
+            registry.emplace<HitRegion2DComponent>(entity);
+            registry.emplace<ButtonVisualComponent>(entity, paint);
+            registry.emplace<ButtonInputComponent>(entity);
+            StretchDynamicsOptions stretch;
+            stretch.requireLiquidGlass = false;
+            stretch.consumeClickAfterDrag = true;
+            ui_enable_stretch_dynamics(scene, entity, stretch);
+            ui_set_stretch_button_paint_fade(scene, entity, 0.25f);
+        }
+        const glm::vec2 start { 40.0f, 28.0f }, end { 110.0f, 28.0f };
+        const auto input = [&](UiInputAction action, glm::vec2 point) {
+            ui_handle_pointer_button(scene, atlas, state, { true, point, PointerButton::eLeft, 0, action });
+        };
+        const auto drag = [&] {
+            ui_update_input_hover(scene, atlas, state, true, start);
+            input(UiInputAction::ePress, start);
+            ui_update_stretch_dynamics_drag(scene, state, true, true, end);
+            ui_update_input_hover(scene, atlas, state, true, end);
+        };
+        const auto colour = [&](entt::entity entity) { return registry.get<ShapeStyleComponent>(entity).color0; };
+        drag();
+        bool passed = expect(colour(target) == paint.pressed.color0 && colour(neighbour) == paint.idle.color0,
+            "Only the captured button may retain its pressed colour during a drag");
+        input(UiInputAction::eRelease, end);
+        ui_update_input_hover(scene, atlas, state, true, end);
+        ui_tick_button_paint_fades(scene, 1.0);
+        passed &= expect(colour(target) == paint.pressed.color0 && colour(neighbour) == paint.hovered.color0,
+            "The release fade must start at the captured button's displayed colour");
+        ui_tick_button_paint_fades(scene, 1.125);
+        passed &= expect(colour(target) == glm::mix(paint.pressed.color0, paint.idle.color0, 0.5f),
+            "The release fade must blend towards the current resting colour");
+        ui_tick_button_paint_fades(scene, 1.25);
+        passed &= expect(colour(target) == paint.idle.color0 && !registry.any_of<UiButtonPaintFade>(target),
+            "The completed fade must restore the exact resting paint");
+        drag();
+        ui_recover_pointer_button_release(scene, state, false, false, end);
+        ui_tick_button_paint_fades(scene, 2.0);
+        passed &= expect(registry.any_of<UiButtonPaintFade>(target) && colour(target) == paint.pressed.color0,
+            "Recovering a missing release must also fade the drag colour");
+        ui_update_input_hover(scene, atlas, state, true, start);
+        input(UiInputAction::ePress, start);
+        passed &= expect(!registry.any_of<UiButtonPaintFade>(target), "A new press must replace the previous fade");
+        input(UiInputAction::eRelease, start);
+        passed &= expect(colour(target) == paint.hovered.color0 && !registry.any_of<UiButtonPaintFade>(target),
+            "A normal click must not start a drag fade");
+        drag();
+        input(UiInputAction::eRelease, end);
+        ui_set_stretch_button_paint_fade(scene, target, 0.0f);
+        ui_update_button_visual(scene, target);
+        passed &= expect(colour(target) == paint.idle.color0 &&
+            !registry.any_of<UiStretchButtonPaint, UiButtonPaintFade>(target),
+            "Disabling the stretch paint must clear any active fade");
+        return passed;
+    }
+
     bool dropdowns_dismiss_globally()
     {
         bool passed = true;
@@ -745,6 +886,8 @@ int main()
     }
     passed &= lost_button_releases_recover_capture();
     passed &= dropdowns_dismiss_globally();
+    passed &= stretch_drag_clears_button_paint();
+    passed &= stretch_button_paint_fades_back();
     for (const auto& palette : { ui_light_theme(), ui_dark_theme() })
     {
         const auto slider = ui_slider_options_from_theme(palette);
@@ -1284,6 +1427,30 @@ int main()
             "ordinary buttons, viewports, tracks, fills and idle thumbs must retain normal paint");
         passed &= expect(glassRegistry.get<ShapeStyleComponent>(slider.thumbEntity).color0 == glm::vec4(1.0f),
             "an idle slider thumb must be white");
+        const auto lens = glassScene.create_shape({ 220.0f, 30.0f }, { 130.0f, 30.0f });
+        auto& lensInput = glassRegistry.emplace<ButtonInputComponent>(lens);
+        auto& lensPaint = glassRegistry.emplace<ButtonVisualComponent>(lens);
+        lensPaint.idle.set_color("#202020FF");
+        lensPaint.hovered.set_color("#707070FF");
+        lensPaint.pressed.set_color("#A0A0A0FF");
+        glassRegistry.emplace<UiLiquidControlSurface>(lens, UiLiquidControlSurface { .preserveColour = true });
+        auto buttonOptics = optics;
+        buttonOptics.liquidBackend = LiquidGlassBackend::eEngineRenderer;
+        buttonOptics.liquidTint.alpha = 0.0f;
+        ui_update_liquid_controls(glassScene, true, buttonOptics, false, lens);
+        for (bool pressed : { false, true })
+        {
+            lensInput.hovered = true;
+            lensInput.leftPressed = pressed;
+            ui_update_button_visual(glassScene, lens);
+            const auto paint = glassRegistry.get<ShapeStyleComponent>(lens).color0;
+            const auto generation = glassScene.frame_generation();
+            ui_update_liquid_controls(glassScene, true, buttonOptics, false, lens);
+            passed &= expect(glassRegistry.get<ShapeStyleComponent>(lens).color0 == paint &&
+                glassScene.frame_generation() == generation,
+                "Refreshing Liquid Glass must retain stable hovered and pressed paint");
+        }
+        ui_update_liquid_controls(glassScene, false, buttonOptics, false, lens);
         slider.dragging = true;
         slider.value = 74.5f;
         ui_update_slider_smoothing(glassScene, fontAtlas, 0.5);

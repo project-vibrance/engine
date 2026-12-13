@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include <vibranceUI/ui/builder.h>
+#include <vibranceUI/ui/styles.h>
 #include <algorithm>
 #include <iostream>
 #include <stdexcept>
@@ -94,6 +95,40 @@ void playback_promotion_rebuilds_once()
     const auto liveGeneration = scene.cache_generation();
     require(!scene.build_render_plan(.02, liveGeneration).rebuildCachedLayer,
         "Ongoing playback repeatedly invalidated the static plan");
+}
+
+void painted_glass_keeps_its_fill_order()
+{
+    Renderer2DScene scene;
+    UiBuilder ui(scene, {}, false);
+    const auto lens = scene.create_shape({20, 20}, {100, 42}, make_solid_style("#DBE0EDB0"),
+        Renderer2DPrimitive::eRoundedRectangle);
+    ui.set_layer(lens, 7, 0u);
+    auto& glass = scene.registry().emplace<LiquidGlassComponent>(lens);
+    glass.material = GlassMaterial::eLiquid;
+    glass.backend = LiquidGlassBackend::eEngineRenderer;
+    glass.sceneBackdrop = true;
+    glass.rimAnimated = false;
+    glass.sampleOwnPaint = true;
+
+    const auto check = [&](const auto& shapes, const auto& blurs) {
+        const auto fill = std::find_if(shapes.begin(), shapes.end(), [lens](const auto& batch) {
+            return batch.entity == lens && (batch.flags & eRenderer2DStyleLiquidPaintedSurface) != 0u &&
+                (batch.flags & eRenderer2DStyleLiquidOuterStroke) == 0u;
+        });
+        const auto blur = std::find_if(blurs.begin(), blurs.end(), [lens](const auto& batch) {
+            return batch.entity == lens;
+        });
+        require(fill != shapes.end() && blur != blurs.end(),
+            "A painted lens must produce both a fill and an optical pass");
+        require(fill->order == blur->order,
+            "The cached replay cut-off must treat the painted lens and its fill as one layer");
+    };
+    const auto retained = scene.build_render_plan(0.0, 0u);
+    check(retained.cachedShapes, retained.cachedBlurs);
+    ui.set_dynamic_cache(lens);
+    const auto active = scene.build_render_plan(0.1, 0u);
+    check(active.shapes, active.blurs);
 }
 
 void live_parents_invalidate_static_descendants()
@@ -386,6 +421,7 @@ int main()
     {
         builder_handoffs_rebuild_retained_paint();
         playback_promotion_rebuilds_once();
+        painted_glass_keeps_its_fill_order();
         live_parents_invalidate_static_descendants();
         hidden_pages_reflow_when_input_becomes_visible();
         visible_render_layout_matches_full_paint();

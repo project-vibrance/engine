@@ -15,6 +15,7 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <span>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -58,6 +59,16 @@ struct Renderer2DFontAtlasLoadOptions
     std::vector<Renderer2DCodepointRange> ranges;
     std::string preloadText;
 };
+
+struct Renderer2DLocaleFont
+{
+    std::string_view locale;
+    std::filesystem::path path;
+};
+
+VIBRANCE_ENGINE_API void renderer2d_append_locale_font_fallbacks(
+    std::vector<std::filesystem::path>& paths, std::span<const Renderer2DLocaleFont> fonts,
+    std::string_view locale, const std::filesystem::path& primary = {});
 
 struct Renderer2DFontProfile
 {
@@ -115,6 +126,8 @@ VIBRANCE_ENGINE_API std::filesystem::path renderer2d_primary_font_for_locale(
     const Renderer2DFontProfile& profile,
     std::string_view locale,
     const std::filesystem::path& defaultFontPath = {});
+
+namespace vibrance::renderer::directx12 { class Renderer; }
 
 class VIBRANCE_ENGINE_API Renderer2DFontAtlas
 {
@@ -174,6 +187,11 @@ public:
     const std::string& name() const;
 
 private:
+    friend class vibrance::renderer::directx12::Renderer;
+    using AtlasUpload = std::function<bool(uint32_t, uint32_t, const std::vector<unsigned char>&)>;
+    bool load_with_upload(const std::filesystem::path& path,
+        const Renderer2DFontAtlasLoadOptions& options, const AtlasUpload& upload);
+
     struct GlyphRecord
     {
         glm::vec2 offset { 0.0f };

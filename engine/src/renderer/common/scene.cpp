@@ -1573,10 +1573,6 @@ void Renderer2DScene::build_render_plan_impl(
             blurBatch.packedData = 0u;
             if (sceneLiquid)
             {
-                if (liquid->sampleOwnPaint && blurBatch.order < std::numeric_limits<uint32_t>::max())
-                    ++blurBatch.order;
-
-
                 blurBatch.flags |= eRenderer2DStyleLiquidGlass;
                 if (liquid->preserveBackdropColour)
                     blurBatch.flags |= eRenderer2DStyleLiquidPreserveBackdropColour;

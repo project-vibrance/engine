@@ -3,7 +3,9 @@
 
 #pragma once
 
+#include <vibranceUI/export.h>
 #include <cstdint>
+#include <string_view>
 
 
 
@@ -28,7 +30,28 @@ constexpr RenderBackend default_render_backend() noexcept
 {
 #if defined(__APPLE__)
     return RenderBackend::eMetal;
+#elif defined(_WIN32)
+    return RenderBackend::eDirectX12;
 #else
     return RenderBackend::eVulkan;
 #endif
 }
+
+constexpr std::string_view render_backend_name(RenderBackend backend) noexcept
+{
+    switch (backend)
+    {
+    case RenderBackend::eVulkan: return "Vulkan";
+    case RenderBackend::eDirectX11: return "DirectX 11";
+    case RenderBackend::eDirectX12: return "DirectX 12";
+    case RenderBackend::eMetal: return "Metal";
+    }
+    return "Unknown";
+}
+
+#if defined(_WIN32)
+VIBRANCE_ENGINE_API RenderBackend configured_render_backend() noexcept;
+VIBRANCE_ENGINE_API void set_render_backend_preference(RenderBackend backend) noexcept;
+#else
+constexpr RenderBackend configured_render_backend() noexcept { return default_render_backend(); }
+#endif

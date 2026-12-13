@@ -10,13 +10,20 @@ endif()
 
 
 
+if(NOT DEFINED HEADER)
+    set(HEADER embedded_shaders.h)
+endif()
+if(NOT DEFINED FUNCTION_NAME)
+    set(FUNCTION_NAME vibrance_embedded_shader_spirv)
+endif()
+
 set(TEMP_OUTPUT "${OUTPUT}.tmp")
 
 file(STRINGS "${MANIFEST}" SHADER_ENTRIES)
 file(WRITE "${TEMP_OUTPUT}"
     "// Copyright 2026 59xa\n"
     "// SPDX-License-Identifier: Apache-2.0\n\n"
-    "#include \"embedded_shaders.h\"\n\n"
+    "#include \"${HEADER}\"\n\n"
     "#include <cstddef>\n"
     "#include <span>\n"
     "#include <string_view>\n\n"
@@ -51,7 +58,7 @@ endforeach()
 
 file(APPEND "${TEMP_OUTPUT}"
     "}\n\n"
-    "std::span<const std::byte> vibrance_embedded_shader_spirv(std::string_view fileName)\n"
+    "std::span<const std::byte> ${FUNCTION_NAME}(std::string_view fileName)\n"
     "{\n"
     "${SHADER_CASES}"
     "    return {};\n"

@@ -471,6 +471,67 @@ inline void ui_update_text_input_carets(
     });
 }
 
+inline const ShapeStyleComponent& ui_button_paint(const ButtonInputComponent& button,
+    const ButtonVisualComponent& visual)
+{
+    if (!button.enabled && visual.hasDisabled) return visual.disabled;
+    if (button.rightPressed) return visual.pressed;
+    if (button.leftPressed) return button.leftPressDragged ? visual.idle : visual.pressed;
+    return button.hovered ? visual.hovered : visual.idle;
+}
+
+struct UiStretchButtonPaint
+{
+    float fadeSeconds;
+};
+
+struct UiButtonPaintFade
+{
+    glm::vec4 fromTop;
+    glm::vec4 fromBottom;
+    float duration;
+    double startedAt = -1.0;
+    float progress = 0.0f;
+};
+
+inline void ui_set_stretch_button_paint_fade(Renderer2DScene& scene, entt::entity entity, float seconds)
+{
+    auto& registry = scene.registry();
+    if (!registry.valid(entity)) return;
+    if (seconds > 0.0f && std::isfinite(seconds))
+        registry.emplace_or_replace<UiStretchButtonPaint>(entity, UiStretchButtonPaint { seconds });
+    else
+        registry.remove<UiStretchButtonPaint, UiButtonPaintFade>(entity);
+}
+
+inline const ShapeStyleComponent& ui_button_paint(const entt::registry& registry, entt::entity entity,
+    const ButtonInputComponent& button, const ButtonVisualComponent& visual)
+{
+    if (button.enabled && button.leftPressed && button.leftPressDragged)
+    {
+        const auto* stretch = registry.try_get<StretchDynamicsComponent>(entity);
+        if (stretch && stretch->dragging && stretch->options.enabled && registry.any_of<UiStretchButtonPaint>(entity))
+            return visual.pressed;
+    }
+    return ui_button_paint(button, visual);
+}
+
+inline void ui_apply_button_paint_fade(entt::registry& registry, entt::entity entity,
+    const ButtonInputComponent& button, ShapeStyleComponent& paint)
+{
+    if (button.leftPressed || button.rightPressed || !button.enabled)
+    {
+        registry.remove<UiButtonPaintFade>(entity);
+        return;
+    }
+    if (const auto* fade = registry.try_get<UiButtonPaintFade>(entity))
+    {
+        const float amount = glm::smoothstep(0.0f, 1.0f, fade->progress);
+        paint.color0 = glm::mix(fade->fromTop, paint.color0, amount);
+        paint.color1 = glm::mix(fade->fromBottom, paint.color1, amount);
+    }
+}
+
 inline void ui_update_button_visual(Renderer2DScene& scene, entt::entity entity)
 {
     if (entity == entt::null)
@@ -487,23 +548,43 @@ inline void ui_update_button_visual(Renderer2DScene& scene, entt::entity entity)
         return;
     }
 
-    if (!button->enabled && visual->hasDisabled)
-    {
-        *style = visual->disabled;
-    }
-    else if (button->leftPressed || button->rightPressed)
-    {
-        *style = visual->pressed;
-    }
-    else if (button->hovered)
-    {
-        *style = visual->hovered;
-    }
-    else
-    {
-        *style = visual->idle;
-    }
+    *style = ui_button_paint(registry, entity, *button, *visual);
+    ui_apply_button_paint_fade(registry, entity, *button, *style);
     scene.mark_dirty(entity);
+}
+
+inline void ui_tick_button_paint_fades(Renderer2DScene& scene, double now)
+{
+    auto& registry = scene.registry();
+    auto fades = registry.view<UiButtonPaintFade>();
+    for (const auto entity : fades)
+    {
+        auto& fade = fades.get<UiButtonPaintFade>(entity);
+        if (fade.startedAt < 0.0) fade.startedAt = now;
+        fade.progress = static_cast<float>(std::max(0.0, now - fade.startedAt) / fade.duration);
+        if (fade.progress >= 1.0f) registry.remove<UiButtonPaintFade>(entity);
+        ui_update_button_visual(scene, entity);
+    }
+}
+
+inline void ui_cancel_pointer_interaction(Renderer2DScene& scene, UiInputState& state)
+{
+    auto& registry = scene.registry();
+    const auto pressed = state.pressedInputEntity;
+    const auto hovered = state.hoveredButton;
+    state.clear_capture();
+    state.clear_hover();
+    if (auto* button = registry.try_get<ButtonInputComponent>(pressed))
+    {
+        button->leftPressed = false;
+        button->rightPressed = false;
+        button->leftPressDragged = false;
+        registry.remove<UiButtonPaintFade>(pressed);
+    }
+    if (auto* button = registry.try_get<ButtonInputComponent>(hovered))
+        button->hovered = false;
+    ui_update_button_visual(scene, pressed);
+    if (hovered != pressed) ui_update_button_visual(scene, hovered);
 }
 
 inline void ui_update_button_cursor_shadow(Renderer2DScene&, entt::entity, glm::vec2) {}

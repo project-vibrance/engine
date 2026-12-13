@@ -6,6 +6,7 @@
 #include <vibranceUI/renderer/image.h>
 #include <vibranceUI/core/file.h>
 #include <vibranceUI/core/logger.h>
+#include <vibranceUI/localisation/localisation.h>
 #include "text_direction.h"
 #include "emoji_shaper.h"
 #include "colour_bitmap.h"
@@ -78,18 +79,6 @@ namespace
     std::filesystem::path existing_font_path(const std::filesystem::path& path)
     {
         return !path.empty() && std::filesystem::exists(path) ? path : std::filesystem::path {};
-    }
-
-    std::string normalised_locale(std::string_view locale)
-    {
-        std::string value(locale);
-        for (char& character : value)
-        {
-            character = character == '-' ?
-                '_' :
-                static_cast<char>(std::tolower(static_cast<unsigned char>(character)));
-        }
-        return value;
     }
 
     bool locale_starts_with(std::string_view locale, std::string_view prefix)
@@ -398,7 +387,7 @@ namespace
                     resolve_profile_font_paths(assetFontDirectories, value);
                 if (!paths.empty())
                 {
-                    const std::string key = normalised_locale(locale);
+                    const std::string key = normalise_locale_tag(locale);
                     profile.localeFontPaths[key] = paths.front();
                     profile.localeFontCandidates[key] = std::move(paths);
                 }
@@ -1076,6 +1065,24 @@ namespace
     }
 }
 
+void renderer2d_append_locale_font_fallbacks(std::vector<std::filesystem::path>& paths,
+    std::span<const Renderer2DLocaleFont> fonts, std::string_view locale, const std::filesystem::path& primary)
+{
+    std::vector<std::string_view> tags;
+    tags.reserve(fonts.size());
+    for (const auto& font : fonts) tags.push_back(font.locale);
+    const auto preferred = match_locale_tag(locale, tags);
+    const auto append = [&](const Renderer2DLocaleFont& font) {
+        if (!font.path.empty() && font.path != primary &&
+            std::find(paths.begin(), paths.end(), font.path) == paths.end())
+            paths.push_back(font.path);
+    };
+    if (!preferred.empty())
+        for (const auto& font : fonts)
+            if (font.locale == preferred) append(font);
+    for (const auto& font : fonts) append(font);
+}
+
 std::vector<std::filesystem::path> renderer2d_common_font_fallbacks(
     const std::filesystem::path& assetFontDirectory)
 {
@@ -1250,7 +1257,7 @@ std::filesystem::path renderer2d_primary_font_for_locale(
     std::string_view locale,
     const std::filesystem::path& defaultFontPath)
 {
-    const std::string value = normalised_locale(locale);
+    const std::string value = normalise_locale_tag(locale);
     auto font = [&assetFontDirectories](std::string_view filename) {
         for (auto it = assetFontDirectories.rbegin(); it != assetFontDirectories.rend(); ++it)
         {
@@ -1262,21 +1269,13 @@ std::filesystem::path renderer2d_primary_font_for_locale(
         return std::filesystem::path {};
     };
 
-    if (locale_starts_with(value, "zh_cn") || locale_starts_with(value, "zh_sg"))
+    constexpr std::array<std::string_view, 2> chineseLocales { "zh_cn", "zh_tw" };
+    const auto chinese = match_locale_tag(value, chineseLocales);
+    if (!chinese.empty())
     {
-        if (std::filesystem::path path = font("NotoSansSC-VariableFont_wght.ttf"); !path.empty())
-        {
-            return path;
-        }
-    }
-    if (locale_starts_with(value, "zh_tw") ||
-        locale_starts_with(value, "zh_hk") ||
-        locale_starts_with(value, "zh_mo"))
-    {
-        if (std::filesystem::path path = font("NotoSansTC-VariableFont_wght.ttf"); !path.empty())
-        {
-            return path;
-        }
+        const auto path = font(chinese == "zh_tw" ?
+            "NotoSansTC-VariableFont_wght.ttf" : "NotoSansSC-VariableFont_wght.ttf");
+        if (!path.empty()) return path;
     }
     if (locale_starts_with(value, "ja"))
     {
@@ -1345,7 +1344,7 @@ std::filesystem::path renderer2d_primary_font_for_locale(
     std::string_view locale,
     const std::filesystem::path& defaultFontPath)
 {
-    const std::string value = normalised_locale(locale);
+    const std::string value = normalise_locale_tag(locale);
     auto findProfileFont = [&profile](std::string_view key) -> std::filesystem::path {
         const auto found = profile.localeFontPaths.find(std::string(key));
         return found == profile.localeFontPaths.end() ? std::filesystem::path {} : found->second;
@@ -1386,6 +1385,25 @@ bool Renderer2DFontAtlas::load_from_file(
     std::deque<std::function<void(vk::Device)>>& deviceDeletionQueue
 #endif
 )
+{
+    return load_with_upload(path, options, [&](uint32_t width, uint32_t height,
+        const std::vector<unsigned char>& packedSdf) {
+#if defined(__APPLE__)
+        metalAtlasImage = upload(width, height, packedSdf, false, false);
+        atlasImage = metalAtlasImage.get();
+        return atlasImage != nullptr;
+#else
+        const vk::Extent2D extent { width, height };
+        if (!atlasImage || atlasImage->extent != extent)
+            atlasImage = new StorageImage(allocator, vk::Format::eR8G8B8A8Unorm,
+                extent, commandBuffer, queue, logicalDevice, vmaDeletionQueue, deviceDeletionQueue);
+        return upload_atlas_to_image(allocator, commandBuffer, queue, *atlasImage, packedSdf);
+#endif
+    });
+}
+
+bool Renderer2DFontAtlas::load_with_upload(const std::filesystem::path& path,
+    const Renderer2DFontAtlasLoadOptions& options, const AtlasUpload& upload)
 {
     Logger* logger = Logger::fetch_logger();
     glyphs.clear();
@@ -1870,35 +1888,11 @@ bool Renderer2DFontAtlas::load_from_file(
             static_cast<std::size_t>(atlasSize.x) * atlasSize.y,
             0u);
     }
-#if defined(__APPLE__)
-    metalAtlasImage = upload(std::max(atlasSize.x / 4u, 1u), std::max(atlasSize.y, 1u), packedSdf, false, false);
-    atlasImage = metalAtlasImage.get();
-    if (!atlasImage) isLoaded = false;
-#else
-    const vk::Extent2D packedAtlasExtent {
-        std::max(atlasSize.x / 4u, 1u),
-        std::max(atlasSize.y, 1u)
-    };
-    if (atlasImage == nullptr ||
-        atlasImage->extent.width != packedAtlasExtent.width ||
-        atlasImage->extent.height != packedAtlasExtent.height)
-    {
-        atlasImage = new StorageImage(allocator, vk::Format::eR8G8B8A8Unorm,
-            packedAtlasExtent, commandBuffer, queue,
-            logicalDevice, vmaDeletionQueue, deviceDeletionQueue);
-    }
-    if (!upload_atlas_to_image(
-            allocator,
-            commandBuffer,
-            queue,
-            *atlasImage,
-            packedSdf))
+    if (!upload(std::max(atlasSize.x / 4u, 1u), std::max(atlasSize.y, 1u), packedSdf))
     {
         logger->print("Failed to upload Renderer2D font atlas.");
         isLoaded = false;
     }
-
-#endif
 
     if (isLoaded) update_tabular_digit_metrics();
     return isLoaded;

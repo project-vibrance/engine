@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include "native_glass.h"
+#include "../../platform/macos/glass_effect.h"
 #import <AppKit/AppKit.h>
 #import <Metal/Metal.h>
 #import <QuartzCore/QuartzCore.h>
@@ -154,22 +155,9 @@ void NativeGlassSurface::begin_frame(std::span<const NativeGlassRegion> regions,
             entry.content.layer.masksToBounds = YES;
             if (!region.material)
                 entry.glass = [[VibranceNativeGlassPassThrough alloc] initWithFrame:NSZeroRect];
-            else if (@available(macOS 26.0, *))
-            {
-                NSGlassEffectView* glass = [[NSGlassEffectView alloc] initWithFrame:NSZeroRect];
-                glass.style = region.clear ? NSGlassEffectViewStyleClear : NSGlassEffectViewStyleRegular;
-                glass.contentView = entry.content;
-                entry.glass = glass;
-            }
             else
-            {
-                NSVisualEffectView* glass = [[NSVisualEffectView alloc] initWithFrame:NSZeroRect];
-                glass.material = NSVisualEffectMaterialPopover;
-                glass.blendingMode = NSVisualEffectBlendingModeWithinWindow;
-                glass.state = NSVisualEffectStateActive;
-                [glass addSubview:entry.content];
-                entry.glass = glass;
-            }
+                entry.glass = macos::create_glass_effect(NSZeroRect, region.clear, entry.content,
+                    NSVisualEffectMaterialPopover, NSVisualEffectBlendingModeWithinWindow, true);
             entry.glass.identifier = [NSString stringWithFormat:region.material ?
                 @"vibrance-liquid-%llu" : @"vibrance-foreground-%llu", region.identity];
             entry.glass.wantsLayer = YES;
