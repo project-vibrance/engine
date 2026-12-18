@@ -5,6 +5,7 @@
 
 #include <vibranceUI/export.h>
 
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -35,6 +36,36 @@ struct AudioLoopbackCaptureCallbacks
     std::function<void(float)> onSourceVolume;
 };
 
+struct AudioLoopbackFormat
+{
+    std::uint32_t sampleRateHz = 0u;
+    std::uint16_t channels = 0u;
+    std::uint16_t bitsPerSample = 0u;
+    std::uint16_t bytesPerFrame = 0u;
+    bool floatingPoint = false;
+
+    bool operator==(const AudioLoopbackFormat&) const = default;
+};
+
+struct AudioLoopbackCaptureStatus
+{
+    AudioLoopbackFormat format;
+    std::uint64_t framesCaptured = 0u;
+    std::uint64_t discontinuities = 0u;
+};
+
+using AudioLoopbackPacketCallback = std::function<void(std::span<const std::byte>,
+    const AudioLoopbackFormat&, std::uint32_t frameCount, bool discontinuity)>;
+
+enum class AudioLoopbackVerification : std::uint8_t
+{
+    eUnavailable,
+    eInconclusive,
+    eChanged,
+    eBitPerfect
+};
+
+VIBRANCE_ENGINE_API AudioLoopbackVerification verify_audio_loopback_capture(AudioLoopbackCaptureMode mode);
 
 
 
@@ -48,6 +79,8 @@ public:
     explicit AudioLoopbackCapture(
         AudioLoopbackCaptureCallbacks callbacks,
         AudioLoopbackCaptureOptions options = {});
+    AudioLoopbackCapture(AudioLoopbackCaptureCallbacks callbacks,
+        AudioLoopbackCaptureOptions options, AudioLoopbackPacketCallback onPacket);
     ~AudioLoopbackCapture();
 
     AudioLoopbackCapture(const AudioLoopbackCapture&) = delete;
@@ -59,6 +92,7 @@ public:
     bool start();
     void stop();
     bool running() const;
+    AudioLoopbackCaptureStatus status() const;
 
     bool captures_process_tree() const;
 

@@ -534,8 +534,10 @@ struct AudioLoopbackCapture::Impl
 {
     Impl(
         AudioLoopbackCaptureCallbacks requestedCallbacks,
-        AudioLoopbackCaptureOptions requestedOptions) :
+        AudioLoopbackCaptureOptions requestedOptions,
+        AudioLoopbackPacketCallback packetCallback) :
         callbacks(std::move(requestedCallbacks)),
+        onPacket(std::move(packetCallback)),
         mode(requestedOptions.mode),
 #if defined(VIBRANCE_HAS_PULSE)
         target(std::make_shared<const UnixAudioCaptureTarget>(requestedOptions.targetProcessId, std::string{}))
@@ -553,7 +555,11 @@ struct AudioLoopbackCapture::Impl
     bool start()
     {
         if (!AudioLoopbackCapture::platform_supported() ||
+#ifdef _WIN32
+            (!callbacks.onSamples && !onPacket))
+#else
             !callbacks.onSamples)
+#endif
         {
             return false;
         }
@@ -623,6 +629,38 @@ struct AudioLoopbackCapture::Impl
         {
         }
     }
+
+#ifdef _WIN32
+    bool publish_packet(const BYTE* data, const AudioLoopbackFormat& format,
+        UINT32 frames, DWORD flags)
+    {
+        bool discontinuity;
+        {
+            std::lock_guard lock(statusMutex);
+            discontinuity = captureStatus.framesCaptured != 0u &&
+                (flags & AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY) != 0u;
+            captureStatus.framesCaptured += frames;
+            captureStatus.discontinuities += discontinuity;
+        }
+        if (onPacket)
+        {
+            const auto bytes = data && (flags & AUDCLNT_BUFFERFLAGS_SILENT) == 0u
+                ? std::span(reinterpret_cast<const std::byte*>(data),
+                    std::size_t(frames) * format.bytesPerFrame)
+                : std::span<const std::byte> {};
+            try
+            {
+                onPacket(bytes, format, frames, discontinuity);
+            }
+            catch (...)
+            {
+                captureRequested = false;
+                return false;
+            }
+        }
+        return true;
+    }
+#endif
 
     void capture_loop()
     {
@@ -764,6 +802,18 @@ struct AudioLoopbackCapture::Impl
 
             bool captureValid = SUCCEEDED(result);
             std::vector<float> monoSamples;
+            const bool floatMix = mixFormat && is_float_mix_format(*mixFormat);
+            const bool pcmMix = mixFormat && is_pcm_mix_format(*mixFormat);
+            const auto format = captureValid && (floatMix || pcmMix)
+                ? AudioLoopbackFormat { mixFormat->nSamplesPerSec, mixFormat->nChannels,
+                    mixFormat->wBitsPerSample, mixFormat->nBlockAlign, floatMix }
+                : AudioLoopbackFormat {};
+            {
+                std::lock_guard lock(statusMutex);
+                captureStatus = { format };
+                statusMode = capturedMode;
+                statusTarget = capturedProcessId;
+            }
             const float sampleRateHz = mixFormat
                 ? static_cast<float>(std::max<DWORD>(
                     mixFormat->nSamplesPerSec,
@@ -802,15 +852,26 @@ struct AudioLoopbackCapture::Impl
                     BYTE* data = nullptr;
                     UINT32 frameCount = 0u;
                     DWORD flags = 0u;
-                    if (FAILED(captureClient->GetBuffer(
+                    packetResult = captureClient->GetBuffer(
                             &data,
                             &frameCount,
                             &flags,
                             nullptr,
-                            nullptr)))
+                            nullptr);
+                    if (FAILED(packetResult))
                     {
                         captureValid = false;
                         break;
+                    }
+                    if (frameCount == 0u) break;
+
+                    captureValid = publish_packet(data, format, frameCount, flags);
+                    if (!captureValid || !callbacks.onSamples)
+                    {
+                        captureClient->ReleaseBuffer(frameCount);
+                        if (!captureValid) break;
+                        packetResult = captureClient->GetNextPacketSize(&packetFrames);
+                        continue;
                     }
 
                     const std::uint16_t channels = std::max<std::uint16_t>(
@@ -819,9 +880,6 @@ struct AudioLoopbackCapture::Impl
                     const bool silent =
                         (flags & AUDCLNT_BUFFERFLAGS_SILENT) != 0u ||
                         data == nullptr;
-                    const bool floatMix = is_float_mix_format(*mixFormat);
-                    const bool pcmMix = is_pcm_mix_format(*mixFormat);
-
                     monoSamples.assign(frameCount, 0.0f);
                     for (UINT32 frame = 0u; frame < frameCount; ++frame)
                     {
@@ -886,6 +944,10 @@ struct AudioLoopbackCapture::Impl
                 }
             }
 
+            {
+                std::lock_guard lock(statusMutex);
+                captureStatus = {};
+            }
             if (started)
             {
                 audioClient->Stop();
@@ -931,6 +993,13 @@ struct AudioLoopbackCapture::Impl
     }
 
     AudioLoopbackCaptureCallbacks callbacks;
+    AudioLoopbackPacketCallback onPacket;
+#ifdef _WIN32
+    mutable std::mutex statusMutex;
+    AudioLoopbackCaptureStatus captureStatus;
+    AudioLoopbackCaptureMode statusMode = AudioLoopbackCaptureMode::eSystemOutput;
+    std::uint32_t statusTarget = 0u;
+#endif
     std::atomic<AudioLoopbackCaptureMode> mode;
 #if defined(VIBRANCE_HAS_PULSE)
     std::atomic<std::shared_ptr<const UnixAudioCaptureTarget>> target;
@@ -968,7 +1037,13 @@ AudioLoopbackCapture::AudioLoopbackCapture(
 AudioLoopbackCapture::AudioLoopbackCapture(
     AudioLoopbackCaptureCallbacks callbacks,
     AudioLoopbackCaptureOptions options) :
-    impl(std::make_unique<Impl>(std::move(callbacks), options))
+    AudioLoopbackCapture(std::move(callbacks), options, {})
+{
+}
+
+AudioLoopbackCapture::AudioLoopbackCapture(AudioLoopbackCaptureCallbacks callbacks,
+    AudioLoopbackCaptureOptions options, AudioLoopbackPacketCallback onPacket) :
+    impl(std::make_unique<Impl>(std::move(callbacks), options, std::move(onPacket)))
 {
 }
 
@@ -1000,6 +1075,17 @@ void AudioLoopbackCapture::stop()
 bool AudioLoopbackCapture::running() const
 {
     return impl->captureRequested.load();
+}
+
+AudioLoopbackCaptureStatus AudioLoopbackCapture::status() const
+{
+#ifdef _WIN32
+    std::lock_guard lock(impl->statusMutex);
+    if (running() && impl->statusMode == impl->mode.load() &&
+        (!captures_process_tree() || impl->statusTarget == target_process_id()))
+        return impl->captureStatus;
+#endif
+    return {};
 }
 
 bool AudioLoopbackCapture::captures_process_tree() const

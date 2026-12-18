@@ -3,7 +3,9 @@
 
 #include <vibranceUI/audio/loopback_capture.h>
 #include <vibranceUI/audio/spectrum.h>
+#include "../src/audio/loopback_verification.h"
 
+#include <array>
 #include <iostream>
 #include <string_view>
 
@@ -16,7 +18,6 @@
 #include <audioclient.h>
 #include <audiopolicy.h>
 #include <mmdeviceapi.h>
-#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -34,6 +35,60 @@ namespace
                 << message << '\n';
         }
         return condition;
+    }
+
+    bool check_reference_comparison()
+    {
+        constexpr std::size_t frameBytes = 4u;
+        constexpr std::size_t referenceOffset = 32u;
+        std::array<std::byte, 100> reference {};
+        std::array<std::byte, 180> captured {};
+        for (std::size_t i = 0; i < reference.size(); ++i)
+        {
+            reference[i] = static_cast<std::byte>(i + 1u);
+            captured[referenceOffset + i] = reference[i];
+        }
+        const auto compare = [&](std::span<const std::byte> samples,
+            std::span<const std::size_t> gaps = {}) {
+            return compare_loopback_reference(samples, reference, frameBytes, gaps);
+        };
+        bool passed = expect(compare(captured) == AudioLoopbackVerification::eBitPerfect,
+            "the reference must match across a leading capture delay");
+        const std::array leadingGap { referenceOffset };
+        passed &= expect(compare(captured, leadingGap) == AudioLoopbackVerification::eBitPerfect,
+            "a gap before the reference must not invalidate it");
+        const std::array referenceGap { referenceOffset + 72u };
+        passed &= expect(compare(captured, referenceGap) == AudioLoopbackVerification::eChanged,
+            "a gap during the reference must invalidate it");
+        passed &= expect(compare(std::span(captured).first(120)) == AudioLoopbackVerification::eInconclusive,
+            "a partial reference cannot verify the capture");
+        captured[referenceOffset + 77u] ^= std::byte { 1 };
+        passed &= expect(compare(captured) == AudioLoopbackVerification::eChanged,
+            "a single changed sample must invalidate the match");
+        captured[referenceOffset] = std::byte {};
+        passed &= expect(compare(captured) == AudioLoopbackVerification::eInconclusive,
+            "a missing alignment marker cannot verify the capture");
+
+        std::array<float, 160> referenceSamples {};
+        std::array<float, 240> changedSamples {};
+        std::uint32_t seed = 42u;
+        for (std::size_t i = 0; i < referenceSamples.size(); ++i)
+        {
+            seed = seed * 1664525u + 1013904223u;
+            referenceSamples[i] = static_cast<float>(seed >> 24u) - 127.0f;
+            changedSamples[i + 40u] = referenceSamples[i] * 0.5f;
+        }
+        const auto referenceBytes = std::as_bytes(std::span(referenceSamples));
+        const auto changedBytes = std::as_bytes(std::span(changedSamples));
+        const AudioLoopbackFormat monoFloat { 48000u, 1u, 32u, 4u, true };
+        passed &= expect(recognise_loopback_reference(changedBytes, referenceBytes, monoFloat) &&
+            compare_loopback_reference(changedBytes, referenceBytes, monoFloat.bytesPerFrame, {}) !=
+                AudioLoopbackVerification::eBitPerfect,
+            "a gain-adjusted signal may be recognised but never verified bit-perfect");
+        changedSamples.fill(0.0f);
+        passed &= expect(!recognise_loopback_reference(changedBytes, referenceBytes, monoFloat),
+            "silence must not be recognised as the reference signal");
+        return passed;
     }
 
 #if defined(_WIN32)
@@ -174,10 +229,13 @@ namespace
         }, { AudioLoopbackCaptureMode::eProcessTree, source.pid });
         if (!capture.start()) return 1;
         const int result = source.wait(8000u);
+        const auto status = capture.status();
         capture.stop();
         if (result != 0) return result;
         return expect(packets >= 4, "the child process must deliver loopback packets") &&
             expect(correctRate, "Windows process capture must deliver 48 kHz audio") &&
+            expect(status.format == AudioLoopbackFormat { 48000u, 2u, 32u, 8u, true } &&
+                status.framesCaptured > 0u, "capture status must report the raw stereo float format") &&
             expect(silent, "the process tree must contain only the silent fixture") &&
             expect(observedGains == (1u << renderGains.size()) - 1u,
                 "process-tree capture must report the rendering child's gain at 5%, 50% and 90%") ? 0 : 1;
@@ -191,6 +249,20 @@ int main(int argc, char** argv)
     if (argc > 1)
     {
         const std::string_view argument = argv[1];
+        if (argument == "--verify-system-capture" || argument == "--verify-process-capture")
+        {
+            const auto mode = argument == "--verify-process-capture" ? AudioLoopbackCaptureMode::eProcessTree :
+                AudioLoopbackCaptureMode::eSystemOutput;
+            const auto result = verify_audio_loopback_capture(mode);
+            switch (result)
+            {
+                case AudioLoopbackVerification::eBitPerfect: std::cout << "Bit-perfect capture\n"; return 0;
+                case AudioLoopbackVerification::eChanged: std::cerr << "Capture changed the reference\n"; break;
+                case AudioLoopbackVerification::eInconclusive: std::cerr << "Reference match inconclusive\n"; break;
+                case AudioLoopbackVerification::eUnavailable: std::cerr << "Capture test unavailable\n"; break;
+            }
+            return 1;
+        }
         if (argument == "--process-format") return check_process_capture_format();
         if (argument == "--render-silent") return render_silent();
         if (argument == "--render-host")
@@ -200,7 +272,7 @@ int main(int argc, char** argv)
         }
     }
 #endif
-    bool passed = true;
+    bool passed = check_reference_comparison();
     AudioSpectrumProcessor spectrum;
 
     AudioLoopbackCapture systemCapture(spectrum);

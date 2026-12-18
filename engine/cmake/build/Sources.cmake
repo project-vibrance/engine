@@ -10,6 +10,7 @@ set(ENGINE_SOURCES
     src/animation/lottie.cpp
     src/audio/audio.cpp
     src/audio/loopback_capture.cpp
+    src/audio/loopback_verification.cpp
     src/audio/spectrum.cpp
     src/core/camera.cpp
     src/core/file.cpp
