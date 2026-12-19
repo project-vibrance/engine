@@ -1,8 +1,4 @@
-if(WIN32)
-    set(VIBRANCE_APPMODULE_SUFFIX ".vibrance.dll")
-else()
-    set(VIBRANCE_APPMODULE_SUFFIX ".appmodule${CMAKE_SHARED_LIBRARY_SUFFIX}")
-endif()
+set(VIBRANCE_APPMODULE_SUFFIX ".vibrance${CMAKE_SHARED_LIBRARY_SUFFIX}")
 
 function(vibrance_add_app_module target)
     cmake_parse_arguments(PARSE_ARGV 1 APPMODULE "" "MODE;METADATA" "SOURCES")

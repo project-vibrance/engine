@@ -27,8 +27,8 @@ vibrance_add_app_module(DeskModule MODE SHARED METADATA desk.manifest SOURCES de
 ```
 
 Configure with `-DCMAKE_PREFIX_PATH=/path/to/engine-sdk`. The shared target
-produces `DeskModule.vibrance.dll`, `DeskModule.appmodule.dylib` or
-`DeskModule.appmodule.so`. Select it in the Vibrance app picker or pass its
+produces `DeskModule.vibrance.dll`, `DeskModule.vibrance.dylib` or
+`DeskModule.vibrance.so`. Select it in the Vibrance app picker or pass its
 absolute path to `Vibrance --appmodule`.
 
 The SDK wrapper exports the `vibrance_appmodule_main_v1` C ABI. The entry runs
