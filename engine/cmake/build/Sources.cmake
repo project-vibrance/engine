@@ -17,7 +17,7 @@ set(ENGINE_SOURCES
     src/core/logger.cpp
     src/core/liquid_glass_runtime.cpp
     src/core/process.cpp
-    src/core/offering_context.cpp
+    src/core/appmodule_context.cpp
     src/core/secure_credential.cpp
     src/core/single_instance.cpp
     src/display/foreground.cpp

@@ -76,7 +76,7 @@ for their service.
 - `Localisation::match_locale` resolves a locale against the dictionaries an
   application has loaded. `renderer2d_append_locale_font_fallbacks` prioritises
   matching entries from a caller's font list.
-- `vibrance::relaunch_offering` uses the same host launch context as Bootstrap.
+- `vibrance::relaunch_appmodule` uses the same host launch context as Bootstrap.
   `vibrance_install_runtime_companions` installs the engine companions into the
   caller's chosen runtime directory.
 - Call `vibrance_enable_https()` and link `vibrance::https` to opt into streaming

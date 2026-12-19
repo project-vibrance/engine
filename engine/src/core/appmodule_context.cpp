@@ -1,7 +1,7 @@
 // Copyright 2026 59xa
 // SPDX-License-Identifier: Apache-2.0
 
-#include <vibranceUI/core/offering_context.h>
+#include <vibranceUI/core/appmodule_context.h>
 #include <vibranceUI/core/process.h>
 
 #include <string>
@@ -20,9 +20,9 @@
 namespace vibrance
 {
 #if defined(_WIN32)
-bool set_offering_library(const std::filesystem::path& library)
+bool set_appmodule_library(const std::filesystem::path& library)
 {
-    return SetEnvironmentVariableW(offering_library_environment, library.empty() ? nullptr : library.c_str()) != 0;
+    return SetEnvironmentVariableW(appmodule_library_environment, library.empty() ? nullptr : library.c_str()) != 0;
 }
 #endif
 
@@ -49,20 +49,19 @@ std::filesystem::path module_directory(const void* moduleAddress)
     return {};
 }
 
-bool relaunch_offering(int argc, char* argv[])
+bool relaunch_appmodule(int argc, char* argv[])
 {
 #if defined(_WIN32)
     using windows_diagnostic_paths::environment_path;
-    if (const auto library = environment_path(offering_library_environment); !library.empty())
+    if (const auto library = environment_path(appmodule_library_environment); !library.empty())
     {
         int count = 0;
         const auto original = CommandLineToArgvW(GetCommandLineW(), &count);
         const std::filesystem::path originalLauncher = original && count > 0 ? original[0] : L"";
-        const bool explicitLaunch = original && count >= 3 &&
-            (std::wstring_view(original[1]) == L"--app" || std::wstring_view(original[1]) == L"--offering");
+        const bool explicitLaunch = original && count >= 3 && std::wstring_view(original[1]) == L"--appmodule";
         if (original) LocalFree(original);
 
-        auto launcher = environment_path(offering_launcher_environment);
+        auto launcher = environment_path(appmodule_launcher_environment);
         std::error_code error;
         if (originalLauncher.is_absolute() && std::filesystem::is_regular_file(originalLauncher, error))
         {
@@ -72,7 +71,7 @@ bool relaunch_offering(int argc, char* argv[])
         if (launcher.empty())
             launcher = current_executable_path();
         if (launcher.empty()) return false;
-        std::wstring command = L"\"" + launcher.native() + L"\" --app \"" + library.native() + L"\"";
+        std::wstring command = L"\"" + launcher.native() + L"\" --appmodule \"" + library.native() + L"\"";
         STARTUPINFOW startup { sizeof(startup) };
         PROCESS_INFORMATION process {};
         if (!CreateProcessW(launcher.c_str(), command.data(), nullptr, nullptr, FALSE,

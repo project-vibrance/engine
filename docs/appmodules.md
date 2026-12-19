@@ -14,7 +14,7 @@ static int run_desk(int argc, char** argv)
     return 0;
 }
 
-VIBRANCE_DEFINE_APP(run_desk)
+VIBRANCE_DEFINE_APPMODULE(run_desk)
 ```
 
 ```cmake
@@ -27,13 +27,11 @@ vibrance_add_app_module(DeskModule MODE SHARED METADATA desk.manifest SOURCES de
 ```
 
 Configure with `-DCMAKE_PREFIX_PATH=/path/to/engine-sdk`. The shared target
-produces `DeskModule.vibrance.dll`, `DeskModule.vibrance.dylib` or
-`DeskModule.vibrance.so`. Select it in the Vibrance app picker or pass its
-absolute path to `Vibrance --app`.
-Use `BUNDLED` in `MODE SHARED` to produce a library with the platform's standard
-suffix for a separately assembled distribution.
+produces `DeskModule.vibrance.dll`, `DeskModule.appmodule.dylib` or
+`DeskModule.appmodule.so`. Select it in the Vibrance app picker or pass its
+absolute path to `Vibrance --appmodule`.
 
-The SDK wrapper exports the `vibrance_offering_main_v1` C ABI. The entry runs
+The SDK wrapper exports the `vibrance_appmodule_main_v1` C ABI. The entry runs
 on the main thread and its return value becomes the process exit code. In
 hosted mode, `argv[0]` identifies the launcher and any extra arguments follow
 `--` in the launch command. Manage your own resources, event loop and teardown,
@@ -42,7 +40,7 @@ and keep exceptions and object ownership within your app. Link
 
 ## Display a native view in the picker
 
-A shared app module can add `VIBRANCE_DEFINE_APP_VIEW(mount)` alongside its
+A shared app module can add `VIBRANCE_DEFINE_APPMODULE_VIEW(mount)` alongside its
 main entry. On Apply, the picker calls `mount` with a native parent on the UI
 thread. `host->platform` identifies the parent as a Win32 `HWND`, an AppKit
 `NSView*` or a GTK 3 `GtkBox*`. The picker embeds Win32 and AppKit views in its
@@ -64,8 +62,8 @@ process.
 ## Metadata manifest
 
 The build helper copies the supplied manifest beside either output under the
-binary's full filename followed by `.offering`, such as
-`DeskModule.vibrance.dll.offering`. For an install rule, use
+binary's full filename followed by `.appmodule`, such as
+`DeskModule.vibrance.dll.appmodule`. For an install rule, use
 `vibrance_install_app_metadata(DeskModule bin)` with the same destination
 as the binary.
 

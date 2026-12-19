@@ -124,7 +124,7 @@ install(FILES
 
 
 install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/cmake/VibranceApplication.cmake"
-    "${CMAKE_CURRENT_SOURCE_DIR}/cmake/VibranceOffering.cmake"
+    "${CMAKE_CURRENT_SOURCE_DIR}/cmake/VibranceAppModule.cmake"
     "${CMAKE_CURRENT_SOURCE_DIR}/cmake/VibranceNetwork.cmake"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/network/https.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/cmake/VibranceLockedRuntime.cmake"
