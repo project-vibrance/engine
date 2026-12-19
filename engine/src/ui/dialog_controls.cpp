@@ -182,6 +182,7 @@ UiConfirmationDialogHandle ui_create_confirmation_dialog(
     surface.layer = options.layer;
     surface.order = options.order;
     handle.root = ui_create_surface_block(ui, parent, alignment, offset, size, surface);
+    ui.registry().emplace<UiLegacyLiquidElasticity>(handle.root);
     ui.add_shadow(handle.root, { 0.0f, 8.0f }, 28.0f, 0.30f);
     if (hasIcon)
     {

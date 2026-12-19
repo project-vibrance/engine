@@ -185,6 +185,19 @@ int main()
             accept.offset.y < remember.offset.y && remember.offset.y < cancel.offset.y &&
             close(remember.offset.y - accept.offset.y, 50.0f * magnification),
             "three-action alerts should stack full-width actions in their requested order");
+        for (const auto action : { three.confirmButton, three.additionalButton, three.cancelButton })
+        {
+            auto dialogueStretch = registry.get<StretchDynamicsComponent>(action);
+            dialogueStretch.baseRect = { 0.0f, 0.0f, accept.size.x, accept.size.y };
+            dialogueStretch.displacement = { 100.0f * magnification, 0.0f };
+            auto standardStretch = dialogueStretch;
+            standardStretch.options = ui_liquid_button_stretch(registry, parent);
+            ui_target_liquid_stretch(standardStretch);
+            ui_target_liquid_stretch(dialogueStretch, ui_uses_legacy_liquid_elasticity(registry, action));
+            passed &= expect(dialogueStretch.targetScale.x < standardStretch.targetScale.x &&
+                dialogueStretch.targetOffset.x < standardStretch.targetOffset.x,
+                "dialogue actions should stretch and travel less than standard glass buttons");
+        }
         passed &= expect(close(registry.get<ShapeComponent>(three.root).size.y -
             registry.get<ShapeComponent>(plain.root).size.y, 100.0f * magnification),
             "three-action alerts should reserve both extra rows at every scale");
