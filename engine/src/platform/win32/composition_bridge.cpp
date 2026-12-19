@@ -7,7 +7,6 @@
 #define NOMINMAX
 #include <windows.h>
 #include <initguid.h>
-#include <shellapi.h>
 
 #include "composition_bridge_abi.h"
 #include "composition_region_effects.h"
@@ -19,7 +18,7 @@
 #include "liquid_glass_d3d11.h"
 #include "liquid_glass_dwm_protocol.h"
 #include "liquid_glass_dwm_security.h"
-#include "liquid_glass_dwm_startup.h"
+#include "liquid_glass_service_session.h"
 #include "liquid_glass_dwm_windows10_layout.h"
 #include "private_composition_19041.h"
 #include "system_backdrop_policy.h"
@@ -112,7 +111,6 @@ constexpr HRESULT windowAlreadyComposed =
 
 std::mutex activeCompositionWindowsMutex;
 std::unordered_set<HWND> activeCompositionWindows;
-std::once_flag liquidExtensionLaunch;
 DWORD windows_build_number() noexcept;
 
 bool liquid_extension_disabled()
@@ -133,88 +131,6 @@ bool liquid_extension_disabled()
     GetEnvironmentVariableW(L"VIBRANCE_DISABLE_LIQUID_DWM_EXTENSION", value,
         ARRAYSIZE(value));
     return _wcsicmp(value, L"1") == 0 || _wcsicmp(value, L"true") == 0;
-}
-
-void launch_liquid_extension_once()
-{
-    std::call_once(liquidExtensionLaunch, [] {
-        if (liquid_extension_disabled()) return;
-        std::thread([] {
-        wchar_t executable[MAX_PATH] {};
-        const DWORD pathLength = GetModuleFileNameW(nullptr, executable,
-            ARRAYSIZE(executable));
-        if (!pathLength || pathLength >= ARRAYSIZE(executable))
-        {
-            return;
-        }
-        std::wstring directory(executable, pathLength);
-        const auto separator = directory.find_last_of(L"\\/");
-        if (separator == std::wstring::npos)
-        {
-            return;
-        }
-        directory.resize(separator + 1);
-        const std::wstring broker = directory +
-            L"liquid_glass_dwm_broker.exe";
-        const std::wstring extension = directory +
-            L"vibrance_liquid_dwm_extension.dll";
-        if (GetFileAttributesW(broker.c_str()) ==
-                INVALID_FILE_ATTRIBUTES ||
-            GetFileAttributesW(extension.c_str()) ==
-                INVALID_FILE_ATTRIBUTES)
-        {
-            return;
-        }
-        namespace startup = vibrance::win32::liquid_startup;
-        const auto local = startup::known_folder(FOLDERID_LocalAppData) / L"VibranceDwmSymbols";
-        std::error_code error;
-        std::filesystem::create_directories(local, error);
-        const auto report = [&](const std::string& message) {
-            std::ofstream log(local / L"launcher.log", std::ios::trunc);
-            log << message << '\n';
-        };
-        const auto key = startup::bundle_key(directory);
-        if (key.empty())
-        {
-            report("Liquid Glass bundle is incomplete. Reinstall the native architecture build including dbghelp.dll and symsrv.dll.");
-            return;
-        }
-        const auto installed = startup::installed_directory(key);
-        if (SUCCEEDED(startup::run_task(installed)))
-        {
-            report("Automatic Liquid Glass helper started without elevation.");
-            return;
-        }
-
-
-        unsigned desktopSamples = 0;
-        while (desktopSamples < 4)
-        {
-            desktopSamples = startup::fullscreen_active() ? 0 : desktopSamples + 1;
-            Sleep(500);
-        }
-        const std::wstring parameters = L"--install-auto-run " + startup::user_sid();
-        SHELLEXECUTEINFOW launch { sizeof(launch) };
-        launch.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_FLAG_NO_UI;
-        launch.lpVerb = L"runas";
-        launch.lpFile = broker.c_str();
-        launch.lpParameters = parameters.c_str();
-        launch.nShow = SW_HIDE;
-        if (!ShellExecuteExW(&launch))
-        {
-            report("Automatic helper setup was not approved or could not launch (Win32 error " +
-                std::to_string(GetLastError()) + "). Liquid Glass retains its Composition fallback.");
-        }
-        else if (launch.hProcess)
-        {
-            WaitForSingleObject(launch.hProcess, INFINITE);
-            DWORD code = 0;
-            GetExitCodeProcess(launch.hProcess, &code);
-            report("Automatic helper setup returned exit code " + std::to_string(code) + ".");
-            CloseHandle(launch.hProcess);
-        }
-        }).detach();
-    });
 }
 
 bool claim_composition_window(HWND window)
@@ -1540,7 +1456,6 @@ public:
 
 
 
-        if (shaderCandidateSeen) launch_liquid_extension_once();
         if (shaderCandidateSeen && !shaderReady)
         {
             lastCompositionError = liquidRegionTable_ ?
@@ -1963,8 +1878,15 @@ private:
         }
     }
 
-    bool liquid_extension_ready() const noexcept
+    bool liquid_extension_ready()
     {
+        const auto now = GetTickCount64();
+        if (now >= liquidServiceNextSample_)
+        {
+            liquidServiceNextSample_ = now + 1000;
+            liquidServiceOwnsSession_ = vibrance::win32::liquid_service_manages_session();
+        }
+        if (!liquidServiceOwnsSession_) return false;
         const HANDLE ready = OpenEventW(SYNCHRONIZE, FALSE,
             vibrance::win32::liquidDwmReadyName);
         if (!ready)
@@ -3574,6 +3496,8 @@ private:
     vibrance::win32::LiquidGlassD3D11 liquidRenderer_;
     bool liquidShaderProbeDone_ = false;
     bool liquidShaderProbeResult_ = false;
+    ULONGLONG liquidServiceNextSample_ = 0u;
+    bool liquidServiceOwnsSession_ = false;
     ULONGLONG liquidCapabilityNextSample_ = 0u;
     std::uint32_t liquidCapabilities_ = 0u;
     HANDLE liquidRegionMapping_ = nullptr;

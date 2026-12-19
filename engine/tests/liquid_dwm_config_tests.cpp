@@ -40,6 +40,9 @@ int main()
     config.presentRva = std::numeric_limits<std::uint64_t>::max();
     check(liquid_dwm_windows11_config_complete(config),
         "The reserved presentation word must not affect renderer admission");
+    check(liquid_dwm_windows11_symbol_status(config, true) == LiquidDwmSymbolStatus::eCompatible &&
+        liquid_dwm_windows11_symbol_status(config, false) == LiquidDwmSymbolStatus::eMatchingPdbUnavailable,
+        "Even a complete renderer requires a PDB that matches the installed compositor");
     auto incomplete = config;
     incomplete.batchCommandEmitRva = 0;
     check(!liquid_dwm_windows11_config_complete(incomplete),
@@ -52,6 +55,12 @@ int main()
     incomplete.windowGetHwndRva = 0;
     check(!liquid_dwm_windows11_config_complete(incomplete),
         "A missing window identity accessor must still reject the compositor");
+    incomplete = config;
+    incomplete.displayPhysicalRva = incomplete.displayBufferVtableRva = incomplete.displayResourceRva = 0;
+    incomplete.colourBrushVtableRva = incomplete.drawListEntryRenderRva = incomplete.batchCommandEmitRva = 0;
+    incomplete.drawListEntryVtableRva = 0;
+    check(liquid_dwm_windows11_symbol_status(incomplete, true) == LiquidDwmSymbolStatus::eRendererLayoutUnsupported,
+        "A matching 23H2 PDB without the required display and draw-list interfaces must retain Composition fallback");
     check(liquid_dwm_render_health(true, 0u, 0u) == LiquidDwmRenderHealth::unverified,
         "Installed hooks alone must not report a working optical effect");
     check(liquid_dwm_render_health(true, 7u, 0u) == LiquidDwmRenderHealth::rendering,

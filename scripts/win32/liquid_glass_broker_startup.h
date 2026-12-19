@@ -4,79 +4,18 @@
 #pragma once
 
 #include "../../engine/src/platform/win32/liquid_glass_dwm_startup.h"
+#include "../../engine/src/platform/win32/liquid_glass_dwm_session.h"
+#include "../../engine/src/platform/win32/liquid_glass_dwm_protocol.h"
 #include "../../engine/src/platform/win32/liquid_glass_runtime_identity.h"
+#include "liquid_glass_observer_wait.h"
+#include <algorithm>
+#include <fstream>
 #include <iostream>
+#include <memory>
+#include <optional>
 
 namespace vibrance::win32::liquid_startup
 {
-inline int install_helper(const wchar_t* requestedSid)
-{
-    if (user_sid() != requestedSid)
-    {
-        std::wcerr << L"Automatic startup requires approval by the signed-in administrator. "
-            L"Approval with another account cannot register a helper for this session.\n";
-        return 11;
-    }
-    const auto source = std::filesystem::path(module_path(nullptr)).parent_path();
-    const auto key = bundle_key(source);
-    const auto destination = installed_directory(key);
-    const auto cache = cache_directory();
-    if (key.empty() || destination.empty() || cache.empty())
-    {
-        std::wcerr << L"The Liquid Glass bundle is incomplete. Reinstall the matching native "
-            L"architecture build, including dbghelp.dll and symsrv.dll.\n";
-        return 3;
-    }
-    if (!secure_directory(destination.parent_path()) || !secure_directory(destination) ||
-        !secure_directory(cache.parent_path()) || !secure_directory(cache))
-    {
-        std::wcerr << L"Cannot create protected Liquid Glass helper directories (Win32 error "
-            << GetLastError() << L").\n";
-        return 3;
-    }
-
-
-    for (const auto* name : bundleNames)
-    {
-        const auto target = destination / name;
-        if (!CopyFileW((source / name).c_str(), target.c_str(), TRUE) &&
-            GetLastError() != ERROR_FILE_EXISTS)
-        {
-            std::wcerr << L"Cannot deploy " << name << L" (Win32 error " << GetLastError() << L").\n";
-            return 3;
-        }
-        const DWORD flags = GetFileAttributesW(target.c_str());
-        if (flags == INVALID_FILE_ATTRIBUTES || (flags & FILE_ATTRIBUTE_REPARSE_POINT)) return 3;
-
-
-        PSECURITY_DESCRIPTOR descriptor = nullptr;
-        if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(
-            L"O:BAG:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;GRGX;;;BU)(A;;GRGX;;;S-1-5-90-0)",
-            SDDL_REVISION_1, &descriptor, nullptr)) return 3;
-        const bool secured = SetFileSecurityW(target.c_str(), OWNER_SECURITY_INFORMATION |
-            DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION, descriptor) != FALSE;
-        LocalFree(descriptor);
-        if (!secured) return 3;
-    }
-    if (bundle_key(destination) != key)
-    {
-        std::wcerr << L"Protected helper bundle verification failed.\n";
-        return 3;
-    }
-    const HRESULT result = register_task(destination);
-    std::ofstream setupReport(cache / L"setup.log");
-    setupReport << "Automatic helper registration HRESULT: 0x" << std::hex <<
-        static_cast<unsigned long>(result) << "\n";
-    if (FAILED(result))
-    {
-        std::wcerr << L"Cannot register/start the Liquid Glass helper (HRESULT 0x" <<
-            std::hex << static_cast<unsigned long>(result) << L").\n";
-        return 14;
-    }
-    std::wcout << L"Automatic Liquid Glass startup configured for this user.\n";
-    return 0;
-}
-
 inline const wchar_t* exit_description(DWORD code)
 {
     switch (code)
@@ -89,12 +28,89 @@ inline const wchar_t* exit_description(DWORD code)
     case 9: return L"DWM could not load the extension; check runtime permissions, dependencies and device security policy.";
     case 10: return L"The extension loaded but its hooks did not become ready. This DWM layout may be unsupported.";
     case 11: return L"The helper requires an elevated administrator token.";
-    case 16: return L"Startup is deferred while a fullscreen application is active.";
+    case 16: return L"Startup is deferred until the unlocked interactive desktop is ready.";
     case 23: return L"This Windows build or process architecture does not support the native extension.";
-    case 24: return L"The matching DWM PDB is available, but this compositor lacks required renderer symbols. See the individual lookup failures above.";
+    case static_cast<DWORD>(LiquidDwmSymbolStatus::eRendererLayoutUnsupported):
+        return L"The matching DWM PDB lacks the required renderer interfaces. Composition glass remains available.";
+    case 26: return L"The Liquid Glass observer could not continue. The service can retry the observer.";
+    case ERROR_TIMEOUT: return L"The Liquid Glass broker exceeded its startup time limit.";
     case liquidRuntimeRestartRequired: return L"A replacement Liquid Glass runtime is staged. Sign out of Windows and sign back in to release the older pinned runtime.";
     default: return L"Liquid Glass broker startup failed; see the output above.";
     }
+}
+
+inline constexpr DWORD observerFailure = 26;
+inline constexpr unsigned brokerAttemptLimit = 3;
+
+using ObserverHandle = std::unique_ptr<void, decltype([](HANDLE handle) {
+    if (handle != INVALID_HANDLE_VALUE) CloseHandle(handle);
+})>;
+
+inline DWORD report_observer_failure(const std::filesystem::path& log, const char* stage)
+{
+    const DWORD error = GetLastError();
+    std::ofstream report(log, std::ios::app);
+    report << "\nObserver failure (" << stage << "); Win32 error: " << error << "\n";
+    return observerFailure;
+}
+
+inline std::optional<DWORD> run_observed_broker(const std::filesystem::path& executable,
+    const std::filesystem::path& log)
+{
+    SECURITY_ATTRIBUTES inherit { sizeof(inherit), nullptr, TRUE };
+    const ObserverHandle output(CreateFileW(log.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+        &inherit, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr));
+    const ObserverHandle input(CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
+        &inherit, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
+    if (output.get() == INVALID_HANDLE_VALUE || input.get() == INVALID_HANDLE_VALUE) return 3;
+
+    const ObserverHandle job(CreateJobObjectW(nullptr, nullptr));
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits {};
+    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    if (!job || !SetInformationJobObject(job.get(), JobObjectExtendedLimitInformation, &limits, sizeof(limits)))
+        return report_observer_failure(log, "broker job");
+
+    SIZE_T size = 0;
+    InitializeProcThreadAttributeList(nullptr, 2, 0, &size);
+    std::vector<BYTE> storage(size);
+    auto* attributes = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(storage.data());
+    if (!InitializeProcThreadAttributeList(attributes, 2, 0, &size))
+        return report_observer_failure(log, "broker attributes");
+    const std::unique_ptr<std::remove_pointer_t<LPPROC_THREAD_ATTRIBUTE_LIST>,
+        decltype(&DeleteProcThreadAttributeList)> attributeGuard(attributes, DeleteProcThreadAttributeList);
+    HANDLE jobHandle = job.get();
+    HANDLE streams[] { input.get(), output.get() };
+    if (!UpdateProcThreadAttribute(attributes, 0, PROC_THREAD_ATTRIBUTE_JOB_LIST,
+            &jobHandle, sizeof(jobHandle), nullptr, nullptr) ||
+        !UpdateProcThreadAttribute(attributes, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+            streams, sizeof(streams), nullptr, nullptr)) return report_observer_failure(log, "broker handles");
+
+    const auto directory = executable.parent_path();
+    std::wstring command = L"\"" + executable.wstring() + L"\" --initialise";
+    STARTUPINFOEXW startup {};
+    startup.StartupInfo.cb = sizeof(startup);
+    startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+    startup.StartupInfo.hStdInput = input.get();
+    startup.StartupInfo.hStdOutput = startup.StartupInfo.hStdError = output.get();
+    startup.lpAttributeList = attributes;
+    PROCESS_INFORMATION child {};
+    if (!CreateProcessW(executable.c_str(), command.data(), nullptr, nullptr, TRUE,
+        CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT, nullptr, directory.c_str(), &startup.StartupInfo, &child))
+        return report_observer_failure(log, "broker launch");
+    CloseHandle(child.hThread);
+    const ObserverHandle process(child.hProcess);
+    const auto result = wait_for_observer(process.get(), 300000, false);
+    if (result == ObserverWake::eStop) return std::nullopt;
+    if (result == ObserverWake::eTimeout)
+    {
+        TerminateJobObject(job.get(), ERROR_TIMEOUT);
+        WaitForSingleObject(process.get(), 5000);
+        return ERROR_TIMEOUT;
+    }
+    DWORD code = 0;
+    if (result != ObserverWake::eProcess || !GetExitCodeProcess(process.get(), &code))
+        return report_observer_failure(log, "broker wait");
+    return code;
 }
 
 inline int watch_session(DWORD (*findDwm)())
@@ -102,75 +118,104 @@ inline int watch_session(DWORD (*findDwm)())
     const auto executable = std::filesystem::path(module_path(nullptr)).parent_path() / bundleNames[0];
     const auto cache = cache_directory();
     if (cache.empty()) return 3;
-
-
+    DWORD session = 0;
+    if (!ProcessIdToSessionId(GetCurrentProcessId(), &session) || !session) return 3;
     const auto log = cache / L"broker.log";
-    DWORD lastPid = 0;
-    DWORD validatedPid = 0;
-    DWORD restartRequiredPid = 0;
+    const auto fail = [&](const char* stage) { return static_cast<int>(report_observer_failure(log, stage)); };
+
+    PSECURITY_DESCRIPTOR descriptor = nullptr;
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:P(A;;GA;;;SY)(A;;GA;;;BA)",
+        SDDL_REVISION_1, &descriptor, nullptr)) return fail("mutex security");
+    SECURITY_ATTRIBUTES security { sizeof(security), descriptor, FALSE };
+    const ObserverHandle singleton(CreateMutexW(&security, FALSE, L"Local\\VibranceLiquidGlassObserver"));
+    const DWORD mutexError = GetLastError();
+    LocalFree(descriptor);
+    if (mutexError == ERROR_ALREADY_EXISTS) return 0;
+    if (!singleton) { SetLastError(mutexError); return fail("session mutex"); }
+
+    const HINSTANCE instance = GetModuleHandleW(nullptr);
+    const WNDCLASSW windowClass { .lpfnWndProc = observer_window_proc, .hInstance = instance,
+        .lpszClassName = L"VibranceLiquidGlassObserver" };
+    if (!RegisterClassW(&windowClass)) return fail("window class");
+    const std::unique_ptr<std::remove_pointer_t<HWND>, decltype(&DestroyWindow)> window(
+        CreateWindowExW(WS_EX_TOOLWINDOW, windowClass.lpszClassName, L"", WS_POPUP,
+            0, 0, 0, 0, nullptr, nullptr, instance, nullptr), DestroyWindow);
+    if (!window) return fail("session window");
+
+    ObserverHandle compositor;
+    DWORD pid = 0;
+    DWORD retiredPid = 0;
     unsigned attempts = 0;
+    bool validated = false;
+    bool parked = false;
     ULONGLONG retryAt = 0;
+    ULONGLONG readinessUntil = GetTickCount64() + 15000;
     for (;;)
     {
-        const DWORD pid = findDwm();
-        if (pid != lastPid)
-        { lastPid = pid; validatedPid = 0; restartRequiredPid = 0; attempts = 0; retryAt = 0; }
-        if (pid && pid != restartRequiredPid && attempts < 3 && GetTickCount64() >= retryAt && !fullscreen_active())
+        if (!compositor)
         {
-            const HANDLE ready = OpenEventW(SYNCHRONIZE, FALSE, liquidDwmReadyName);
-            const bool running = ready && WaitForSingleObject(ready, 0) == WAIT_OBJECT_0;
-            if (ready) CloseHandle(ready);
-
-
-            if (!running || validatedPid != pid)
+            const DWORD found = findDwm();
+            const DWORD current = found != retiredPid ? found : 0;
+            if (current != pid)
             {
-                ++attempts;
-                SECURITY_ATTRIBUTES inherit { sizeof(inherit), nullptr, TRUE };
-                const HANDLE output = CreateFileW(log.c_str(), GENERIC_WRITE, FILE_SHARE_READ,
-                    &inherit, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-                const HANDLE input = CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
-                    &inherit, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-                std::wstring command = L"\"" + executable.wstring() + L"\" \"" +
-                    (executable.parent_path() / L"vibrance_liquid_dwm_extension.dll").wstring() +
-                    L"\" \"" + cache.wstring() + L"\"";
-                STARTUPINFOW startup { sizeof(startup) };
-                startup.dwFlags = STARTF_USESTDHANDLES;
-                startup.hStdInput = input;
-                startup.hStdOutput = startup.hStdError = output;
-                PROCESS_INFORMATION child {};
-                DWORD code = 3;
-                if (output != INVALID_HANDLE_VALUE && input != INVALID_HANDLE_VALUE &&
-                    CreateProcessW(executable.c_str(), command.data(), nullptr, nullptr, TRUE,
-                        CREATE_NO_WINDOW, nullptr, executable.parent_path().c_str(), &startup, &child))
+                pid = current;
+                attempts = 0;
+                validated = parked = false;
+                retryAt = 0;
+            }
+            if (pid) compositor.reset(OpenProcess(SYNCHRONIZE, FALSE, pid));
+        }
+
+        const auto now = GetTickCount64();
+        DWORD timeout = compositor ? 60000 : pid ? 30000 : now < readinessUntil ? 1000 : 15000;
+        if (pid && !parked && attempts < brokerAttemptLimit)
+        {
+            if (now < retryAt) timeout = std::min(timeout, static_cast<DWORD>(retryAt - now));
+            else
+            {
+                ObserverHandle ready(OpenEventW(SYNCHRONIZE, FALSE, liquidDwmReadyName));
+                const bool running = ready && WaitForSingleObject(ready.get(), 0) == WAIT_OBJECT_0;
+                ready.reset();
+                if (!running || !validated)
                 {
-                    CloseHandle(child.hThread);
-
-
-                    if (WaitForSingleObject(child.hProcess, 300000) != WAIT_OBJECT_0)
-                        TerminateProcess(child.hProcess, ERROR_TIMEOUT);
-                    WaitForSingleObject(child.hProcess, 5000);
-                    GetExitCodeProcess(child.hProcess, &code);
-                    CloseHandle(child.hProcess);
+                    WTSINFOEX_LEVEL1_W info {};
+                    if (!query_liquid_session(session, info) || !liquid_session_unlocked(info)) timeout = 15000;
+                    else if (fullscreen_active()) timeout = 5000;
+                    else
+                    {
+                        ++attempts;
+                        const auto result = run_observed_broker(executable, log);
+                        if (!result) return 0;
+                        const DWORD code = *result;
+                        std::ofstream report(log, std::ios::app);
+                        report << "\nBroker exit code: " << code << "; DWM process: " << pid
+                            << "; attempt: " << attempts << "\n";
+                        const std::wstring description = exit_description(code);
+                        for (const wchar_t character : description) report.put(static_cast<char>(character));
+                        report << "\n";
+                        if (code == observerFailure) return static_cast<int>(observerFailure);
+                        if (code == 0) { attempts = 0; validated = true; }
+                        if (code == 16) --attempts;
+                        parked = code == 11 || code == 23 || code == liquidRuntimeRestartRequired ||
+                            code == static_cast<DWORD>(LiquidDwmSymbolStatus::eRendererLayoutUnsupported);
+                        const bool transient = code == 3 || code == 4 || code == 8 || code == 15;
+                        timeout = code == 5 ? 1000 : code == 16 ? 5000 : transient ? 300000 : 60000;
+                        retryAt = GetTickCount64() + timeout;
+                    }
                 }
-                if (input != INVALID_HANDLE_VALUE) CloseHandle(input);
-                if (output != INVALID_HANDLE_VALUE) CloseHandle(output);
-                std::ofstream report(log, std::ios::app);
-                report << "\nBroker exit code: " << code << "; DWM process: " << pid <<
-                    "; attempt: " << attempts << "\n";
-                const std::wstring description = exit_description(code);
-                for (const wchar_t character : description) report.put(static_cast<char>(character));
-                report << "\n";
-                if (code == 0) { attempts = 0; validatedPid = pid; }
-                if (code == liquidRuntimeRestartRequired) restartRequiredPid = pid;
-
-
-
-                const bool transient = code == 3 || code == 4 || code == 5 || code == 8 || code == 15 || code == 16;
-                if (transient) attempts = 0;
-                retryAt = GetTickCount64() + (code == 16 ? 2000 : transient ? 300000 : 60000);
             }
         }
-        Sleep(2000);
+        switch (wait_for_observer(compositor.get(), timeout, true))
+        {
+        case ObserverWake::eProcess:
+            compositor.reset();
+            retiredPid = pid;
+            readinessUntil = GetTickCount64() + 15000;
+            break;
+        case ObserverWake::eStop: return 0;
+        case ObserverWake::eFailure: return fail("session wait");
+        default: break;
+        }
     }
 }
 
@@ -178,39 +223,10 @@ inline void report_startup_failure()
 {
     const auto cache = cache_directory();
     if (cache.empty()) return;
-    const auto local = known_folder(FOLDERID_LocalAppData);
-    bool found = false;
-    for (const auto& path : { local / L"VibranceDwmSymbols" / L"launcher.log",
-             cache / L"setup.log", cache / L"broker.log" })
-    {
-        std::ifstream log(path);
-        if (!log) continue;
-        found = true;
-        std::wcout << L"Last automatic startup report (" << path.wstring() << L"):\n";
-        std::string line;
-        unsigned count = 0;
-        while (count++ < 80 && std::getline(log, line))
-            std::wcout << std::wstring(line.begin(), line.end()) << L'\n';
-    }
-    if (!found)
-    {
-        std::wcerr << L"No automatic startup report is available. Open Vibrance and select "
-            L"Liquid Glass to configure the helper once.\n";
-    }
-    ComScope com;
-    ComPtr<ITaskService> service;
-    ComPtr<ITaskFolder> folder;
-    ComPtr<IRegisteredTask> task;
-    if (SUCCEEDED(scheduler(service, folder)) &&
-        SUCCEEDED(folder->GetTask(Bstr(task_name()), &task)))
-    {
-        TASK_STATE state {};
-        LONG result = 0;
-        task->get_State(&state);
-        task->get_LastTaskResult(&result);
-        std::wcout << L"Automatic helper task state: " << state << L"; last result: " << result << L"\n";
-        if (state != TASK_STATE_RUNNING && result != 0)
-            std::wcout << exit_description(static_cast<DWORD>(result)) << L"\n";
-    }
+    std::ifstream log(cache / L"broker.log");
+    std::string line;
+    unsigned count = 0;
+    while (count++ < 80 && std::getline(log, line))
+        std::wcout << std::wstring(line.begin(), line.end()) << L'\n';
 }
 }

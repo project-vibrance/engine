@@ -9,17 +9,28 @@
 #endif
 #include "../platform/win32/liquid_glass_runtime_identity.h"
 #include "../platform/win32/liquid_glass_dwm_session.h"
+#include "../platform/win32/liquid_glass_service_session.h"
 #include <sddl.h>
 #include <shlobj.h>
 #include <atomic>
-#include <condition_variable>
-#include <mutex>
+#include <memory>
 #include <thread>
 
 namespace
 {
+using WinHandle = std::unique_ptr<void, decltype([](HANDLE handle) { CloseHandle(handle); })>;
+using ChangeWatch = std::unique_ptr<void, decltype([](HANDLE handle) { FindCloseChangeNotification(handle); })>;
+
+ChangeWatch watch_directory(const std::filesystem::path& directory, DWORD filter)
+{
+    const HANDLE watch = FindFirstChangeNotificationW(directory.c_str(), FALSE, filter);
+    return ChangeWatch(watch != INVALID_HANDLE_VALUE ? watch : nullptr);
+}
+
 std::filesystem::path runtime_status_directory()
 {
+    DWORD session = 0;
+    if (!ProcessIdToSessionId(GetCurrentProcessId(), &session) || !session) return {};
     PWSTR root = nullptr;
     if (FAILED(SHGetKnownFolderPath(FOLDERID_ProgramData, 0, nullptr, &root))) return {};
     const std::filesystem::path directory(root);
@@ -34,7 +45,7 @@ std::filesystem::path runtime_status_directory()
         ConvertSidToStringSidW(reinterpret_cast<TOKEN_USER*>(bytes.data())->User.Sid, &sid);
     CloseHandle(token);
     if (!sid) return {};
-    const auto result = directory / L"VibranceLiquidGlass" / sid;
+    const auto result = directory / L"VibranceLiquidGlass" / sid / std::to_wstring(session);
     LocalFree(sid);
     return result;
 }
@@ -42,12 +53,17 @@ std::filesystem::path runtime_status_directory()
 class RuntimeStatusMonitor
 {
 public:
-    RuntimeStatusMonitor() : worker_([this] { run(); }) {}
+    RuntimeStatusMonitor() : stop_(CreateEventW(nullptr, TRUE, FALSE, nullptr))
+    {
+        if (stop_) worker_ = std::thread([this] { run(); });
+    }
     ~RuntimeStatusMonitor()
     {
-        { std::lock_guard lock(mutex_); stopped_ = true; }
-        wake_.notify_one();
-        worker_.join();
+        if (worker_.joinable())
+        {
+            SetEvent(stop_.get());
+            worker_.join();
+        }
     }
     bool restart_required() const noexcept { return restartRequired_.load(std::memory_order_relaxed); }
 private:
@@ -56,30 +72,34 @@ private:
         try
         {
             using namespace vibrance::win32;
-            const auto executable = std::filesystem::path(module_path(nullptr));
-            auto bundleStamp = liquid_runtime_bundle_stamp(executable.parent_path());
-            auto desired = liquid_runtime_key(executable.parent_path() / liquidRuntimeNames[0]);
             const auto directory = runtime_status_directory();
             if (directory.empty()) return;
+            constexpr DWORD fileChanges = FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_LAST_WRITE |
+                FILE_NOTIFY_CHANGE_SIZE;
             std::filesystem::file_time_type checkedWriteTime {};
             LiquidRuntimeStatus checkedReport;
             std::wstring verifiedStagedKey;
+            ChangeWatch statusWatch;
+            bool watchingParent = false;
+            WinHandle compositor;
+            DWORD watchedPid = 0;
             for (;;)
             {
-                std::error_code error;
-                const auto nextStamp = liquid_runtime_bundle_stamp(executable.parent_path());
-                const bool bundleChanged = nextStamp != bundleStamp || desired.empty();
-                if (bundleChanged)
+                if (!statusWatch)
                 {
-                    desired = nextStamp.complete ? liquid_runtime_key(
-                        executable.parent_path() / liquidRuntimeNames[0]) : std::wstring {};
-                    bundleStamp = nextStamp;
+                    statusWatch = watch_directory(directory, fileChanges);
+                    watchingParent = !statusWatch;
+                    auto parent = directory.parent_path();
+                    for (unsigned level = 0; level < 3 && !statusWatch; ++level, parent = parent.parent_path())
+                        statusWatch = watch_directory(parent, FILE_NOTIFY_CHANGE_DIR_NAME);
                 }
+                std::error_code error;
                 const auto writeTime = std::filesystem::last_write_time(directory / L"runtime-status.txt", error);
-                if (!error && (bundleChanged || writeTime != checkedWriteTime))
+                if (!error && writeTime != checkedWriteTime)
                 {
                     const auto report = read_liquid_runtime_status(directory);
-                    const auto stagedKey = report.requestedKey == desired ?
+                    const auto staged = directory / L"runtime" / report.requestedKey / liquidRuntimeNames[0];
+                    const auto stagedKey = liquid_runtime_key_valid(report.requestedKey) && report.stagedExtension == staged ?
                         liquid_runtime_key(report.stagedExtension) : std::wstring {};
                     const auto afterRead = std::filesystem::last_write_time(directory / L"runtime-status.txt", error);
                     if (!error && afterRead == writeTime)
@@ -90,18 +110,46 @@ private:
                     }
                     else error = std::make_error_code(std::errc::resource_unavailable_try_again);
                 }
-                restartRequired_.store(!error && verifiedStagedKey == desired &&
-                    liquid_runtime_restart_required(checkedReport, liquid_session_compositor(), desired), std::memory_order_relaxed);
-                std::unique_lock lock(mutex_);
-                if (wake_.wait_for(lock, std::chrono::seconds(2), [this] { return stopped_; })) break;
+                bool pending = !error && verifiedStagedKey == checkedReport.requestedKey &&
+                    liquid_runtime_restart_required(checkedReport, checkedReport.compositorPid, checkedReport.requestedKey) &&
+                    liquid_service_manages_session();
+                if (pending && (!compositor || watchedPid != checkedReport.compositorPid))
+                {
+                    watchedPid = liquid_session_compositor();
+                    pending = watchedPid == checkedReport.compositorPid;
+                    compositor.reset(pending ? OpenProcess(SYNCHRONIZE, FALSE, watchedPid) : nullptr);
+                    if (compositor && WaitForSingleObject(compositor.get(), 0) != WAIT_TIMEOUT)
+                        pending = false;
+                }
+                if (!pending) compositor.reset();
+                restartRequired_.store(pending, std::memory_order_relaxed);
+
+                HANDLE handles[3] { stop_.get() };
+                DWORD count = 1;
+                if (statusWatch) handles[count++] = statusWatch.get();
+                if (compositor) handles[count++] = compositor.get();
+                const DWORD wake = WaitForMultipleObjects(count, handles, FALSE, 60000);
+                if (wake == WAIT_OBJECT_0) return;
+                if (wake == WAIT_TIMEOUT)
+                {
+                    statusWatch.reset();
+                    continue;
+                }
+                if (wake >= WAIT_OBJECT_0 + count) break;
+                const HANDLE signalled = handles[wake - WAIT_OBJECT_0];
+                if (signalled == compositor.get())
+                {
+                    compositor.reset();
+                    restartRequired_.store(false, std::memory_order_relaxed);
+                }
+                else if (watchingParent || !FindNextChangeNotification(signalled)) statusWatch.reset();
             }
         }
-        catch (...) { restartRequired_.store(false, std::memory_order_relaxed); }
+        catch (...) {}
+        restartRequired_.store(false, std::memory_order_relaxed);
     }
     std::atomic<bool> restartRequired_ { false };
-    std::mutex mutex_;
-    std::condition_variable wake_;
-    bool stopped_ = false;
+    WinHandle stop_;
     std::thread worker_;
 };
 }

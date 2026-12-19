@@ -96,6 +96,91 @@ Windows reports optional native controls through its runtime capability word.
 Unsupported controls are withheld from pinned older runtimes while a verified
 replacement is staged. Signing out and back in activates the replacement.
 
+### Windows service
+
+The SDK stages the shared Windows runtime in
+`share/vibrance_engine/windows-liquid-glass`. This component includes the
+native service, session helpers and DWM runtime. It is versioned by the complete
+bundle's SHA-256 fingerprint. Obtain the component from a trusted release
+before approving installation. Its fingerprint verifies the deployment copy
+and identifies the generation. Use the distribution's signature to establish
+publisher identity.
+
+From a terminal in that directory, verify and install the component. Windows
+requests administrator approval when needed. An already elevated terminal
+reports the exact failing operation if setup fails.
+
+```powershell
+.\VibranceGlassService.exe --verify
+.\VibranceGlassService.exe --install
+```
+
+Running install again from a newer component updates the service. Running it
+from the same component verifies and repairs the deployment and restarts the
+service. The installed service starts automatically and waits in Session 0 for
+eligible interactive sessions. LocalSystem provides the Windows privileges
+required for the service to query the logged-on session token and launch the
+fixed observer under that account. Only eligible administrator tokens belonging
+to that session may initialise the existing backend. Standard-user sessions or
+accounts denied the backend privilege use Composition glass.
+
+The SCM sends session-change and resume notifications. Each eligible session
+owns its observer and broker process group. The observer starts only after
+unlock and defers backend startup during fullscreen or while locked. It waits
+on the compositor process and uses a watchdog for readiness changes with no
+waitable signal. The broker takes its runtime paths from the verified deployment
+and its session. SCM retries a
+failed service twice before stopping. The service also limits observer restarts
+when failures persist within a logon session.
+
+Clients read a versioned, read-only readiness marker for their own session.
+Windows access controls restrict publication to the service. The existing DWM
+ready event and protocol still determine when the renderer can use native
+glass. The app uses Composition while native glass is absent, incompatible or
+starting. An older runtime pinned in the compositor can require signing out
+and signing back in to load a verified replacement.
+
+Windows 11 22H2 and 23H2 share system files. Build 22631 can therefore ship a
+`dwmcore.dll` with a 22621 file version. A matching PDB still needs to expose
+the renderer interfaces used by the native backend. The 22621.4601 compositor
+reported on build 22631 lacks several of these interfaces in its public PDB.
+It uses Composition fallback and reports an unsupported renderer layout.
+
+Use `VibranceGlassService.exe --status` to inspect the service and your
+session. The service writes lifecycle events to `%ProgramData%\VibranceLiquidGlass\service.log`.
+The broker writes diagnostics to the user-and-session subdirectory. You can
+disable automatic startup through Services as an administrator. Use
+`VibranceGlassService.exe --uninstall` from an approved terminal to remove
+the shared service and its verified executable bundles. Individual application
+uninstallers leave it available for other clients. The per-session cache can
+remain because Windows retains a backend that DWM has already loaded until
+that compositor exits.
+
+Installation disables verified legacy Vibrance Liquid Glass tasks before
+starting the service. `VibranceGlassService.exe --migration-status` checks
+for qualifying registrations without modifying them. The tasks are retained for
+rollback. If you need to revert to
+a prior scheduled-task release, remove the service first, then restore the
+previous release and enable only its previously active, verified tasks.
+
+For privileged validation, use a disposable Windows VM and record its OS build
+and hardware.
+
+1. Install explicitly and check the automatic service in Services. Restart the
+   VM, confirm no observer starts before sign-in, then record the time from
+   sign-in to readiness. Launch a client immediately and again after readiness.
+   Check standard-user fallback and session isolation with a second user.
+2. Exercise fullscreen, lock, unlock, disconnect, logoff and sleep. In the VM,
+   simulate an observer or broker failure and a compositor restart. Confirm the
+   bounded retry behaviour and that the client stays responsive.
+3. Check verified-task migration, disabled-service fallback, signed-package
+   provenance, update, rollback, repair and removal. Confirm a standard user
+   cannot write the protected deployment or change the service configuration.
+4. Use Windows Performance Recorder on equivalent old and new VM sessions.
+   Compare service, observer and broker CPU time, context switches, private
+   bytes, working set, GPU use, and app frame times. Record sign-in and
+   recovery timings separately from rendering measurements.
+
 Automated checks cover optical bounds, clear/blurred/tinted surfaces, colour
 preservation, opaque caps, exclusions, shader parity and control interactions.
 Vulkan 1.2 compatibility is checked separately. API support does not establish

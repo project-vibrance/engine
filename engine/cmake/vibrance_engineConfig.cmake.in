@@ -70,16 +70,20 @@ if(WIN32)
         "${PACKAGE_PREFIX_DIR}/@CMAKE_INSTALL_BINDIR@/vibrance_win32_composition.dll")
     set(vibrance_engine_WIN32_INTEROP_DLL
         "${PACKAGE_PREFIX_DIR}/@CMAKE_INSTALL_BINDIR@/vibrance_win32_interop.dll")
+    set(vibrance_engine_WINDOWS_LIQUID_GLASS_RUNTIME_DIR
+        "@PACKAGE_CMAKE_INSTALL_DATADIR@/vibrance_engine/windows-liquid-glass")
+    set(vibrance_engine_LIQUID_GLASS_SERVICE
+        "${vibrance_engine_WINDOWS_LIQUID_GLASS_RUNTIME_DIR}/VibranceGlassService.exe")
     set(vibrance_engine_LIQUID_DWM_EXTENSION
-        "${PACKAGE_PREFIX_DIR}/@CMAKE_INSTALL_BINDIR@/vibrance_liquid_dwm_extension.dll")
+        "${vibrance_engine_WINDOWS_LIQUID_GLASS_RUNTIME_DIR}/vibrance_liquid_dwm_extension.dll")
     set(vibrance_engine_LIQUID_DWM_BROKER
-        "${PACKAGE_PREFIX_DIR}/@CMAKE_INSTALL_BINDIR@/liquid_glass_dwm_broker.exe")
+        "${vibrance_engine_WINDOWS_LIQUID_GLASS_RUNTIME_DIR}/liquid_glass_dwm_broker.exe")
     set(vibrance_engine_LIQUID_DWM_OBSERVER
-        "${PACKAGE_PREFIX_DIR}/@CMAKE_INSTALL_BINDIR@/liquid_glass_dwm_observer.exe")
+        "${vibrance_engine_WINDOWS_LIQUID_GLASS_RUNTIME_DIR}/liquid_glass_dwm_observer.exe")
     set(vibrance_engine_LIQUID_DBGHELP_RUNTIME
-        "${PACKAGE_PREFIX_DIR}/@CMAKE_INSTALL_BINDIR@/dbghelp.dll")
+        "${vibrance_engine_WINDOWS_LIQUID_GLASS_RUNTIME_DIR}/dbghelp.dll")
     set(vibrance_engine_LIQUID_SYMSRV_RUNTIME
-        "${PACKAGE_PREFIX_DIR}/@CMAKE_INSTALL_BINDIR@/symsrv.dll")
+        "${vibrance_engine_WINDOWS_LIQUID_GLASS_RUNTIME_DIR}/symsrv.dll")
     set(vibrance_engine_LIQUID_SHADER
         "${PACKAGE_PREFIX_DIR}/@CMAKE_INSTALL_BINDIR@/liquid_glass_win32.cso")
     set(vibrance_engine_LIQUID_COMPARE_SHADER
@@ -95,11 +99,6 @@ if(WIN32)
     foreach(_vibrance_engine_companion IN ITEMS
         "${vibrance_engine_WIN32_COMPOSITION_DLL}"
         "${vibrance_engine_WIN32_INTEROP_DLL}"
-        "${vibrance_engine_LIQUID_DWM_EXTENSION}"
-        "${vibrance_engine_LIQUID_DWM_BROKER}"
-        "${vibrance_engine_LIQUID_DWM_OBSERVER}"
-        "${vibrance_engine_LIQUID_DBGHELP_RUNTIME}"
-        "${vibrance_engine_LIQUID_SYMSRV_RUNTIME}"
         "${vibrance_engine_LIQUID_SHADER}"
         "${vibrance_engine_LIQUID_COMPARE_SHADER}"
         "${vibrance_engine_LIQUID_UI_SHADER}"

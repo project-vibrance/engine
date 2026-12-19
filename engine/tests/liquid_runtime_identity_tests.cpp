@@ -6,6 +6,8 @@
 #endif
 #include "../src/platform/win32/liquid_glass_runtime_identity.h"
 #include "../src/platform/win32/liquid_glass_dwm_session.h"
+#include "../../scripts/win32/liquid_glass_observer_wait.h"
+#include "../../scripts/win32/liquid_glass_service_policy.h"
 #include <iostream>
 
 int main(int argc, char** argv)
@@ -15,6 +17,55 @@ int main(int argc, char** argv)
     const auto check = [&](bool value, const char* message) {
         if (!value) { ++failures; std::cerr << message << '\n'; }
     };
+    {
+        liquid_startup::SessionRecovery recovery;
+        check(recovery.can_start(0), "New sessions must be eligible for initial startup");
+        recovery.fail(100, false);
+        check(!recovery.can_start(1099) && recovery.can_start(1100), "Initial failures need a delayed retry");
+        recovery.fail(1100, false);
+        check(!recovery.can_start(6099) && recovery.can_start(6100), "Repeated failures need longer backoff");
+        recovery.fail(6100, false);
+        check(!recovery.can_start(36099) && recovery.can_start(36100), "Final retry needs the longest backoff");
+        recovery.fail(36100, false);
+        check(!recovery.can_start(100000), "Exhausted sessions must stay on fallback");
+        recovery = {};
+        recovery.fail(0, true);
+        check(!recovery.can_start(100000), "An unsupported session must stay on fallback immediately");
+
+        WTSINFOEX_LEVEL1_W info {};
+        info.UserName[0] = L'u';
+        info.LogonTime.QuadPart = 1;
+        info.SessionState = WTSActive;
+        info.SessionFlags = WTS_SESSIONSTATE_UNLOCK;
+        check(liquid_session_unlocked(info), "The service can start observers in unlocked interactive sessions");
+        info.SessionFlags = WTS_SESSIONSTATE_LOCK;
+        check(!liquid_session_unlocked(info), "The service must not start an observer on a locked desktop");
+        info.SessionFlags = WTS_SESSIONSTATE_UNLOCK;
+        info.SessionState = WTSDisconnected;
+        check(!liquid_session_unlocked(info), "Disconnected sessions must not start an observer");
+    }
+    {
+        using namespace liquid_startup;
+        const HANDLE signal = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        check(signal != nullptr, "Could not create the observer wait fixture");
+        if (signal)
+        {
+            check(wait_for_observer(signal, 0, true) == ObserverWake::eTimeout,
+                "An idle wait must return its watchdog timeout");
+            SetEvent(signal);
+            check(wait_for_observer(signal, 1000, true) == ObserverWake::eProcess,
+                "A signalled process handle must wake the observer immediately");
+            CloseHandle(signal);
+        }
+        MSG message {};
+        PeekMessageW(&message, nullptr, 0, 0, PM_NOREMOVE);
+        PostThreadMessageW(GetCurrentThreadId(), observerResume, 0, 0);
+        check(wait_for_observer(nullptr, 1000, true) == ObserverWake::eResume,
+            "The observer must recheck readiness after resume");
+        observer_window_proc(nullptr, WM_ENDSESSION, TRUE, 0);
+        check(wait_for_observer(nullptr, 1000, false) == ObserverWake::eStop,
+            "Session end must cancel even a broker wait");
+    }
     wchar_t dwm[] = L"dwm.exe", other[] = L"Vibrance.exe", uppercaseDwm[] = L"DWM.EXE";
     const WTS_PROCESS_INFOW processes[] {
         { 2, 42, dwm, nullptr }, { 1, 123, uppercaseDwm, nullptr },

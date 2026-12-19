@@ -95,7 +95,6 @@ link.exe ^
     ole32.lib ^
     oleaut32.lib ^
     bcrypt.lib ^
-    taskschd.lib ^
     shell32.lib ^
     user32.lib ^
     windowscodecs.lib ^

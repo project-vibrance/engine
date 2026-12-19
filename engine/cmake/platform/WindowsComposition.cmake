@@ -148,8 +148,7 @@ if(WIN32 AND VIBRANCE_ENABLE_WIN32_COMPOSITION)
                 "${VIBRANCE_LIQUID_D3D_HEADER}"
                 "${VIBRANCE_LIQUID_DWM_PROTOCOL_HEADER}"
                 "${VIBRANCE_LIQUID_DWM_SECURITY_HEADER}"
-                "${CMAKE_CURRENT_SOURCE_DIR}/src/platform/win32/liquid_glass_dwm_startup.h"
-                "${CMAKE_CURRENT_SOURCE_DIR}/src/platform/win32/liquid_glass_runtime_identity.h"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/platform/win32/liquid_glass_service_session.h"
                 "${VIBRANCE_COMPOSITION_BUILD_SCRIPT}"
             BYPRODUCTS
                 "${VIBRANCE_COMPOSITION_DIRECTORY}/vibrance_win32_composition.exp"
@@ -165,6 +164,8 @@ if(WIN32 AND VIBRANCE_ENABLE_WIN32_COMPOSITION)
             "${VIBRANCE_COMPOSITION_DIRECTORY}/liquid_glass_dwm_broker.exe")
         set(VIBRANCE_LIQUID_DWM_OBSERVER
             "${VIBRANCE_COMPOSITION_DIRECTORY}/liquid_glass_dwm_observer.exe")
+        set(VIBRANCE_LIQUID_GLASS_SERVICE
+            "${VIBRANCE_COMPOSITION_DIRECTORY}/VibranceGlassService.exe")
 
 
         get_filename_component(_vibrance_debugging_kits_root
@@ -228,7 +229,7 @@ if(WIN32 AND VIBRANCE_ENABLE_WIN32_COMPOSITION)
         add_custom_target(vibrance_liquid_dwm_extension ALL
             DEPENDS "${VIBRANCE_LIQUID_DWM_EXTENSION}")
         add_custom_command(
-            OUTPUT "${VIBRANCE_LIQUID_DWM_BROKER}" "${VIBRANCE_LIQUID_DWM_OBSERVER}"
+            OUTPUT "${VIBRANCE_LIQUID_DWM_BROKER}" "${VIBRANCE_LIQUID_DWM_OBSERVER}" "${VIBRANCE_LIQUID_GLASS_SERVICE}"
             COMMAND "${VIBRANCE_LIQUID_DWM_BROKER_SCRIPT}"
                 "${VIBRANCE_VCVARSALL}"
                 "${VIBRANCE_COMPOSITION_VCVARS_ARCH}"
@@ -240,16 +241,23 @@ if(WIN32 AND VIBRANCE_ENABLE_WIN32_COMPOSITION)
             DEPENDS "${VIBRANCE_LIQUID_DWM_BROKER_SOURCE}"
                 "${PROJECT_SOURCE_DIR}/scripts/win32/liquid_glass_runtime_cache.h"
                 "${PROJECT_SOURCE_DIR}/scripts/win32/liquid_glass_broker_startup.h"
+                "${PROJECT_SOURCE_DIR}/scripts/win32/liquid_glass_observer_wait.h"
+                "${PROJECT_SOURCE_DIR}/scripts/win32/liquid_glass_service.cpp"
+                "${PROJECT_SOURCE_DIR}/scripts/win32/liquid_glass_legacy_tasks.h"
+                "${PROJECT_SOURCE_DIR}/scripts/win32/liquid_glass_service_install.h"
+                "${PROJECT_SOURCE_DIR}/scripts/win32/liquid_glass_service_policy.h"
                 "${CMAKE_CURRENT_SOURCE_DIR}/src/platform/win32/liquid_glass_runtime_identity.h"
                 "${CMAKE_CURRENT_SOURCE_DIR}/src/platform/win32/liquid_glass_dwm_startup.h"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/platform/win32/liquid_glass_dwm_session.h"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/platform/win32/liquid_glass_service_session.h"
                 "${CMAKE_CURRENT_SOURCE_DIR}/src/platform/win32/liquid_glass_dwm_windows10_layout.h"
                 "${VIBRANCE_LIQUID_DWM_PROTOCOL_HEADER}"
                 "${VIBRANCE_LIQUID_DWM_SECURITY_HEADER}"
                 "${VIBRANCE_LIQUID_DWM_BROKER_SCRIPT}"
-            COMMENT "Building Windows Liquid Glass DWM broker with MSVC"
+            COMMENT "Building Windows Liquid Glass service and session helpers with MSVC"
             VERBATIM)
         add_custom_target(vibrance_liquid_dwm_broker ALL
-            DEPENDS "${VIBRANCE_LIQUID_DWM_BROKER}" "${VIBRANCE_LIQUID_DWM_OBSERVER}")
+            DEPENDS "${VIBRANCE_LIQUID_DWM_BROKER}" "${VIBRANCE_LIQUID_DWM_OBSERVER}" "${VIBRANCE_LIQUID_GLASS_SERVICE}")
         add_dependencies(vibrance_engine
             vibrance_liquid_dwm_extension vibrance_liquid_dwm_broker)
         find_program(VIBRANCE_LIQUID_FXC_EXECUTABLE

@@ -249,4 +249,19 @@ inline bool liquid_dwm_windows11_config_complete(const LiquidDwmHookConfig& conf
         config.brushEffectEmitRva && config.batchFlushRva &&
         config.drawListEntryVtableRva && config.brushDrawRva;
 }
+
+enum class LiquidDwmSymbolStatus : std::uint32_t
+{
+    eCompatible = 0,
+    eMatchingPdbUnavailable = 4,
+    eRendererLayoutUnsupported = 24
+};
+
+inline LiquidDwmSymbolStatus liquid_dwm_windows11_symbol_status(const LiquidDwmHookConfig& config,
+    bool matchingPdb) noexcept
+{
+    if (!matchingPdb) return LiquidDwmSymbolStatus::eMatchingPdbUnavailable;
+    return liquid_dwm_windows11_config_complete(config) ? LiquidDwmSymbolStatus::eCompatible :
+        LiquidDwmSymbolStatus::eRendererLayoutUnsupported;
+}
 }

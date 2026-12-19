@@ -12,6 +12,7 @@
 #include "../../engine/src/platform/win32/liquid_glass_dwm_identity.h"
 #include "../../engine/src/platform/win32/liquid_glass_dwm_protocol.h"
 #include "../../engine/src/platform/win32/liquid_glass_dwm_security.h"
+#include "../../engine/src/platform/win32/liquid_glass_service_session.h"
 #include "../../engine/src/platform/win32/liquid_glass_dwm_windows10_layout.h"
 #include "liquid_glass_runtime_cache.h"
 #include "liquid_glass_broker_startup.h"
@@ -173,7 +174,8 @@ bool resolve_symbol(HANDLE process, const char* name, DWORD64 base,
 bool resolve_config(const std::wstring& symbolCache,
                     LiquidDwmHookConfig& config, DWORD* failureCode = nullptr)
 {
-    if (failureCode) *failureCode = 4;
+    using vibrance::win32::LiquidDwmSymbolStatus;
+    if (failureCode) *failureCode = static_cast<DWORD>(LiquidDwmSymbolStatus::eMatchingPdbUnavailable);
     wchar_t systemDirectory[MAX_PATH] {};
     if (!GetSystemDirectoryW(systemDirectory, MAX_PATH))
     {
@@ -310,15 +312,19 @@ bool resolve_config(const std::wstring& symbolCache,
     const bool haveModuleInfo = base && SymGetModuleInfoW64(process, base, &symbols);
     const bool matchingPdb = haveModuleInfo && symbols.SymType == SymPdb && !symbols.PdbUnmatched;
     const bool renderer = vibrance::win32::liquid_dwm_windows11_config_complete(config);
-    std::wcout << L"DWM symbols: Windows build=" << windows_build_number() <<
+    const DWORD build = windows_build_number();
+    std::wcout << L"DWM symbols: Windows build=" << build <<
         L", matching PDB=" << matchingPdb << L", display=" << display <<
         L", renderer=" << renderer << L"\n";
     if (haveModuleInfo)
         std::wcout << L"DWM symbol file: " << symbols.LoadedPdbName << L"\n";
-    if (matchingPdb && !renderer && failureCode) *failureCode = 24;
-    const bool resolved = matchingPdb && renderer;
+    const auto status = vibrance::win32::liquid_dwm_windows11_symbol_status(config, matchingPdb);
+    if (status == LiquidDwmSymbolStatus::eRendererLayoutUnsupported && (build == 22621 || build == 22631))
+        std::wcerr << L"This Windows 11 22H2 or 23H2 compositor has matching symbols for a different renderer layout. "
+            L"Composition glass remains available.\n";
+    if (failureCode) *failureCode = static_cast<DWORD>(status);
     SymCleanup(process);
-    return resolved;
+    return status == LiquidDwmSymbolStatus::eCompatible;
 }
 
 bool resolve_windows10_config(const std::wstring& path, const std::wstring& symbolCache,
@@ -537,56 +543,14 @@ int wmain(int argc, wchar_t** argv)
         std::wcout << key << L"\n";
         return 0;
     }
-    if (argc == 2 && _wcsicmp(argv[1], L"--auto-config") == 0)
-    {
-
-
-        startup::ComScope com;
-        vibrance::win32::ComPtr<ITaskService> service;
-        vibrance::win32::ComPtr<ITaskFolder> folder;
-        HRESULT result = startup::scheduler(service, folder);
-        vibrance::win32::ComPtr<ITaskDefinition> definition;
-        const auto source = std::filesystem::path(vibrance::win32::module_path(nullptr)).parent_path();
-        const auto directory = startup::installed_directory(startup::bundle_key(source));
-        if (directory.empty()) return 3;
-        if (SUCCEEDED(result)) result = startup::make_task_definition(service.Get(), directory, definition);
-        BSTR xml = nullptr;
-        if (SUCCEEDED(result)) result = definition->get_XmlText(&xml);
-        if (xml) { std::wcout << xml << L"\n"; SysFreeString(xml); }
-        if (FAILED(result)) std::wcerr << L"Cannot inspect automatic startup configuration (HRESULT 0x" <<
-            std::hex << static_cast<unsigned long>(result) << L").\n";
-        return SUCCEEDED(result) ? 0 : 14;
-    }
-    if (argc == 3 && _wcsicmp(argv[1], L"--install-auto-run") == 0)
-    {
-        if (!native_hooks_allowed()) return 23;
-        return startup::install_helper(argv[2]);
-    }
     if (argc == 2 && _wcsicmp(argv[1], L"--watch") == 0)
     {
         const auto directory = std::filesystem::path(vibrance::win32::module_path(nullptr)).parent_path();
-        if (!native_hooks_allowed() || !enable_debug_privilege()) return 11;
-        if (directory != startup::installed_directory(startup::bundle_key(directory))) return 3;
+        if (directory != startup::installed_directory(startup::bundle_key(directory)) ||
+            !vibrance::win32::liquid_service_manages_session()) return 3;
+        if (!native_hooks_allowed()) return 23;
+        if (!enable_debug_privilege()) return 11;
         return startup::watch_session(&find_session_dwm);
-    }
-    if (argc == 2 && _wcsicmp(argv[1], L"--run-auto") == 0)
-    {
-        const HRESULT result = startup::run_task();
-        if (FAILED(result)) std::wcerr << L"Automatic helper is unavailable (HRESULT 0x" <<
-            std::hex << static_cast<unsigned long>(result) << L").\n";
-        return SUCCEEDED(result) ? 0 : 14;
-    }
-    if (argc == 2 && _wcsicmp(argv[1], L"--remove-auto-run") == 0)
-    {
-        startup::ComScope com;
-        vibrance::win32::ComPtr<ITaskService> service;
-        vibrance::win32::ComPtr<ITaskFolder> folder;
-        HRESULT result = startup::scheduler(service, folder);
-        vibrance::win32::ComPtr<IRegisteredTask> task;
-        if (SUCCEEDED(result) && SUCCEEDED(folder->GetTask(startup::Bstr(startup::task_name()), &task)))
-            task->Stop(0);
-        if (SUCCEEDED(result)) result = folder->DeleteTask(startup::Bstr(startup::task_name()), 0);
-        return SUCCEEDED(result) || result == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND) ? 0 : 14;
     }
     if (argc == 4 && _wcsicmp(argv[1], L"--resolve-windows10") == 0)
     {
@@ -940,13 +904,6 @@ int wmain(int argc, wchar_t** argv)
         return health == LiquidDwmRenderHealth::unavailable ? 13 :
             health == LiquidDwmRenderHealth::degraded ? 20 : 0;
     }
-    if (argc != 3 && argc != 4)
-    {
-        std::wcerr << L"Usage: liquid_glass_dwm_broker "
-            L"EXTENSION_DLL SYMBOL_CACHE_DIRECTORY\n"
-            L"  --status | --runtime-update-status | --run-auto | --install-auto-run USER_SID | --remove-auto-run\n";
-        return 2;
-    }
     if (argc == 4 && _wcsicmp(argv[1], L"--stage-runtime") == 0)
     {
         const auto cached = vibrance::win32::cache_liquid_runtime(argv[2], argv[3]);
@@ -958,6 +915,14 @@ int wmain(int argc, wchar_t** argv)
         std::wcout << cached << L"\n";
         return 0;
     }
+    if (argc != 2 || _wcsicmp(argv[1], L"--initialise") != 0)
+    {
+        std::wcerr << L"liquid_glass_dwm_broker --status | --runtime-update-status\n";
+        return 2;
+    }
+    const auto directory = std::filesystem::path(vibrance::win32::module_path(nullptr)).parent_path();
+    if (directory != startup::installed_directory(startup::bundle_key(directory)) ||
+        !vibrance::win32::liquid_service_manages_session()) return 3;
     if (!native_hooks_allowed())
     {
         std::wcerr << L"Native Liquid Glass hooks are unavailable on this Windows build or architecture\n";
@@ -982,10 +947,10 @@ int wmain(int argc, wchar_t** argv)
     }
     const DWORD pid = find_session_dwm();
     if (!pid) { std::wcerr << L"No DWM process in this session\n"; return 5; }
-    const std::wstring sourceExtension = argv[1];
-    const std::wstring symbolCache = argv[2];
+    const auto sourceExtension = (directory / L"vibrance_liquid_dwm_extension.dll").wstring();
+    const auto symbolCache = startup::cache_directory().wstring();
     if (GetFileAttributesW(sourceExtension.c_str()) ==
-        INVALID_FILE_ATTRIBUTES ||
+        INVALID_FILE_ATTRIBUTES || symbolCache.empty() ||
         !CreateDirectoryW(symbolCache.c_str(), nullptr) &&
         GetLastError() != ERROR_ALREADY_EXISTS)
     {
@@ -1044,7 +1009,7 @@ int wmain(int argc, wchar_t** argv)
     if (!(windows10 ? resolve_windows10_config(std::wstring(systemDirectory) + L"\\dwmcore.dll",
             symbolCache, config, windows10Layout) : resolve_config(symbolCache, config, &symbolFailure)))
     {
-        std::wcerr << (symbolFailure == 24 ?
+        std::wcerr << (symbolFailure == static_cast<DWORD>(vibrance::win32::LiquidDwmSymbolStatus::eRendererLayoutUnsupported) ?
             L"The matching dwmcore PDB is loaded, but required renderer symbols are missing.\n" :
             L"Matching dwmcore PDB symbols are unavailable.\n");
         return static_cast<int>(symbolFailure);
@@ -1056,9 +1021,13 @@ int wmain(int argc, wchar_t** argv)
         std::wcerr << L"The compositor restarted during symbol resolution; retrying the new process is required.\n";
         return 5;
     }
-    if (startup::fullscreen_active())
+    DWORD session = 0;
+    WTSINFOEX_LEVEL1_W info {};
+    if (!ProcessIdToSessionId(GetCurrentProcessId(), &session) ||
+        !vibrance::win32::query_liquid_session(session, info) || !vibrance::win32::liquid_session_unlocked(info) ||
+        startup::fullscreen_active())
     {
-        std::wcerr << L"Liquid Glass startup deferred until the fullscreen application yields.\n";
+        std::wcerr << L"Liquid Glass startup deferred until the interactive desktop is ready.\n";
         return 16;
     }
     PSECURITY_DESCRIPTOR statusDescriptor = nullptr;

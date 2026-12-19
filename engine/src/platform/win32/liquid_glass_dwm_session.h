@@ -9,6 +9,26 @@
 
 namespace vibrance::win32
 {
+inline bool query_liquid_session(DWORD session, WTSINFOEX_LEVEL1_W& info) noexcept
+{
+    LPWSTR buffer = nullptr;
+    DWORD bytes = 0;
+    if (!session || !WTSQuerySessionInformationW(WTS_CURRENT_SERVER_HANDLE, session, WTSSessionInfoEx,
+        &buffer, &bytes)) return false;
+    const auto* extended = reinterpret_cast<const WTSINFOEXW*>(buffer);
+    const bool valid = bytes >= sizeof(WTSINFOEXW) && extended->Level == 1 &&
+        extended->Data.WTSInfoExLevel1.SessionId == session;
+    if (valid) info = extended->Data.WTSInfoExLevel1;
+    WTSFreeMemory(buffer);
+    return valid;
+}
+
+inline bool liquid_session_unlocked(const WTSINFOEX_LEVEL1_W& info) noexcept
+{
+    return info.SessionState == WTSActive && info.SessionFlags == WTS_SESSIONSTATE_UNLOCK &&
+        info.UserName[0] != L'\0' && info.LogonTime.QuadPart > 0;
+}
+
 inline DWORD liquid_session_compositor(std::span<const WTS_PROCESS_INFOW> processes,
     DWORD session) noexcept
 {
