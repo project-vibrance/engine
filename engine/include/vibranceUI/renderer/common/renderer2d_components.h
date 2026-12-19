@@ -812,6 +812,7 @@ struct LiquidGlassComponent
     bool preserveBackdropColour = false;
     bool compactLens = false;
     bool sliderLens = false;
+    float lensPresence = 1.0f;
 };
 
 struct LiquidGlassContact2DComponent

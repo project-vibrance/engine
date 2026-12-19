@@ -37,6 +37,7 @@ struct UiSwitchControlComponent
     ShapeStyleComponent onHovered;
     ShapeStyleComponent onPressed;
     std::function<void(bool, const PointerInputEvent&)> onChanged;
+    UiLiquidDragState liquidDrag;
 };
 
 struct UiSwitchOptions
@@ -190,7 +191,10 @@ inline void ui_update_switch_geometry(Renderer2DScene& scene, entt::entity entit
     auto& control = *captured;
     if (!registry.valid(control.knob) || control.knobBaseSize.x <= 0.0f || control.knobBaseSize.y <= 0.0f) return;
     const float heightScale = std::clamp(1.0f + std::max(control.liquidThumbScale - 1.0f, 0.0f) * 3.4f, 1.0f, 1.9f);
-    const glm::vec2 size = ui_expanded_capsule_size(control.knobBaseSize, control.liquidThumbScale, heightScale);
+    const bool legacy = ui_uses_legacy_liquid_elasticity(registry, entity);
+    auto size = ui_expanded_capsule_size(control.knobBaseSize, control.liquidThumbScale, heightScale);
+    if (!legacy && control.liquidThumbEnabled)
+        size = ui_stretch_liquid_thumb(size, control.liquidDrag.stretch, control.liquidInteraction.formation);
     auto* shape = registry.try_get<ShapeComponent>(control.knob);
     if (shape && shape->size != size)
     {
@@ -201,7 +205,7 @@ inline void ui_update_switch_geometry(Renderer2DScene& scene, entt::entity entit
         ui_mark_direct_manipulation_dirty(scene, control.knob);
     }
     const auto* gesture = registry.try_get<StretchDynamicsComponent>(entity);
-    const glm::vec2 deformation { control.liquidThumbEnabled && gesture ? gesture->scale.x : 1.0f, 1.0f };
+    const glm::vec2 deformation { legacy && control.liquidThumbEnabled && gesture ? gesture->scale.x : 1.0f, 1.0f };
     auto* visual = registry.try_get<InteractiveVisual2DComponent>(control.knob);
     if (visual || deformation != glm::vec2(1.0f))
     {
@@ -260,6 +264,9 @@ inline void ui_update_switch_animations(Renderer2DScene& scene, double currentTi
         if (control.liquidThumbEnabled)
         {
             ui_update_liquid_interaction(control.liquidInteraction, control.dragging, control.dragMoved, thumbDelta);
+            if (!ui_uses_legacy_liquid_elasticity(registry, entity))
+                ui_update_liquid_drag(control.liquidDrag, control.dragging,
+                    control.currentOffset.x / std::max(control.knobBaseSize.y, 1.0f), thumbDelta);
             control.liquidThumbScale = 1.0f + 0.25f * control.liquidInteraction.formation;
             control.liquidThumbVelocity = 0.25f * control.liquidInteraction.velocity;
         }
@@ -307,16 +314,25 @@ inline void ui_update_switch_animations(Renderer2DScene& scene, double currentTi
     });
 }
 
+inline void ui_move_switch_drag(Renderer2DScene& scene, entt::entity entity,
+    UiSwitchControlComponent& control, float displacement)
+{
+    const bool startedMoving = !control.dragMoved && std::abs(displacement) > 2.0f;
+    control.dragMoved |= startedMoving;
+    const float offset = std::clamp(control.dragStartOffset.x + displacement, control.offOffset.x, control.onOffset.x);
+    if (offset != control.currentOffset.x)
+        ui_apply_switch_knob_offset(scene, entity, control, { offset, control.currentOffset.y });
+    else if (startedMoving)
+        ui_update_switch_track_visual(scene, entity, control);
+}
+
 inline void ui_finish_switch_drag(Renderer2DScene& scene, entt::entity entity, glm::vec2 point)
 {
     auto& registry = scene.registry();
     auto* control = registry.try_get<UiSwitchControlComponent>(entity);
     if (!control || !control->dragging) return;
-    const float displacement = point.x - control->dragPressPoint.x;
-    control->dragMoved = control->dragMoved || std::abs(displacement) > 2.0f;
-    ui_apply_switch_knob_offset(scene, entity, *control, {
-        std::clamp(control->dragStartOffset.x + displacement, control->offOffset.x, control->onOffset.x),
-        control->currentOffset.y });
+    control->liquidInteraction.point = point;
+    ui_move_switch_drag(scene, entity, *control, point.x - control->dragPressPoint.x);
     control->dragging = false;
     control->suppressClick = control->dragMoved;
     if (control->dragMoved)
@@ -357,11 +373,8 @@ inline void ui_update_switch_drag(Renderer2DScene& scene, UiInputState& state,
     }
 
 
-    const float displacement = point.x - control->dragPressPoint.x;
-    control->dragMoved = control->dragMoved || std::abs(displacement) > 2.0f;
-    ui_apply_switch_knob_offset(scene, entity, *control, {
-        std::clamp(control->dragStartOffset.x + displacement, control->offOffset.x, control->onOffset.x),
-        control->currentOffset.y });
+    control->liquidInteraction.point = point;
+    ui_move_switch_drag(scene, entity, *control, point.x - control->dragPressPoint.x);
 }
 
 inline UiControlHandle ui_create_switch(
@@ -437,7 +450,8 @@ inline UiControlHandle ui_create_switch(
         if (event.button != PointerButton::eLeft) return;
         auto& captured = scenePtr->registry().get<UiSwitchControlComponent>(entity);
         captured.dragging = true;
-        captured.liquidInteraction.heldSeconds = 0.0;
+        captured.liquidDrag.tracking = false;
+        captured.liquidInteraction.point = event.framebufferPosition;
         captured.dragMoved = false;
         captured.suppressClick = false;
         captured.animating = false;
@@ -482,11 +496,7 @@ inline UiControlHandle ui_create_switch(
     gesture.returnDampingFraction = 0.78f;
     gesture.onChanged = [scenePtr = &scene, entity = handle.root](const StretchDynamicsEvent& event) {
         auto& captured = scenePtr->registry().get<UiSwitchControlComponent>(entity);
-        if (!captured.dragging) return;
-        captured.dragMoved = captured.dragMoved || std::abs(event.displacement.x) > 2.0f;
-        const float offset = std::clamp(captured.dragStartOffset.x + event.displacement.x,
-            captured.offOffset.x, captured.onOffset.x);
-        ui_apply_switch_knob_offset(*scenePtr, entity, captured, { offset, captured.currentOffset.y });
+        if (captured.dragging) ui_move_switch_drag(*scenePtr, entity, captured, event.displacement.x);
     };
     gesture.onRelease = [scenePtr = &scene, entity = handle.root](const StretchDynamicsEvent& event) {
         ui_finish_switch_drag(*scenePtr, entity, event.framebufferPosition);

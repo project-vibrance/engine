@@ -434,6 +434,7 @@ int main(int argc, char** argv)
                 {20, 100}, {180, 7}, 3, 0, sliderOptions);
             auto& input = scene.registry().get<SliderInputComponent>(slider.root);
             input.dragging = true;
+            input.liquidInteraction.formation = 1.0f;
             input.liquidThumbScale = 1.25f;
             ui_update_liquid_controls(scene, true, optics);
             input.value = input.visualValue = 100;
@@ -441,14 +442,10 @@ int main(int argc, char** argv)
             engine.draw();
             if (findGlass(first) != glass || content.subviews.firstObject != foreground)
                 throw std::runtime_error("Adding a grabbed thumb reassigned an existing glass content view");
-            NSView* thumbGlass = findGlass(slider.knob);
-            const auto thumb = ui_entity_visual_framebuffer_rect(scene.registry(), slider.knob);
-            const NSRect thumbFrame = [thumbGlass convertRect:thumbGlass.bounds toView:window.contentView];
-            const CGFloat sx = NSWidth(window.contentView.bounds) / engine.render_width();
-            const CGFloat sy = NSHeight(window.contentView.bounds) / engine.render_height();
-            if (!thumbGlass || std::abs(NSMinX(thumbFrame) - thumb.x * sx) > 0.01 ||
-                std::abs(NSMaxY(thumbFrame) - (NSHeight(window.contentView.bounds) - thumb.y * sy)) > 0.01)
-                throw std::runtime_error("Native slider thumb drifted from the resolved slider geometry");
+            const auto& thumbGlass = scene.registry().get<LiquidGlassComponent>(slider.knob);
+            if (findGlass(slider.knob) || thumbGlass.backend != LiquidGlassBackend::eEngineRenderer ||
+                !thumbGlass.sceneBackdrop || !thumbGlass.sliderLens || thumbGlass.lensPresence != 1.0f)
+                throw std::runtime_error("The Metal slider thumb must use the shared live-track lens");
             check_ordinary_control_pixels(engine, scene, ui, first, foregroundLayer, baseLayer);
             check_drawable_retry(engine, scene, background, baseLayer);
             check_native_foreground_pixels(engine, scene, ui, first, label, foregroundLayer, baseLayer);

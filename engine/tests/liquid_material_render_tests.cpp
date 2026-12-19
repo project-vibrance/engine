@@ -95,6 +95,29 @@ try
     Harness gpu(width, height, shader, shader, nullptr, false, &shape);
     unsigned checks = 0u;
     {
+        std::vector<uint8_t> pixels(width * height * 4u, 241u);
+        for (std::size_t index = 3u; index < pixels.size(); index += 4u) pixels[index] = 255u;
+        for (unsigned image = 0u; image < 5u; ++image) gpu.set_input_pixels(image, pixels);
+        for (const auto primitive : { 2u, 11u })
+        {
+            Case capsule;
+            capsule.constants.rect = { 280.0f, 220.75f, 160.0f, 31.5f };
+            capsule.constants.uvRect = { 0.0f, 0.0f, 1.0f, 1.0f };
+            capsule.constants.effect0 = { 0.0f, 15.75f, 1.0f, 1.0f };
+            capsule.constants.data = { primitive, liquidFlag | (1u << 19u), 0u, 0u };
+            capsule.dispatchWidth = width;
+            capsule.dispatchHeight = height;
+            const auto result = gpu.run(capsule, true, 1u, false, false, false, false, nullptr, true, 0u);
+            for (const auto y : { 220u, 252u })
+            {
+                const auto pixel = (y * width + 375u) * 4u;
+                if (result.bytes[pixel] != 241u || result.bytes[pixel + 3u] != 255u)
+                    throw std::runtime_error("Fractional glass edges must composite a populated backdrop sample");
+            }
+            ++checks;
+        }
+    }
+    {
         std::vector<uint8_t> pixels(width * height * 4u, 0u);
         for (unsigned y = 43u; y < 55u; ++y)
             for (unsigned x = 80u; x < 170u; ++x)
@@ -131,7 +154,7 @@ try
         thumb.constants.rect = { 320.0f, 220.0f, 48.0f, 32.0f };
         thumb.constants.effect0 = { 0.0f, 16.0f, 1.0f, 1.0f };
         thumb.constants.data = { 2u, liquidFlag | (1u << 13u) | (1u << 27u) | (1u << 28u),
-            18u | (44u << 7u) | (76u << 14u), 0u };
+            18u | (44u << 7u) | (76u << 14u) | (255u << 21u), 0u };
         thumb.dispatchWidth = width;
         thumb.dispatchHeight = height;
         const auto result = gpu.run(thumb, true, 1u, false, false, false, false, nullptr, true, 0u,
@@ -140,8 +163,6 @@ try
         flat.constants.data[2] &= ~((1u << 14u) - 1u);
         const auto flatSwitch = gpu.run(flat, true, 1u, false, false, false, false, nullptr, true, 0u,
             nullptr, nullptr, &track);
-        const auto edge = (220u * width + 344u) * 4u;
-        const auto upper = (221u * width + 344u) * 4u;
         const auto shoulder = (225u * width + 344u) * 4u;
         const auto end = (236u * width + 364u) * 4u;
         const auto centre = (236u * width + 344u) * 4u;
@@ -149,9 +170,21 @@ try
             result.bytes[end] + 24u > flatSwitch.bytes[end] ||
             result.bytes[centre] > 1u || std::abs(int(result.bytes[centre + 1u]) - 122) > 1)
             throw std::runtime_error("A compact glass switch must shrink the track across its face, curl it at the cap and preserve its centre colour");
-        if (flatSwitch.bytes[edge] < 185u || flatSwitch.bytes[edge] + 14u > flatSwitch.bytes[upper] ||
-            std::abs(int(result.bytes[edge]) - int(flatSwitch.bytes[edge])) > 8)
-            throw std::runtime_error("A compact glass thumb must have a fine stroke on its clear rim");
+        auto lifting = thumb;
+        lifting.constants.data[2] = 18u | (127u << 21u);
+        const auto partialSwitch = gpu.run(lifting, true, 1u, false, false, false, false, nullptr, true, 0u,
+            nullptr, nullptr, &track);
+        unsigned blendedTexels = 0u;
+        for (unsigned y = 222u; y < 250u; ++y)
+        {
+            const auto red = partialSwitch.bytes[(y * width + 344u) * 4u];
+            if (red > 3u && red < 239u) ++blendedTexels;
+        }
+        if (blendedTexels > 4u || partialSwitch.bytes[shoulder] < flatSwitch.bytes[shoulder] + 24u ||
+            partialSwitch.bytes[centre] > 1u)
+            throw std::runtime_error("A partially lifted switch must displace one sharp track without ghost edges (" +
+                std::to_string(blendedTexels) + " feathered texels, shoulder red " +
+                std::to_string(partialSwitch.bytes[shoulder]) + " vs " + std::to_string(flatSwitch.bytes[shoulder]) + ")");
         const auto hasChromaticFringe = [&](const auto& withDispersion) {
             Case neutral = thumb;
             neutral.constants.data[2] &= ~(127u << 7u);
@@ -205,7 +238,7 @@ try
         thumb.constants.rect = { 320.0f, 224.0f, 40.0f * scale, 24.0f * scale };
         thumb.constants.effect0 = { 0.0f, 12.0f * scale, 1.0f, 1.0f };
         thumb.constants.data = { 2u, liquidFlag | (1u << 13u) | (1u << 27u) | (1u << 28u),
-            89u | (44u << 7u) | (76u << 14u), 0u };
+            89u | (44u << 7u) | (76u << 14u) | (255u << 21u), 0u };
         thumb.dispatchWidth = width;
         thumb.dispatchHeight = height;
         const auto result = gpu.run(thumb, true, 1u, false, false, false, false, nullptr, true, 0u);
@@ -213,6 +246,13 @@ try
         for (unsigned channel = 0u; channel < 3u; ++channel)
             if (std::abs(int(result.bytes[centre + channel]) - int(colour[channel])) > 1)
                 throw std::runtime_error("A clear slider thumb must preserve backdrop brightness and RGB without material toning");
+        if (colour[0] == 128u)
+        {
+            const auto top = (224u * width + unsigned(320.0f + 20.0f * scale)) * 4u;
+            const auto side = (unsigned(224.0f + 12.0f * scale) * width + 320u) * 4u;
+            if (result.bytes[top] <= 133u || result.bytes[side] >= 125u)
+                throw std::runtime_error("The clear rim must follow the shape with directional light and shade");
+        }
         ++checks;
     }
     {

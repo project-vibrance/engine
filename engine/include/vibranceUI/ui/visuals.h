@@ -572,6 +572,11 @@ inline void ui_cancel_pointer_interaction(Renderer2DScene& scene, UiInputState& 
     auto& registry = scene.registry();
     const auto pressed = state.pressedInputEntity;
     const auto hovered = state.hoveredButton;
+    if (auto* slider = registry.try_get<SliderInputComponent>(state.activeSlider))
+    {
+        slider->dragging = false;
+        scene.mark_dirty(state.activeSlider);
+    }
     state.clear_capture();
     state.clear_hover();
     if (auto* button = registry.try_get<ButtonInputComponent>(pressed))
@@ -666,10 +671,18 @@ inline void ui_update_slider_visual_impl(
     {
         const float formation = std::clamp((slider->liquidThumbScale - 1.0f) * 4.0f, 0.0f, 1.12f);
         const float stretch = std::clamp(slider->liquidDrag.stretch, 0.0f, 1.0f);
-        const float width = glm::mix(slider->liquidThumbScale, 1.32f, stretch * std::min(formation, 1.0f));
-        const float height = 1.0f + formation * (0.45f - 0.06f * stretch);
-        desiredThumbSize = ui_expanded_capsule_size(slider->thumbSize, slider->liquidThumbScale, height);
-        desiredThumbSize.x += slider->thumbSize.x * (width - slider->liquidThumbScale);
+        if (ui_uses_legacy_liquid_elasticity(registry, entity))
+        {
+            const float width = glm::mix(slider->liquidThumbScale, 1.32f, stretch * std::min(formation, 1.0f));
+            const float height = 1.0f + formation * (0.45f - 0.06f * stretch);
+            desiredThumbSize = ui_expanded_capsule_size(slider->thumbSize, slider->liquidThumbScale, height);
+            desiredThumbSize.x += slider->thumbSize.x * (width - slider->liquidThumbScale);
+        }
+        else
+        {
+            desiredThumbSize = ui_expanded_capsule_size(slider->thumbSize, slider->liquidThumbScale, 1.0f + 0.45f * formation);
+            desiredThumbSize = ui_stretch_liquid_thumb(desiredThumbSize, stretch, formation);
+        }
     }
 
     const auto resize_shape = [&](entt::entity target, glm::vec2 desiredSize)

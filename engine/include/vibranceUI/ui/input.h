@@ -11,6 +11,7 @@
 #include <filesystem>
 #include <functional>
 #include <limits>
+#include <numbers>
 #include <optional>
 #include <string>
 #include <utility>
@@ -159,6 +160,8 @@ struct StretchDynamicsBlockerComponent
 
     bool enabled = true;
 };
+
+struct UiLegacyLiquidElasticity {};
 
 struct ScrollInputEvent
 {
@@ -330,7 +333,8 @@ struct UiLiquidInteractionState
 {
     float formation = 0.0f;
     float velocity = 0.0f;
-    double heldSeconds = 0.0;
+    std::optional<glm::vec2> point;
+    bool pressed = false;
 };
 
 struct UiLiquidDragState
@@ -346,6 +350,31 @@ inline glm::vec2 ui_expanded_capsule_size(glm::vec2 size, float bodyScale, float
     const float diameter = std::min(size.x, size.y);
     return glm::vec2(diameter * diameterScale) +
         glm::max(size - glm::vec2(diameter), glm::vec2(0.0f)) * bodyScale;
+}
+
+inline constexpr float ui_capsule_disk_ratio = std::numbers::pi_v<float> / 4.0f;
+
+inline float ui_capsule_area(glm::vec2 size)
+{
+    const float diameter = std::min(size.x, size.y);
+    return diameter * (std::max(size.x, size.y) - (1.0f - ui_capsule_disk_ratio) * diameter);
+}
+
+inline glm::vec2 ui_stretch_capsule(glm::vec2 size, float width)
+{
+    if (width == size.x || width <= 0.0f || size.x <= 0.0f || size.y <= 0.0f) return size;
+    const float area = ui_capsule_area(size);
+    const float missingCornerArea = 1.0f - ui_capsule_disk_ratio;
+    const float height = width * width * ui_capsule_disk_ratio >= area ?
+        2.0f * area / (width + std::sqrt(width * width - 4.0f * missingCornerArea * area)) :
+        area / width + missingCornerArea * width;
+    return { width, height };
+}
+
+inline glm::vec2 ui_stretch_liquid_thumb(glm::vec2 size, float stretch, float formation)
+{
+    const float strain = std::clamp(stretch, 0.0f, 1.0f) * std::clamp(formation, 0.0f, 1.0f);
+    return ui_stretch_capsule(size, size.x * (1.0f + 0.30f * strain));
 }
 
 struct SliderInputComponent
@@ -442,11 +471,10 @@ inline void ui_damped_spring_step(float& value, float& velocity, float target,
 inline void ui_update_liquid_interaction(UiLiquidInteractionState& state, bool pressed,
     bool moved, double deltaSeconds)
 {
-    const double delta = std::clamp(deltaSeconds, 0.0, 0.1);
-    state.heldSeconds = pressed ? state.heldSeconds + delta : 0.0;
-    const bool lifted = pressed && (moved || state.heldSeconds >= 0.075);
-    ui_damped_spring_step(state.formation, state.velocity, lifted ? 1.0f : 0.0f,
-        delta, lifted ? 34.0f : 42.0f, lifted ? 0.72f : 0.88f);
+    const double delta = std::clamp(deltaSeconds, 0.0, state.pressed == pressed ? 0.1 : 1.0 / 60.0);
+    state.pressed = pressed;
+    ui_damped_spring_step(state.formation, state.velocity, pressed ? 1.0f : 0.0f,
+        delta, pressed ? (moved ? 38.0f : 34.0f) : 28.0f, pressed ? 0.72f : 1.0f);
     if (!pressed && state.formation < 0.0f)
     {
         state.formation = 0.0f;
@@ -666,6 +694,19 @@ inline bool ui_entity_has_liquid_glass(const entt::registry& registry, entt::ent
     return false;
 }
 
+inline bool ui_uses_legacy_liquid_elasticity(const entt::registry& registry, entt::entity entity)
+{
+    if (registry.ctx().contains<UiLegacyLiquidElasticity>()) return true;
+    for (unsigned depth = 0u; depth < 64u && registry.valid(entity); ++depth)
+    {
+        if (registry.all_of<UiLegacyLiquidElasticity>(entity)) return true;
+        const auto* parent = registry.try_get<Parent2DComponent>(entity);
+        if (!parent || parent->parent == entity) break;
+        entity = parent->parent;
+    }
+    return false;
+}
+
 inline bool ui_stretch_dynamics_allowed(const entt::registry& registry, entt::entity entity,
     const StretchDynamicsOptions& options)
 {
@@ -816,7 +857,7 @@ inline float ui_stretch_scale_for_axis(
         std::max(maximumStretch, 0.0f));
 }
 
-inline void ui_target_liquid_stretch(StretchDynamicsComponent& dynamics)
+inline void ui_target_liquid_stretch(StretchDynamicsComponent& dynamics, bool legacy = false)
 {
     const auto& options = dynamics.options;
     const glm::vec2 size = glm::max(glm::vec2(dynamics.baseRect.z, dynamics.baseRect.w), glm::vec2(1.0f));
@@ -830,10 +871,14 @@ inline void ui_target_liquid_stretch(StretchDynamicsComponent& dynamics)
     const glm::vec2 direction = pullLength > 0.0001f ? pull / pullLength : glm::vec2(0.0f);
     const glm::vec2 resisted = pull * std::max(options.dragResistance, 0.0f) * 1.5f;
 
-    dynamics.targetOffset = resisted / (1.0f + glm::length(resisted) / (diameter * 0.08f));
-    const float strain = 1.0f - std::exp(-glm::length(resisted) / (diameter * 0.7f));
+    const float pullLimit = diameter * (legacy ? 0.08f : 0.16f);
+    const float resistedLength = glm::length(resisted);
+    dynamics.targetOffset = resisted / (1.0f + resistedLength / pullLimit);
+    const float strain = 1.0f - std::exp(-resistedLength / (diameter * (legacy ? 0.7f : 0.24f)));
+    const bool elasticPress = !legacy && options.grabScale <= 1.0f;
     const glm::vec2 lift = ui_expanded_capsule_size(size,
-        std::max(options.grabScale, 1.01f), std::max(options.grabScale, 1.04f)) / size;
+        std::max(options.grabScale, elasticPress ? 1.02f : 1.01f),
+        std::max(options.grabScale, elasticPress ? 1.06f : 1.04f)) / size;
     dynamics.targetScale = lift;
     dynamics.targetScaleOrigin = centre;
     for (int axis = 0; axis < 2; ++axis)
@@ -860,8 +905,11 @@ inline void ui_target_liquid_stretch(StretchDynamicsComponent& dynamics)
         {
             const float along = direction[axis] * direction[axis];
             const float across = direction[1 - axis] * direction[1 - axis];
-            dynamics.targetScale[axis] += strain * (std::max(options.maximumStretch, 0.0f) * along -
-                std::min(std::max(options.maximumCompression, 0.0f), 0.04f) * across);
+            const float extension = std::max(options.maximumStretch, 0.0f);
+            const float compression = std::max(options.maximumCompression, 0.0f);
+            const float crossStrain = legacy ? std::min(compression, 0.04f) :
+                std::min(compression, extension / (1.0f + extension));
+            dynamics.targetScale[axis] += strain * (extension * along - crossStrain * across);
         }
     }
 }

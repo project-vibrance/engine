@@ -709,16 +709,17 @@ namespace
 
         const float feather = (batch.flags & eRenderer2DStyleBlurInheritedShapeMask) != 0u ?
             0.0f : std::max(batch.effect1.z, 0.0f);
+        const float shortSide = std::min(batch.rect.z, batch.rect.w);
+        const float opticalPadding = (batch.flags & eRenderer2DStyleLiquidCompactLens) != 0u ?
+            std::max(batch.rect.z * 0.04f, batch.rect.w * 0.48f) + 6.0f :
+            includeReflections ? std::max(std::min(shortSide * 1.6f, 120.0f) + 2.0f, shortSide * 0.40f) :
+            shortSide * 0.40f;
         return make_dispatch_bounds(
             swapchain,
             expand_and_clip_rect(
                 batch.rect,
                 ((batch.flags & eRenderer2DStyleLiquidGlass) != 0u ?
-                    std::max(batch.effect0.x, 0.0f) +
-                        (includeReflections ?
-                            std::max(std::min(std::min(batch.rect.z, batch.rect.w) * 1.6f, 120.0f) + 2.0f,
-                                std::min(batch.rect.z, batch.rect.w) * 0.40f) :
-                            std::min(batch.rect.z, batch.rect.w) * 0.40f) :
+                    std::max(batch.effect0.x, 0.0f) + opticalPadding :
                     std::max(std::max(batch.effect0.x, 0.0f), feather)) +
                     notched_squircle_dispatch_padding(batch, batch.uvRect),
                 batch.clipRect),
@@ -3111,23 +3112,23 @@ namespace
         case Renderer2DRenderOpType::ePanelBlur:
             return 0u;
         case Renderer2DRenderOpType::eShadow:
-            return 1u;
+            return batch && (batch->flags & eRenderer2DStyleLiquidCompactLens) != 0u ? 3u : 1u;
         case Renderer2DRenderOpType::eBlur:
         {
             constexpr auto paintedGlass = eRenderer2DStyleLiquidGlass | eRenderer2DStyleLiquidPaintedSurface;
-            return batch && (batch->flags & paintedGlass) == paintedGlass ? 4u : 2u;
+            return batch && (batch->flags & paintedGlass) == paintedGlass ? 5u : 2u;
         }
         case Renderer2DRenderOpType::eShape:
-            return 3u;
+            return 4u;
         case Renderer2DRenderOpType::eMedia:
-            return 5u;
-        case Renderer2DRenderOpType::eModel3D:
             return 6u;
-        case Renderer2DRenderOpType::eTextUnderlay:
+        case Renderer2DRenderOpType::eModel3D:
             return 7u;
+        case Renderer2DRenderOpType::eTextUnderlay:
+            return 8u;
         case Renderer2DRenderOpType::eText:
         default:
-            return 8u;
+            return 9u;
         }
     }
 

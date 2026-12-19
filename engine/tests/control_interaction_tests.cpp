@@ -522,6 +522,8 @@ int main()
             const auto handle = ui_create_slider(ui, ui.root(), UiAlignment::eTopLeft, {}, { 300.0f, 6.0f }, 1, 0u, options);
             auto& registry = scene.registry();
             auto& slider = registry.get<SliderInputComponent>(handle.root);
+            const auto authored = make_solid_style(options.thumbColor, options.thumbOutlineColor, 2.0f);
+            ui_set_liquid_thumb_resting_style(scene, slider.thumbEntity, authored);
             slider.dragging = true;
             slider.liquidInteraction.formation = 1.0f;
             auto optics = ui_liquid_glass_options();
@@ -533,13 +535,27 @@ int main()
                 const auto& glass = registry.get<LiquidGlassComponent>(slider.thumbEntity);
                 const auto& paint = registry.get<ShapeStyleComponent>(slider.thumbEntity);
                 passed &= expect(glass.blur == 0.0f && glass.preserveBackdropColour && glass.compactLens && glass.sliderLens &&
-                    paint.color0.a == 0.0f && paint.color1.a == 0.0f &&
+                    glass.dispersion == 0.0f && paint.color0.a == 0.0f && paint.color1.a == 0.0f &&
                     paint.outlineWidth == 0.0f,
-                    "Slider thumbs must use clear glass independently of panel tint, diffusion and resting colour");
-                if (const auto* backdrop = registry.try_get<SystemBackdropComponent>(slider.thumbEntity))
-                    passed &= expect(backdrop->region.liquidTint.alpha == 0.0f && backdrop->region.liquidBlur == 0.0f,
-                        "Native slider thumbs must also ignore the panel's tint and diffusion");
+                    "Slider thumbs must stay clear independently of panel tint, diffusion and dispersion");
             }
+            const auto originalShadow = *registry.get<UiLiquidThumbPaint>(slider.thumbEntity).shadow;
+            slider.liquidInteraction.formation = 0.5f;
+            ui_update_liquid_controls(scene, true, optics, desktop);
+            const auto& forming = registry.get<LiquidGlassComponent>(slider.thumbEntity);
+            const auto& formingPaint = registry.get<ShapeStyleComponent>(slider.thumbEntity);
+            passed &= expect(forming.lensPresence == 0.5f && forming.refraction == 0.2f * optics.liquidRefraction &&
+                formingPaint.color0 == glm::vec4(glm::vec3(authored.color0), 0.5f) &&
+                formingPaint.outlineWidth == 1.0f &&
+                registry.get<ShadowComponent>(slider.thumbEntity).offset.y > originalShadow.offset.y &&
+                registry.get<LiquidGlassContact2DComponent>(slider.thumbEntity).opacity > 0.0f,
+                "Optical lift must retain the resting RGB while revealing the lens and adding local light and depth");
+            const auto liftGeneration = scene.frame_generation();
+            ui_refresh_liquid_thumbs(scene);
+            ui_update_liquid_controls(scene, true, optics, desktop);
+            passed &= expect(scene.frame_generation() == liftGeneration,
+                "An unchanged lens must keep its retained frame even partway through formation");
+            slider.liquidInteraction.formation = 1.0f;
             slider.liquidThumbScale = 1.25f;
             slider.liquidDrag.stretch = 1.0f;
             for (const float value : { 0.0f, 1.0f })
@@ -547,7 +563,6 @@ int main()
                 slider.value = slider.visualValue = value;
                 ui_update_slider_geometry(scene, handle.root);
                 const auto plan = scene.build_render_plan(1.0, 0u);
-#if !defined(__APPLE__)
                 const auto neutralLens = [&](const auto& batches) {
                     return std::any_of(batches.begin(), batches.end(), [&](const auto& batch) {
                         return batch.entity == slider.thumbEntity &&
@@ -558,7 +573,6 @@ int main()
                 passed &= expect((neutralLens(plan.blurs) || neutralLens(plan.cachedBlurs)) &&
                     !registry.any_of<SystemBackdropComponent>(slider.thumbEntity),
                     "A clear slider lens must preserve sampled interface colours, including when its panel uses a desktop backdrop");
-#endif
                 const auto track = ui_entity_framebuffer_rect(registry, handle.root);
                 const auto thumb = ui_entity_framebuffer_rect(registry, slider.thumbEntity);
                 const auto fill = ui_entity_framebuffer_rect(registry, slider.fillEntity);
@@ -572,12 +586,28 @@ int main()
             ui_update_liquid_controls(scene, true, optics, desktop);
             passed &= expect(registry.get<ShapeStyleComponent>(slider.thumbEntity).color0.a == 0.0f,
                 "Updating a colour-slider swatch during a drag must not paint over its clear lens");
-            slider.dragging = false;
+            unsigned commits = 0u;
+            slider.onCommitted = [&](const SliderInputEvent&) { ++commits; };
+            UiInputState captured;
+            captured.activeSlider = captured.pointerInputCapture = handle.root;
+            ui_handle_window_focus(scene, captured, true);
+            ui_handle_window_focus(scene, captured, false);
+            ui_refresh_liquid_thumbs(scene);
+            passed &= expect(!slider.dragging && captured.activeSlider == entt::null && commits == 0u &&
+                registry.get<LiquidGlassComponent>(slider.thumbEntity).lensPresence == 1.0f,
+                "Cancelling a grabbed slider must release capture without committing or dropping the lens abruptly");
             slider.liquidInteraction = {};
             ui_update_liquid_controls(scene, true, optics, desktop);
             const auto& paint = registry.get<ShapeStyleComponent>(slider.thumbEntity);
-            passed &= expect(paint.color0 == resting.color0 && paint.outlineWidth == resting.outlineWidth,
+            const auto& shadow = registry.get<ShadowComponent>(slider.thumbEntity);
+            passed &= expect(paint.color0 == resting.color0 && paint.outlineWidth == resting.outlineWidth &&
+                shadow.offset == originalShadow.offset && shadow.blurRadius == originalShadow.blurRadius &&
+                !registry.any_of<LiquidGlassComponent, LiquidGlassContact2DComponent, UiLiquidThumbPaint>(slider.thumbEntity),
                 "A colour-slider thumb must restore the latest selected colour and outline after release");
+            const auto idleGeneration = scene.frame_generation();
+            ui_update_liquid_controls(scene, true, optics, desktop);
+            passed &= expect(scene.frame_generation() == idleGeneration,
+                "The resting thumb must stop invalidating the retained scene");
         }
         float reference = 0.0f;
         for (const unsigned rate : { 60u, 120u, 240u })
@@ -630,12 +660,13 @@ int main()
     }
     {
         UiLiquidInteractionState quick;
-        for (unsigned frame = 0u; frame < 6u; ++frame)
-            ui_update_liquid_interaction(quick, true, false, 0.01);
-        for (unsigned frame = 0u; frame < 30u; ++frame)
+        ui_update_liquid_interaction(quick, true, false, 1.0 / 120.0);
+        passed &= expect(quick.formation > 0.0f && quick.formation < 0.1f,
+            "A stationary press must begin a small optical lift on its first animation frame");
+        for (unsigned frame = 0u; frame < 60u; ++frame)
             ui_update_liquid_interaction(quick, false, false, 0.01);
         passed &= expect(quick.formation == 0.0f && quick.velocity == 0.0f,
-            "A quick mouse click must not form a held glass lens");
+            "A brief lift must settle completely after a quick click");
         float reference = 0.0f;
         for (const unsigned rate : { 60u, 120u, 240u })
         {
@@ -653,6 +684,15 @@ int main()
             passed &= expect(held.formation == 0.0f && held.velocity == 0.0f,
                 "A settled lens must stop its animation completely");
         }
+        UiLiquidInteractionState reversed { 1.0f, 0.0f };
+        ui_update_liquid_interaction(reversed, false, false, 0.04);
+        const auto releasing = reversed;
+        ui_update_liquid_interaction(reversed, true, false, 0.0);
+        passed &= expect(reversed.formation == releasing.formation && reversed.velocity == releasing.velocity,
+            "Re-pressing the lens must preserve its position and velocity when retargeting the spring");
+        ui_update_liquid_interaction(reversed, true, false, 0.001);
+        passed &= expect(reversed.formation < releasing.formation && reversed.formation > releasing.formation - 0.02f,
+            "The spring must carry its release momentum into a rapid re-press");
         Renderer2DScene scene;
         UiBuilder ui(scene);
         const auto button = scene.create_shape({ 20.0f, 30.0f }, { 80.0f, 32.0f }, make_solid_style("#3399FFFF"));
@@ -1463,17 +1503,10 @@ int main()
                 return (batch.flags & eRenderer2DStyleLiquidGlass) != 0u;
             });
         };
-#if defined(__APPLE__)
-        passed &= expect(glassRegistry.all_of<LiquidGlassComponent, SystemBackdropComponent>(slider.thumbEntity) &&
-            !containsOptics(plan.blurs) && !containsOptics(plan.cachedBlurs) &&
-            glassRegistry.get<LiquidGlassComponent>(slider.thumbEntity).backend == LiquidGlassBackend::eMacOSNative,
-            "a dragged macOS thumb must use native glass without a shader optical pass");
-#else
         passed &= expect(glassRegistry.any_of<LiquidGlassComponent>(slider.thumbEntity) &&
             (containsOptics(plan.blurs) || containsOptics(plan.cachedBlurs)) &&
             !glassRegistry.any_of<SystemBackdropComponent>(slider.thumbEntity),
-            "only a dragged thumb must emit portable optical drawing");
-#endif
+            "A lifted thumb must sample its live track in the engine optical pass");
         const auto thumbHasOutsideStroke = [&](const auto& batches) {
             return std::any_of(batches.begin(), batches.end(), [&](const auto& batch) {
                 return batch.entity == slider.thumbEntity &&
@@ -1485,14 +1518,10 @@ int main()
         passed &= expect(sliderThumbStyle.outlineWidth == 0.0f &&
             sliderThumbStyle.outlineColor.a == 0.0f &&
             sliderThumbStyle.edgeSoftness == 0.5f &&
-#if defined(__APPLE__)
-            !glassRegistry.any_of<ShadowComponent>(slider.thumbEntity) &&
-#else
             glassRegistry.any_of<ShadowComponent>(slider.thumbEntity) &&
             glassRegistry.get<ShadowComponent>(slider.thumbEntity).blurRadius >= 8.0f &&
             glassRegistry.get<ShadowComponent>(slider.thumbEntity).opacity <= 0.12f &&
             glassRegistry.get<ShadowComponent>(slider.thumbEntity).spread <= 0.75f &&
-#endif
             !thumbHasOutsideStroke(plan.shapes) && !thumbHasOutsideStroke(plan.cachedShapes),
             "configured slider thumbs must have a soft shadow without gaining an inside outline in normal or liquid rendering");
         float peakScale = 1.0f;
@@ -1517,7 +1546,7 @@ int main()
                 "a bouncing glass thumb must remain flush with the selected endpoint");
             const auto fill = ui_entity_framebuffer_rect(glassRegistry, slider.fillEntity);
             passed &= expect(std::abs(fill.x + fill.z - (thumb.x + thumb.z * 0.5f)) < 0.01f,
-                "a native thumb's transparent Metal paint must not change the slider fill's inset travel");
+                "A clear thumb must preserve the slider fill's inset travel");
         }
         slider.dragging = false;
         slider.hovered = true;
@@ -1954,6 +1983,12 @@ int main()
                 "an expanded switch thumb must keep a full pill radius rather than rounded rectangle corners");
             passed &= expect(switchRegistry.get<ScrollInputComponent>(switchRoot).offset == 0.0f,
                 "dragging a switch must not start a competing viewport scroll");
+            ui_refresh_liquid_thumbs(switchScene);
+            const auto heldGeneration = switchScene.frame_generation();
+            ui_update_switch_drag(switchScene, gestureState, true, true, point);
+            ui_refresh_liquid_thumbs(switchScene);
+            passed &= expect(switchScene.frame_generation() == heldGeneration,
+                "An unchanged switch grab must retain its current frame");
             const bool checked = control.checked;
             const float halfway = (control.onOffset.x - control.offOffset.x) * (checked ? -0.5f : 0.5f);
             ui_update_switch_drag(switchScene, gestureState, true, true, point + glm::vec2(halfway, 0.0f));

@@ -276,18 +276,22 @@ float shape_sdf(float2 pixel) {
     return sd_rounded_box(p, halfSize, radius);
 }
 
-float shape_mask(float2 pixel) {
-    if ((pc.data.y & STYLE_BLUR_INHERITED_SHAPE_MASK) != 0u) {
-        return smoothstep(0.75, -0.75, shape_sdf(pixel));
-    }
+float shape_softness() {
+    return (pc.data.y & STYLE_BLUR_INHERITED_SHAPE_MASK) != 0u ? 0.75 : max(pc.effect1.y, 0.75);
+}
 
-    float featherRadius = (pc.data.y & (STYLE_BLUR_INHERITED_SHAPE_MASK | STYLE_LIQUID_GLASS)) != 0u ?
+float shape_feather() {
+    return (pc.data.y & (STYLE_BLUR_INHERITED_SHAPE_MASK | STYLE_LIQUID_GLASS)) != 0u ?
         0.0 : max(pc.effect1.z, 0.0);
+}
+
+float shape_mask(float2 pixel) {
+    float featherRadius = shape_feather();
     if (featherRadius > 0.001) {
         return 1.0 - smoothstep(0.0, featherRadius, shape_sdf(pixel));
     }
 
-    float softness = max(pc.effect1.y, 0.75);
+    float softness = shape_softness();
     return smoothstep(softness, -softness, shape_sdf(pixel));
 }
 
@@ -500,8 +504,7 @@ void main(uint3 dispatchThread : SV_DispatchThreadID) {
     }
 
     float2 p = (float2)(pixel) + (float2)(0.5);
-    float featherRadius = (pc.data.y & STYLE_LIQUID_GLASS) != 0u ? 0.0 : max(pc.effect1.z, 0.0);
-    float boundsPad = featherRadius + primitive_bounds_padding();
+    float boundsPad = max(shape_feather(), shape_softness()) + primitive_bounds_padding();
     if (p.x < pc.rect.x - boundsPad ||
         p.y < pc.rect.y - boundsPad ||
         p.x > pc.rect.x + pc.rect.z + boundsPad ||
@@ -523,6 +526,7 @@ void main(uint3 dispatchThread : SV_DispatchThreadID) {
         bool preserveColour = (pc.data.y & STYLE_LIQUID_PRESERVE_BACKDROP_COLOUR) != 0u;
         bool compactLens = (pc.data.y & STYLE_LIQUID_COMPACT_LENS) != 0u;
         bool sliderLens = compactLens && (pc.data.y & STYLE_LIQUID_SLIDER_LENS) != 0u;
+        float lensPresence = compactLens ? float((pc.data.z >> 21u) & 255u) / 255.0 : 1.0;
         float edge = compactLens ? max(shortSide * 0.42, 1.0) :
             glass_edge_thickness(pc.rect.z, pc.rect.w, pc.effect0.y);
         float rimWidth = glass_rim_width(shortSide);
@@ -555,8 +559,8 @@ void main(uint3 dispatchThread : SV_DispatchThreadID) {
             float crossSection = sliderLens ? lerp(0.96, -0.52, ends) : 0.58;
             float2 reduction = fromCentre * float2(0.08, crossSection) * clamp(strength * 5.0, 0.0, 1.0);
             float2 bevel = normal * float2(1.0, sliderLens ? lerp(abs(normal.x), 1.0, ends) : abs(normal.x));
-            lensOffset = reduction - bevel *
-                (min(bend * (sliderLens ? 1.8 : 1.3), edge * 0.34) * band * band * lerp(0.25, 1.0, rimTaper));
+            float bevelDepth = min(bend * (sliderLens ? 1.8 : 1.3), edge * 0.34);
+            lensOffset = lensPresence * (reduction - bevel * (bevelDepth * band * band * lerp(0.25, 1.0, rimTaper)));
         } else {
             float offsetX, offsetY;
             glass_lens_offset(distance, edge, bend, normal.x, normal.y,
@@ -574,7 +578,7 @@ void main(uint3 dispatchThread : SV_DispatchThreadID) {
             liquid_backdrop(samplePoint, radius, diffusion, paintedGlass, preserveColour, opticalNormal, footprint);
         float spread = float((pc.data.z >> 7u) & 127u) / 127.0;
         float dispersion = compactLens ?
-            spread * clamp(shortSide * 0.075, 1.4, 3.0) * band * sqrt(band) *
+            lensPresence * spread * clamp(shortSide * 0.075, 1.4, 3.0) * band * sqrt(band) *
                 lerp(0.45, 1.0, rimTaper) * (sliderLens ? 1.25 : 1.0) :
             glass_dispersion_strength(spread) * band * (1.0 - diffusion * 0.75);
 
@@ -594,20 +598,13 @@ void main(uint3 dispatchThread : SV_DispatchThreadID) {
         if (!paintedGlass && !preserveColour && opticalTone)
             source.rgb = lerp(source.rgb, liquid_tone(source.rgb), 1.0 - 0.5 * band * band);
         if (compactLens && distance > -5.0 * rimWidth) {
-            float rim = float((pc.data.z >> 14u) & 127u) / 127.0;
-            float width = clamp(shortSide * 0.037, 1.00, 1.60);
-            float depth = -distance;
-            float stroke = smoothstep(-0.55, 0.35, depth) *
-                (1.0 - smoothstep(width * 0.60, width * 1.55, depth));
+            float rim = lensPresence * float((pc.data.z >> 14u) & 127u) / 127.0;
+            float highlight, shade;
+            glass_rim_response(distance, rimWidth, normal.x, normal.y, rim, 1.0, false, highlight, shade);
             float luminance = dot(source.rgb, float3(0.2126, 0.7152, 0.0722));
-            float contour = lerp(0.62, 0.16, smoothstep(0.15, 0.72, luminance));
-            source.rgb = lerp(source.rgb, (float3)(contour),
-                rim * stroke * (0.28 + 0.14 * abs(normal.x)));
-            float lip = depth / width - 1.85;
-            float facing = normal.y - normal.x * 0.12;
-            float light = 0.12 + 0.28 * facing * facing;
-            source.rgb += max((float3)(1.04) - source.rgb, (float3)(0.0)) *
-                (rim * light * exp(-lip * lip / 0.65));
+            source.rgb *= 1.0 - shade * lerp(0.35, 0.85, luminance);
+            source.rgb += max((float3)(1.0) - source.rgb, (float3)(0.0)) *
+                (highlight * lerp(1.25, 0.85, luminance));
         } else if (distance > -5.0 * rimWidth) {
             float phase = float((pc.data.z >> 21u) & 255u) / 255.0 * 6.2831853;
             float light = (pc.data.y & STYLE_LIQUID_STATIC_RIM) != 0u ? 1.0 :

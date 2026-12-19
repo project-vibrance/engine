@@ -629,7 +629,7 @@ inline bool ui_begin_stretch_dynamics(
             dynamics->targetScaleOrigin.y = dynamics->baseRect.y +
                 (dynamics->grabSide.y < 0.0f ? dynamics->baseRect.w : 0.0f);
     }
-    if (liquidMotion) ui_target_liquid_stretch(*dynamics);
+    if (liquidMotion) ui_target_liquid_stretch(*dynamics, ui_uses_legacy_liquid_elasticity(registry, entity));
     if (!retainMotion)
     {
         dynamics->scaleOrigin = dynamics->targetScaleOrigin;
@@ -860,7 +860,7 @@ inline bool ui_update_stretch_dynamics_drag(
             dynamics->baseRect.y + dynamics->baseRect.w * 0.5f
     };
     const bool liquidMotion = ui_stretch_uses_liquid_motion(registry, entity, options);
-    if (liquidMotion) ui_target_liquid_stretch(*dynamics);
+    if (liquidMotion) ui_target_liquid_stretch(*dynamics, ui_uses_legacy_liquid_elasticity(registry, entity));
 
     dynamics->inwardProgress = 0.0f;
     const float inwardDirectionLength = glm::length(options.inwardDirection);
@@ -952,6 +952,7 @@ inline void ui_update_stretch_dynamics_settling(
             const bool liquidMotion = ui_stretch_uses_liquid_motion(registry, entity, dynamics.options);
             if (liquidMotion || dynamics.options.dragResponse > 0.0f)
             {
+                const bool elastic = liquidMotion && !ui_uses_legacy_liquid_elasticity(registry, entity);
                 const auto previousScale = dynamics.scale;
                 const auto previousOrigin = dynamics.scaleOrigin;
                 const auto previousOffset = dynamics.offset;
@@ -962,7 +963,7 @@ inline void ui_update_stretch_dynamics_settling(
                 {
                     dynamics.scale[axis] = ui_stretch_dynamics_spring_step(
                         dynamics.scale[axis], dynamics.scaleVelocity[axis], dynamics.targetScale[axis],
-                        delta, response, 0.78f);
+                        delta, response, elastic ? 0.68f : 0.78f);
                     dynamics.scaleOrigin[axis] = ui_stretch_dynamics_spring_step(
                         dynamics.scaleOrigin[axis], dynamics.scaleOriginVelocity[axis], dynamics.targetScaleOrigin[axis],
                         delta, response, 1.0f);
@@ -1000,6 +1001,10 @@ inline void ui_update_stretch_dynamics_settling(
             currentTimeSeconds - dynamics.lastUpdateSeconds,
             0.0);
         dynamics.lastUpdateSeconds = currentTimeSeconds;
+        const bool elastic = ui_stretch_uses_liquid_motion(registry, entity, dynamics.options) &&
+            !ui_uses_legacy_liquid_elasticity(registry, entity);
+        const float damping = elastic && dynamics.options.returnDampingFraction == 0.82f ?
+            0.68f : dynamics.options.returnDampingFraction;
         for (int axis = 0; axis < 2; ++axis)
         {
             dynamics.scale[axis] = ui_stretch_dynamics_spring_step(
@@ -1008,10 +1013,10 @@ inline void ui_update_stretch_dynamics_settling(
                 1.0f,
                 deltaSeconds,
                 dynamics.options.returnResponse,
-                dynamics.options.returnDampingFraction);
+                damping);
             dynamics.offset[axis] = ui_stretch_dynamics_spring_step(
                 dynamics.offset[axis], dynamics.offsetVelocity[axis], 0.0f,
-                deltaSeconds, dynamics.options.returnResponse, dynamics.options.returnDampingFraction);
+                deltaSeconds, dynamics.options.returnResponse, damping);
         }
         ui_damped_spring_step(dynamics.contact, dynamics.contactVelocity, 0.0f, deltaSeconds, 42.0f, 1.0f);
         dynamics.blurRadius = ui_stretch_dynamics_spring_step(
@@ -1088,7 +1093,8 @@ inline void ui_handle_window_focus(Renderer2DScene& scene, UiInputState& state, 
     state.hasWindowFocusSample = true;
     state.windowFocused = focused;
     if (!lostFocus) return;
-    if (state.activeStretchDynamics != entt::null && state.pressedInputEntity != entt::null)
+    if (state.activeSlider != entt::null ||
+        (state.activeStretchDynamics != entt::null && state.pressedInputEntity != entt::null))
         ui_cancel_pointer_interaction(scene, state);
     if (state.pointerInputCapture == state.activeTextSelection) state.pointerInputCapture = entt::null;
     state.activeTextSelection = entt::null;
@@ -1280,10 +1286,10 @@ inline void ui_handle_pointer_button(
             if (slider && slider->enabled && input.button == PointerButton::eLeft)
             {
                 slider->dragging = true;
+                slider->liquidInteraction.point = input.point;
                 slider->liquidPressPoint = input.point;
                 slider->liquidDragMoved = false;
                 slider->liquidDrag.tracking = false;
-                slider->liquidInteraction.heldSeconds = 0.0;
                 state.activeSlider = sliderOwner;
                 state.pointerInputCapture = sliderOwner;
                 const bool changed = ui_set_slider_value_from_point(scene, sliderOwner, input.point);
@@ -2083,6 +2089,7 @@ inline bool ui_update_slider_drag(
         return true;
     }
 
+    slider->liquidInteraction.point = point;
     slider->liquidDragMoved = slider->liquidDragMoved || glm::length(point - slider->liquidPressPoint) > 2.0f;
     const bool changed = ui_set_slider_value_from_point(scene, state.activeSlider, point);
     if (!changed)

@@ -1992,6 +1992,7 @@ void glfw_update_ui_timed_controls(
         engine.renderer2d_scene(),
         inputState,
         currentTimeSeconds);
+    ui_refresh_liquid_thumbs(engine.renderer2d_scene());
 }
 
 UiPointerButtonInput glfw_pointer_button_input(

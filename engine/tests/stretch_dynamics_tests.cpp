@@ -388,12 +388,28 @@ int main()
         }
     }
     {
+        const glm::vec2 capsule { 72.0f, 32.0f };
+        const auto stretched = ui_stretch_liquid_thumb(capsule, 1.0f, 1.0f);
+        passed &= expect(stretched.x > capsule.x * 1.25f && stretched.y < capsule.y &&
+            close(ui_capsule_area(stretched), ui_capsule_area(capsule), 0.01f),
+            "A moving glass thumb must widen without inflating its projected area");
+        passed &= expect(ui_stretch_liquid_thumb(capsule, 0.0f, 1.0f) == capsule,
+            "A stationary glass thumb must retain its authored lifted size");
+    }
+    for (bool legacy : { false, true })
+    {
         Renderer2DScene liquidScene;
         auto& registry = liquidScene.registry();
         const auto lens = liquidScene.create_shape({ 40.0f, 40.0f }, { 180.0f, 80.0f },
             make_solid_style("#FFFFFF10"), Renderer2DPrimitive::eRoundedRectangle);
         registry.get<Transform2DComponent>(lens).origin = {};
         registry.emplace<LiquidGlassComponent>(lens).material = GlassMaterial::eLiquid;
+        if (legacy)
+        {
+            const auto island = registry.create();
+            registry.emplace<UiLegacyLiquidElasticity>(island);
+            registry.emplace<Parent2DComponent>(lens, Parent2DComponent { island });
+        }
         StretchDynamicsOptions options;
         options.consumeClickAfterDrag = true;
         options.returnDampingFraction = 0.64f;
@@ -406,7 +422,8 @@ int main()
         ui_update_stretch_dynamics_settling(liquidScene, input, 1.0);
         for (unsigned frame = 1u; frame <= 30u; ++frame)
             ui_update_stretch_dynamics_settling(liquidScene, input, 1.0 + frame / 120.0);
-        passed &= expect(dynamics.scale.x > 1.01f && dynamics.scale.y > 1.035f && dynamics.scale.y < 1.045f &&
+        const float pressHeight = legacy ? 1.04f : 1.06f;
+        passed &= expect(dynamics.scale.x > 1.01f && close(dynamics.scale.y, pressHeight, 0.005f) &&
             registry.all_of<LiquidGlassContact2DComponent>(lens),
             "Pressing a lens must lift its cap and form a feathered contact light");
         const auto beforePull = dynamics.scale;
@@ -434,7 +451,8 @@ int main()
             "Reversing a pull must change the target without swapping fixed edges or teleporting the lens");
         const float moderatePull = std::abs(dynamics.targetOffset.x);
         ui_update_stretch_dynamics_drag(liquidScene, input, true, true, press + glm::vec2(100000.0f, 0.0f));
-        passed &= expect(dynamics.targetOffset.x > moderatePull && dynamics.targetOffset.x < 80.0f * 0.08f &&
+        const float pullLimit = 80.0f * (legacy ? 0.08f : 0.16f);
+        passed &= expect(dynamics.targetOffset.x > moderatePull && dynamics.targetOffset.x < pullLimit &&
             std::isfinite(dynamics.targetScale.x),
             "Very large pulls must approach a finite rubber-band limit continuously");
         passed &= expect(ui_release_stretch_dynamics(liquidScene, input, true, press),

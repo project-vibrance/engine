@@ -73,6 +73,21 @@ int2 dispatch_origin(constant type_ConstantBuffer_Renderer2DConstants& pc)
 }
 
 static inline __attribute__((always_inline))
+float shape_feather(constant type_ConstantBuffer_Renderer2DConstants& pc)
+{
+    float temp_var_ternary;
+    if ((pc.data.y & (2097152u | 4194304u)) != 0u)
+    {
+        temp_var_ternary = 0.0;
+    }
+    else
+    {
+        temp_var_ternary = precise::max(pc.effect1.z, 0.0);
+    }
+    return temp_var_ternary;
+}
+
+static inline __attribute__((always_inline))
 float sd_rounded_box(thread const float2& p, thread const float2& halfSize, thread const float& radius)
 {
     float2 q = abs(p) - precise::max(halfSize - float2(radius), float2(0.0));
@@ -391,31 +406,32 @@ float shape_sdf(thread const float2& pixel, constant type_ConstantBuffer_Rendere
 }
 
 static inline __attribute__((always_inline))
-float shape_mask(thread const float2& pixel, constant type_ConstantBuffer_Renderer2DConstants& pc)
+float shape_softness(constant type_ConstantBuffer_Renderer2DConstants& pc)
 {
+    float temp_var_ternary;
     if ((pc.data.y & 2097152u) != 0u)
     {
-        float2 param_var_pixel = pixel;
-        return smoothstep(0.75, -0.75, shape_sdf(param_var_pixel, pc));
-    }
-    float temp_var_ternary;
-    if ((pc.data.y & (2097152u | 4194304u)) != 0u)
-    {
-        temp_var_ternary = 0.0;
+        temp_var_ternary = 0.75;
     }
     else
     {
-        temp_var_ternary = precise::max(pc.effect1.z, 0.0);
+        temp_var_ternary = precise::max(pc.effect1.y, 0.75);
     }
-    float featherRadius = temp_var_ternary;
+    return temp_var_ternary;
+}
+
+static inline __attribute__((always_inline))
+float shape_mask(thread const float2& pixel, constant type_ConstantBuffer_Renderer2DConstants& pc)
+{
+    float featherRadius = shape_feather(pc);
     if (featherRadius > 0.001000000047497451305389404296875)
     {
-        float2 param_var_pixel_1 = pixel;
-        return 1.0 - smoothstep(0.0, featherRadius, shape_sdf(param_var_pixel_1, pc));
+        float2 param_var_pixel = pixel;
+        return 1.0 - smoothstep(0.0, featherRadius, shape_sdf(param_var_pixel, pc));
     }
-    float softness = precise::max(pc.effect1.y, 0.75);
-    float2 param_var_pixel_2 = pixel;
-    return smoothstep(softness, -softness, shape_sdf(param_var_pixel_2, pc));
+    float softness = shape_softness(pc);
+    float2 param_var_pixel_1 = pixel;
+    return smoothstep(softness, -softness, shape_sdf(param_var_pixel_1, pc));
 }
 
 static inline __attribute__((always_inline))
@@ -713,10 +729,10 @@ float4 blur_input_color(thread const int2& pixel, thread const bool& readScratch
 static inline __attribute__((always_inline))
 float4 blur_input_color_at(thread const float2& coord, thread const bool& readScratch, texture2d<float, access::read_write> sceneColorBuffer, texture2d<float, access::read_write> tempSurface, texture2d<float, access::read_write> uiBlurSurface, texture2d<float> uiStaticSurface, texture2d<float> uiExternalBackdropSurface, constant type_ConstantBuffer_Renderer2DConstants& pc)
 {
-    uint2 _3045 = uint2(uiBlurSurface.get_width(), uiBlurSurface.get_height());
+    uint2 _3019 = uint2(uiBlurSurface.get_width(), uiBlurSurface.get_height());
     uint2 screenSizeDimensions;
-    screenSizeDimensions.x = _3045.x;
-    screenSizeDimensions.y = _3045.y;
+    screenSizeDimensions.x = _3019.x;
+    screenSizeDimensions.y = _3019.y;
     int2 screenSize = int2(screenSizeDimensions);
     float2 clamped = fast::clamp(coord, float2(0.0), float2(screenSize - int2(1)));
     if ((pc.data.y & 16777216u) != 0u)
@@ -1112,8 +1128,8 @@ float4 liquid_backdrop(thread const float2& samplePoint, thread const float& rad
     float4 detail = (((blur_input_color_at(param_var_coord_1, param_var_readScratch_2, sceneColorBuffer, tempSurface, uiBlurSurface, uiStaticSurface, uiExternalBackdropSurface, pc) + blur_input_color_at(param_var_coord_2, param_var_readScratch_3, sceneColorBuffer, tempSurface, uiBlurSurface, uiStaticSurface, uiExternalBackdropSurface, pc)) + blur_input_color_at(param_var_coord_3, param_var_readScratch_4, sceneColorBuffer, tempSurface, uiBlurSurface, uiStaticSurface, uiExternalBackdropSurface, pc)) + blur_input_color_at(param_var_coord_4, param_var_readScratch_5, sceneColorBuffer, tempSurface, uiBlurSurface, uiStaticSurface, uiExternalBackdropSurface, pc)) * 0.25;
     if (!preserveColour)
     {
-        float3 _3287 = mix(detail.xyz, precise::min(detail.xyz, wide.xyz), float3(mix(0.1599999964237213134765625, 0.699999988079071044921875, diffusion)));
-        detail = float4(_3287.x, _3287.y, _3287.z, detail.w);
+        float3 _3261 = mix(detail.xyz, precise::min(detail.xyz, wide.xyz), float3(mix(0.1599999964237213134765625, 0.699999988079071044921875, diffusion)));
+        detail = float4(_3261.x, _3261.y, _3261.z, detail.w);
     }
     return mix(detail, wide, float4(diffusion));
 }
@@ -1212,10 +1228,10 @@ void src_main(thread const uint3& dispatchThread, thread uint3& gl_NumWorkGroups
         return;
     }
     int2 pixel = dispatch_origin(pc) + int2(dispatchThread.xy);
-    uint2 _549 = uint2(uiBlurSurface.get_width(), uiBlurSurface.get_height());
+    uint2 _547 = uint2(uiBlurSurface.get_width(), uiBlurSurface.get_height());
     uint2 screenSizeDimensions;
-    screenSizeDimensions.x = _549.x;
-    screenSizeDimensions.y = _549.y;
+    screenSizeDimensions.x = _547.x;
+    screenSizeDimensions.y = _547.y;
     int2 screenSize = int2(screenSizeDimensions);
     bool temp_var_logical = true;
     if (!(pixel.x < 0))
@@ -1395,17 +1411,7 @@ void src_main(thread const uint3& dispatchThread, thread uint3& gl_NumWorkGroups
         return;
     }
     float2 p_1 = float2(pixel) + float2(0.5);
-    float temp_var_ternary_3;
-    if ((pc.data.y & 4194304u) != 0u)
-    {
-        temp_var_ternary_3 = 0.0;
-    }
-    else
-    {
-        temp_var_ternary_3 = precise::max(pc.effect1.z, 0.0);
-    }
-    float featherRadius = temp_var_ternary_3;
-    float boundsPad = featherRadius + primitive_bounds_padding(pc);
+    float boundsPad = precise::max(shape_feather(pc), shape_softness(pc)) + primitive_bounds_padding(pc);
     bool temp_var_logical_8 = true;
     if (!(p_1.x < (pc.rect.x - boundsPad)))
     {
@@ -1448,6 +1454,16 @@ void src_main(thread const uint3& dispatchThread, thread uint3& gl_NumWorkGroups
             temp_var_logical_11 = (pc.data.y & 1024u) != 0u;
         }
         bool sliderLens = temp_var_logical_11;
+        float temp_var_ternary_3;
+        if (compactLens)
+        {
+            temp_var_ternary_3 = float((pc.data.z >> (21u & 31u)) & 255u) / 255.0;
+        }
+        else
+        {
+            temp_var_ternary_3 = 1.0;
+        }
+        float lensPresence = temp_var_ternary_3;
         float temp_var_ternary_4;
         if (compactLens)
         {
@@ -1504,8 +1520,8 @@ void src_main(thread const uint3& dispatchThread, thread uint3& gl_NumWorkGroups
         float param_var_height_3 = pc.rect.w;
         float param_var_amount = strength;
         float param_var_radius_3 = pc.effect0.y;
-        float _1213 = glass_refraction_strength(param_var_width_3, param_var_height_3, param_var_amount, param_var_radius_3);
-        float bend = _1213;
+        float _1215 = glass_refraction_strength(param_var_width_3, param_var_height_3, param_var_amount, param_var_radius_3);
+        float bend = _1215;
         if (paintedGlass)
         {
             bend *= 0.1500000059604644775390625;
@@ -1556,7 +1572,8 @@ void src_main(thread const uint3& dispatchThread, thread uint3& gl_NumWorkGroups
             {
                 temp_var_ternary_9 = 1.2999999523162841796875;
             }
-            lensOffset = reduction - (bevel * (((precise::min(bend * temp_var_ternary_9, edge * 0.3400000035762786865234375) * band) * band) * mix(0.25, 1.0, rimTaper)));
+            float bevelDepth = precise::min(bend * temp_var_ternary_9, edge * 0.3400000035762786865234375);
+            lensOffset = (reduction - (bevel * (((bevelDepth * band) * band) * mix(0.25, 1.0, rimTaper)))) * lensPresence;
         }
         else
         {
@@ -1660,7 +1677,7 @@ void src_main(thread const uint3& dispatchThread, thread uint3& gl_NumWorkGroups
             {
                 temp_var_ternary_14 = 1.0;
             }
-            temp_var_ternary_13 = ((((spread * fast::clamp(shortSide * 0.07500000298023223876953125, 1.39999997615814208984375, 3.0)) * band) * sqrt(band)) * mix(0.449999988079071044921875, 1.0, rimTaper)) * temp_var_ternary_14;
+            temp_var_ternary_13 = (((((lensPresence * spread) * fast::clamp(shortSide * 0.07500000298023223876953125, 1.39999997615814208984375, 3.0)) * band) * sqrt(band)) * mix(0.449999988079071044921875, 1.0, rimTaper)) * temp_var_ternary_14;
         }
         else
         {
@@ -1700,8 +1717,8 @@ void src_main(thread const uint3& dispatchThread, thread uint3& gl_NumWorkGroups
         if (temp_var_logical_18)
         {
             float3 param_var_colour = source.xyz;
-            float3 _1509 = mix(source.xyz, liquid_tone(param_var_colour), float3(1.0 - ((0.5 * band) * band)));
-            source = float4(_1509.x, _1509.y, _1509.z, source.w);
+            float3 _1516 = mix(source.xyz, liquid_tone(param_var_colour), float3(1.0 - ((0.5 * band) * band)));
+            source = float4(_1516.x, _1516.y, _1516.z, source.w);
         }
         bool temp_var_logical_19 = false;
         if (compactLens)
@@ -1710,19 +1727,22 @@ void src_main(thread const uint3& dispatchThread, thread uint3& gl_NumWorkGroups
         }
         if (temp_var_logical_19)
         {
-            float rim = float((pc.data.z >> (14u & 31u)) & 127u) / 127.0;
-            float width = fast::clamp(shortSide * 0.037000000476837158203125, 1.0, 1.60000002384185791015625);
-            float depth = -_distance;
-            float stroke = smoothstep(-0.550000011920928955078125, 0.3499999940395355224609375, depth) * (1.0 - smoothstep(width * 0.60000002384185791015625, width * 1.5499999523162841796875, depth));
+            float rim = (lensPresence * float((pc.data.z >> (14u & 31u)) & 127u)) / 127.0;
+            float param_var_distance_4 = _distance;
+            float param_var_width_6 = rimWidth;
+            float param_var_normalX_4 = normal.x;
+            float param_var_normalY_2 = normal.y;
+            float param_var_strength_2 = rim;
+            float param_var_light = 1.0;
+            bool param_var_painted_3 = false;
+            float highlight;
+            float shade;
+            glass_rim_response(param_var_distance_4, param_var_width_6, param_var_normalX_4, param_var_normalY_2, param_var_strength_2, param_var_light, param_var_painted_3, highlight, shade);
             float luminance = dot(source.xyz, float3(0.2125999927520751953125, 0.715200006961822509765625, 0.072200000286102294921875));
-            float contour = mix(0.62000000476837158203125, 0.1599999964237213134765625, smoothstep(0.1500000059604644775390625, 0.7200000286102294921875, luminance));
-            float3 _1566 = mix(source.xyz, float3(contour), float3((rim * stroke) * (0.2800000011920928955078125 + (0.14000000059604644775390625 * abs(normal.x)))));
-            source = float4(_1566.x, _1566.y, _1566.z, source.w);
-            float lip = (depth / width) - 1.85000002384185791015625;
-            float facing = normal.y - (normal.x * 0.119999997317790985107421875);
-            float light = 0.119999997317790985107421875 + ((0.2800000011920928955078125 * facing) * facing);
-            float3 _1601 = source.xyz + (precise::max(float3(1.03999996185302734375) - source.xyz, float3(0.0)) * ((rim * light) * exp(((-lip) * lip) / 0.64999997615814208984375)));
-            source = float4(_1601.x, _1601.y, _1601.z, source.w);
+            float3 _1559 = source.xyz * (1.0 - (shade * mix(0.3499999940395355224609375, 0.85000002384185791015625, luminance)));
+            source = float4(_1559.x, _1559.y, _1559.z, source.w);
+            float3 _1573 = source.xyz + (precise::max(float3(1.0) - source.xyz, float3(0.0)) * (highlight * mix(1.25, 0.85000002384185791015625, luminance)));
+            source = float4(_1573.x, _1573.y, _1573.z, source.w);
         }
         else
         {
@@ -1738,21 +1758,21 @@ void src_main(thread const uint3& dispatchThread, thread uint3& gl_NumWorkGroups
                 {
                     temp_var_ternary_15 = 0.699999988079071044921875 + (0.300000011920928955078125 * cos((phase + (((p_1.x - pc.rect.x) / precise::max(pc.rect.z, 1.0)) * 3.1415927410125732421875)) + (normal.y * 0.800000011920928955078125)));
                 }
-                float light_1 = temp_var_ternary_15;
+                float light = temp_var_ternary_15;
                 float rim_1 = float((pc.data.z >> (14u & 31u)) & 127u) / 127.0;
-                float param_var_distance_4 = _distance;
-                float param_var_width_6 = rimWidth;
-                float param_var_normalX_4 = normal.x;
-                float param_var_normalY_2 = normal.y;
-                float param_var_strength_2 = rim_1;
-                float param_var_light = light_1;
-                bool param_var_painted_3 = paintedGlass;
-                float highlight;
-                float shade;
-                glass_rim_response(param_var_distance_4, param_var_width_6, param_var_normalX_4, param_var_normalY_2, param_var_strength_2, param_var_light, param_var_painted_3, highlight, shade);
-                float3 _1672 = source.xyz * (1.0 - shade);
-                source = float4(_1672.x, _1672.y, _1672.z, source.w);
-                if (highlight > 0.001000000047497451305389404296875)
+                float param_var_distance_5 = _distance;
+                float param_var_width_7 = rimWidth;
+                float param_var_normalX_5 = normal.x;
+                float param_var_normalY_3 = normal.y;
+                float param_var_strength_3 = rim_1;
+                float param_var_light_1 = light;
+                bool param_var_painted_4 = paintedGlass;
+                float highlight_1;
+                float shade_1;
+                glass_rim_response(param_var_distance_5, param_var_width_7, param_var_normalX_5, param_var_normalY_3, param_var_strength_3, param_var_light_1, param_var_painted_4, highlight_1, shade_1);
+                float3 _1643 = source.xyz * (1.0 - shade_1);
+                source = float4(_1643.x, _1643.y, _1643.z, source.w);
+                if (highlight_1 > 0.001000000047497451305389404296875)
                 {
                     float reach = precise::min(shortSide * 1.60000002384185791015625, 120.0);
                     float spread_1 = precise::min(shortSide * 0.4000000059604644775390625, 24.0);
@@ -1815,8 +1835,8 @@ void src_main(thread const uint3& dispatchThread, thread uint3& gl_NumWorkGroups
                         temp_var_ternary_19 = 2.2000000476837158203125;
                     }
                     float reflectionWhite = temp_var_ternary_19;
-                    float3 _1828 = source.xyz + ((precise::max(float3(reflectionWhite) - source.xyz, float3(0.0)) * rimColour) * highlight);
-                    source = float4(_1828.x, _1828.y, _1828.z, source.w);
+                    float3 _1799 = source.xyz + ((precise::max(float3(reflectionWhite) - source.xyz, float3(0.0)) * rimColour) * highlight_1);
+                    source = float4(_1799.x, _1799.y, _1799.z, source.w);
                 }
             }
         }
@@ -1852,14 +1872,14 @@ void src_main(thread const uint3& dispatchThread, thread uint3& gl_NumWorkGroups
 
 kernel void blur_2d_comp(constant type_ConstantBuffer_Renderer2DConstants& pc [[buffer(0)]], texture2d<float, access::read_write> sceneColorBuffer [[texture(0)]], texture2d<float> uiStaticSurface [[texture(1)]], texture2d<float> uiExternalBackdropSurface [[texture(2)]], texture2d<float, access::read_write> tempSurface [[texture(3)]], texture2d<float, access::read_write> uiBlurSurface [[texture(4)]], uint3 gl_NumWorkGroups [[threadgroups_per_grid]], uint3 gl_GlobalInvocationID [[thread_position_in_grid]])
 {
-    spvUnsafeArray<float, 21> _258 = spvUnsafeArray<float, 21>({ -1.0, -0.89999997615814208984375, -0.800000011920928955078125, -0.699999988079071044921875, -0.60000002384185791015625, -0.5, -0.4000000059604644775390625, -0.300000011920928955078125, -0.20000000298023223876953125, -0.100000001490116119384765625, 0.0, 0.100000001490116119384765625, 0.20000000298023223876953125, 0.300000011920928955078125, 0.4000000059604644775390625, 0.5, 0.60000002384185791015625, 0.699999988079071044921875, 0.800000011920928955078125, 0.89999997615814208984375, 1.0 });
-    spvUnsafeArray<float, 21> glassBlurOffsets = _258;
-    spvUnsafeArray<float, 21> _259 = spvUnsafeArray<float, 21>({ 0.0199999995529651641845703125, 0.0390000008046627044677734375, 0.07400000095367431640625, 0.13500000536441802978515625, 0.236000001430511474609375, 0.3860000073909759521484375, 0.60699999332427978515625, 0.800000011920928955078125, 0.94599997997283935546875, 0.986000001430511474609375, 1.0, 0.986000001430511474609375, 0.94599997997283935546875, 0.800000011920928955078125, 0.60699999332427978515625, 0.3860000073909759521484375, 0.236000001430511474609375, 0.13500000536441802978515625, 0.07400000095367431640625, 0.0390000008046627044677734375, 0.0199999995529651641845703125 });
-    spvUnsafeArray<float, 21> glassBlurWeights = _259;
-    spvUnsafeArray<float, 41> _260 = spvUnsafeArray<float, 41>({ -1.0, -0.949999988079071044921875, -0.89999997615814208984375, -0.85000002384185791015625, -0.800000011920928955078125, -0.75, -0.699999988079071044921875, -0.64999997615814208984375, -0.60000002384185791015625, -0.550000011920928955078125, -0.5, -0.449999988079071044921875, -0.4000000059604644775390625, -0.3499999940395355224609375, -0.300000011920928955078125, -0.25, -0.20000000298023223876953125, -0.1500000059604644775390625, -0.100000001490116119384765625, -0.0500000007450580596923828125, 0.0, 0.0500000007450580596923828125, 0.100000001490116119384765625, 0.1500000059604644775390625, 0.20000000298023223876953125, 0.25, 0.300000011920928955078125, 0.3499999940395355224609375, 0.4000000059604644775390625, 0.449999988079071044921875, 0.5, 0.550000011920928955078125, 0.60000002384185791015625, 0.64999997615814208984375, 0.699999988079071044921875, 0.75, 0.800000011920928955078125, 0.85000002384185791015625, 0.89999997615814208984375, 0.949999988079071044921875, 1.0 });
-    spvUnsafeArray<float, 41> glassForegroundBlurOffsets = _260;
-    spvUnsafeArray<float, 41> _261 = spvUnsafeArray<float, 41>({ 0.017999999225139617919921875, 0.02700000070035457611083984375, 0.0390000008046627044677734375, 0.056000001728534698486328125, 0.076999999582767486572265625, 0.104999996721744537353515625, 0.1410000026226043701171875, 0.185000002384185791015625, 0.23700000345706939697265625, 0.2980000078678131103515625, 0.3680000007152557373046875, 0.444999992847442626953125, 0.527000010013580322265625, 0.612999975681304931640625, 0.698000013828277587890625, 0.778999984264373779296875, 0.8519999980926513671875, 0.913999974727630615234375, 0.961000025272369384765625, 0.9900000095367431640625, 1.0, 0.9900000095367431640625, 0.961000025272369384765625, 0.913999974727630615234375, 0.8519999980926513671875, 0.778999984264373779296875, 0.698000013828277587890625, 0.612999975681304931640625, 0.527000010013580322265625, 0.444999992847442626953125, 0.3680000007152557373046875, 0.2980000078678131103515625, 0.23700000345706939697265625, 0.185000002384185791015625, 0.1410000026226043701171875, 0.104999996721744537353515625, 0.076999999582767486572265625, 0.056000001728534698486328125, 0.0390000008046627044677734375, 0.02700000070035457611083984375, 0.017999999225139617919921875 });
-    spvUnsafeArray<float, 41> glassForegroundBlurWeights = _261;
+    spvUnsafeArray<float, 21> _253 = spvUnsafeArray<float, 21>({ -1.0, -0.89999997615814208984375, -0.800000011920928955078125, -0.699999988079071044921875, -0.60000002384185791015625, -0.5, -0.4000000059604644775390625, -0.300000011920928955078125, -0.20000000298023223876953125, -0.100000001490116119384765625, 0.0, 0.100000001490116119384765625, 0.20000000298023223876953125, 0.300000011920928955078125, 0.4000000059604644775390625, 0.5, 0.60000002384185791015625, 0.699999988079071044921875, 0.800000011920928955078125, 0.89999997615814208984375, 1.0 });
+    spvUnsafeArray<float, 21> glassBlurOffsets = _253;
+    spvUnsafeArray<float, 21> _254 = spvUnsafeArray<float, 21>({ 0.0199999995529651641845703125, 0.0390000008046627044677734375, 0.07400000095367431640625, 0.13500000536441802978515625, 0.236000001430511474609375, 0.3860000073909759521484375, 0.60699999332427978515625, 0.800000011920928955078125, 0.94599997997283935546875, 0.986000001430511474609375, 1.0, 0.986000001430511474609375, 0.94599997997283935546875, 0.800000011920928955078125, 0.60699999332427978515625, 0.3860000073909759521484375, 0.236000001430511474609375, 0.13500000536441802978515625, 0.07400000095367431640625, 0.0390000008046627044677734375, 0.0199999995529651641845703125 });
+    spvUnsafeArray<float, 21> glassBlurWeights = _254;
+    spvUnsafeArray<float, 41> _255 = spvUnsafeArray<float, 41>({ -1.0, -0.949999988079071044921875, -0.89999997615814208984375, -0.85000002384185791015625, -0.800000011920928955078125, -0.75, -0.699999988079071044921875, -0.64999997615814208984375, -0.60000002384185791015625, -0.550000011920928955078125, -0.5, -0.449999988079071044921875, -0.4000000059604644775390625, -0.3499999940395355224609375, -0.300000011920928955078125, -0.25, -0.20000000298023223876953125, -0.1500000059604644775390625, -0.100000001490116119384765625, -0.0500000007450580596923828125, 0.0, 0.0500000007450580596923828125, 0.100000001490116119384765625, 0.1500000059604644775390625, 0.20000000298023223876953125, 0.25, 0.300000011920928955078125, 0.3499999940395355224609375, 0.4000000059604644775390625, 0.449999988079071044921875, 0.5, 0.550000011920928955078125, 0.60000002384185791015625, 0.64999997615814208984375, 0.699999988079071044921875, 0.75, 0.800000011920928955078125, 0.85000002384185791015625, 0.89999997615814208984375, 0.949999988079071044921875, 1.0 });
+    spvUnsafeArray<float, 41> glassForegroundBlurOffsets = _255;
+    spvUnsafeArray<float, 41> _256 = spvUnsafeArray<float, 41>({ 0.017999999225139617919921875, 0.02700000070035457611083984375, 0.0390000008046627044677734375, 0.056000001728534698486328125, 0.076999999582767486572265625, 0.104999996721744537353515625, 0.1410000026226043701171875, 0.185000002384185791015625, 0.23700000345706939697265625, 0.2980000078678131103515625, 0.3680000007152557373046875, 0.444999992847442626953125, 0.527000010013580322265625, 0.612999975681304931640625, 0.698000013828277587890625, 0.778999984264373779296875, 0.8519999980926513671875, 0.913999974727630615234375, 0.961000025272369384765625, 0.9900000095367431640625, 1.0, 0.9900000095367431640625, 0.961000025272369384765625, 0.913999974727630615234375, 0.8519999980926513671875, 0.778999984264373779296875, 0.698000013828277587890625, 0.612999975681304931640625, 0.527000010013580322265625, 0.444999992847442626953125, 0.3680000007152557373046875, 0.2980000078678131103515625, 0.23700000345706939697265625, 0.185000002384185791015625, 0.1410000026226043701171875, 0.104999996721744537353515625, 0.076999999582767486572265625, 0.056000001728534698486328125, 0.0390000008046627044677734375, 0.02700000070035457611083984375, 0.017999999225139617919921875 });
+    spvUnsafeArray<float, 41> glassForegroundBlurWeights = _256;
     uint3 param_var_dispatchThread = gl_GlobalInvocationID;
     src_main(param_var_dispatchThread, gl_NumWorkGroups, glassBlurOffsets, glassBlurWeights, glassForegroundBlurOffsets, glassForegroundBlurWeights, sceneColorBuffer, tempSurface, uiBlurSurface, uiStaticSurface, uiExternalBackdropSurface, pc);
 }

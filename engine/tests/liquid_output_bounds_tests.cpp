@@ -67,6 +67,12 @@ int main()
     const auto cropped = make_liquid_output_dispatch_bounds(surface, lens);
     expect(cropped.x == 64u && cropped.y == 32u && cropped.width == 80u,
         "Optical output must respect a cropped viewport without shrinking source samples");
+    lens.flags |= eRenderer2DStyleLiquidCompactLens;
+    lens.effect0.x = 0.0f;
+    const auto thumbSource = make_blur_source_dispatch_bounds(surface, lens, false, false);
+    expect(contains(thumbSource, 100.0f, 24.0f - lens.rect.w * 0.48f - 2.0f) &&
+        contains(thumbSource, 100.0f, 60.0f + lens.rect.w * 0.48f + 2.0f),
+        "The compact slider's outward displacement must fit inside the source halo beyond the viewport clip");
     lens.clipRect = { 500.0f, 500.0f, 40.0f, 40.0f };
     expect(make_liquid_output_dispatch_bounds(surface, lens).empty(),
         "Fully clipped lenses must dispatch no optical output");

@@ -1252,9 +1252,10 @@ void Renderer2DScene::build_render_plan_impl(
             displayTransition.opacity * interactiveEffects.y;
         const auto* glassSurface = registry_.try_get<LiquidGlassComponent>(entity);
         const bool liquidSurface = glassSurface && glassSurface->material == GlassMaterial::eLiquid;
+        const bool compactLens = liquidSurface && glassSurface->compactLens;
         const bool foregroundVisible =
             alpha_visible(visualOpacity) &&
-            (shape_fill_visible(style) || (!liquidSurface && shape_outline_visible(style)));
+            (shape_fill_visible(style) || ((!liquidSurface || compactLens) && shape_outline_visible(style)));
 
         Renderer2DBatch batch = {};
         batch.entity = entity;
@@ -1312,7 +1313,7 @@ void Renderer2DScene::build_render_plan_impl(
         if (const auto* liquid = registry_.try_get<LiquidGlassComponent>(entity);
             liquid && liquid->material == GlassMaterial::eLiquid && liquid->sampleOwnPaint)
             batch.flags |= eRenderer2DStyleLiquidPaintedSurface;
-        if (liquidSurface)
+        if (liquidSurface && !compactLens)
         {
             batch.effect0.y = 0.0f;
             batch.flags &= ~eRenderer2DStyleOutline;
@@ -1447,6 +1448,7 @@ void Renderer2DScene::build_render_plan_impl(
             if (shadow->outsideOnly)
             {
                 shadowBatch.flags |= eRenderer2DStyleShadowOutsideOnly;
+                if (compactLens) shadowBatch.flags |= eRenderer2DStyleLiquidCompactLens;
             }
             if (shadow->excludeShapeExtensions)
             {
@@ -1592,10 +1594,12 @@ void Renderer2DScene::build_render_plan_impl(
                 blurBatch.uvRect = shape_sdf_parameters(shape);
                 if ((blurBatch.flags & eRenderer2DStyleBlurInheritedShapeMask) == 0u)
                     blurBatch.effect1.z = 0.0f;
+                const uint32_t lensPresenceOrRimPhase = compactLens ? pack_unorm8(liquid->lensPresence) :
+                    liquid->rimAnimated ? portable_liquid_rim_phase(currentTimeSeconds) : 0u;
                 blurBatch.packedData = pack_unorm8(liquid->refraction) / 2u |
                     ((pack_unorm8(liquid->dispersion) / 2u) << 7u) |
                     ((pack_unorm8(liquid->rim) / 2u) << 14u) |
-                    ((liquid->rimAnimated ? portable_liquid_rim_phase(currentTimeSeconds) : 0u) << 21u);
+                    (lensPresenceOrRimPhase << 21u);
 
 
 

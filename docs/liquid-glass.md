@@ -26,11 +26,23 @@ shape exclusions constrain output without changing the optical contour.
 
 ## Control response
 
-Shared surfaces own their lens. Slider and switch thumbs use a clear material
-during held manipulation and retain it while their release spring settles.
-Existing input values, commit callbacks and authored gestures retain ownership.
-Settled controls stop invalidating retained frames. Solid controls retain their
-normal geometry and paint.
+Slider and switch thumbs begin lifting on pointer press. The existing spring
+expands the thumb, reveals a single live refracted view of the track and fades
+the authored fill and outline. A directional rim, local pointer light and a
+softer, lower shadow convey lift. The clear lens preserves track colour and
+detail without panel tint, blur or dispersion. Release and cancellation return
+the thumb to its resting paint through the same spring. Re-pressing during
+release preserves the spring's momentum.
+
+The thumb uses the engine shader on DirectX 12, Vulkan and Metal so that its
+displacement and source follow the current track. Authored glass surfaces can
+select native material. Input values, commit callbacks and authored
+gestures keep their existing ownership. A stationary held thumb and a settled
+thumb stop invalidating retained frames once their visual state has settled.
+
+Interactive glass stretches along a pull and compresses across it. Moving
+slider and switch lenses preserve their projected area as they widen. A scene
+or subtree marked with `UiLegacyLiquidElasticity` keeps its authored response.
 
 ## Linux desktop backdrop
 
