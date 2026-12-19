@@ -41,12 +41,26 @@ inline std::array<float, 4> composition_fallback_tint(
     return { region.tintRed, region.tintGreen, region.tintBlue, region.tintAlpha };
 }
 
+enum class CompositionLensSource { eNone, eScene, eHost };
+
+inline CompositionLensSource composition_fallback_lens_source(const VibranceCompositionRegion& region,
+    std::uint32_t windowsBuild, bool hostBackdropAvailable) noexcept
+{
+    if (region.material != 2u) return CompositionLensSource::eNone;
+    if (windowsBuild >= 22621u && hostBackdropAvailable)
+        return region.liquidRefraction > 0.0f ? CompositionLensSource::eHost : CompositionLensSource::eNone;
+    return region.liquidBackend != 2u && region.viewportFade[3] == 0.0f ?
+        CompositionLensSource::eScene : CompositionLensSource::eNone;
+}
+
 inline bool same_composition_region_effect_graph(VibranceCompositionRegion left,
-    VibranceCompositionRegion right, bool shaderOnly) noexcept
+    VibranceCompositionRegion right, bool shaderOnly, std::uint32_t windowsBuild, bool hostBackdropAvailable) noexcept
 {
 
 
     if (shaderOnly) return true;
+    const auto lensSource = composition_fallback_lens_source(left, windowsBuild, hostBackdropAvailable);
+    if (lensSource != composition_fallback_lens_source(right, windowsBuild, hostBackdropAvailable)) return false;
 
 
     const auto clearGeometry = [](VibranceCompositionRegion& region) {
@@ -68,6 +82,8 @@ inline bool same_composition_region_effect_graph(VibranceCompositionRegion left,
     };
     clearGeometry(left);
     clearGeometry(right);
+    if (lensSource == CompositionLensSource::eHost)
+        left.liquidRefraction = right.liquidRefraction = 0.0f;
     if (left.material == 2u && right.material == 2u &&
         left.liquidBackend == 2u && right.liquidBackend == 2u)
     {

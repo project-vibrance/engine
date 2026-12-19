@@ -145,6 +145,11 @@ Windows 11 22H2 and 23H2 share system files. Build 22631 can therefore ship a
 the renderer interfaces used by the native backend. The 22621.4601 compositor
 reported on build 22631 lacks several of these interfaces in its public PDB.
 It uses Composition fallback and reports an unsupported renderer layout.
+On build 22621 and later, the fallback uses the Windows host backdrop brush
+and the Composition lens to approximate desktop refraction for shaped glass.
+It serves both direct Composition backdrops and surfaces waiting for native
+glass. The lens follows the Refraction setting, fades in smoothly from zero,
+and preserves viewport fades and shape cut-outs.
 
 Use `VibranceGlassService.exe --status` to inspect the service and your
 session. The service writes lifecycle events to `%ProgramData%\VibranceLiquidGlass\service.log`.

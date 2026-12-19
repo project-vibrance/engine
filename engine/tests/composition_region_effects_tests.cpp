@@ -133,6 +133,48 @@ int main()
     notification.liquidTintBlue = 64.0f / 255.0f;
     notification.tintAlpha = 0.0f;
     notification.liquidTintAlpha = 0.8f;
+    notification.liquidRefraction = 0.0f;
+    constexpr std::uint32_t windowsBuild = 22631u;
+    const auto sameGraph = [](const auto& previous, const auto& next, bool shaderOnly) {
+        return same_composition_region_effect_graph(previous, next, shaderOnly, windowsBuild, true);
+    };
+    auto refracting = notification;
+    refracting.liquidRefraction = 0.5f;
+    check(composition_fallback_lens_source(refracting, 22621u, true) == CompositionLensSource::eHost &&
+        composition_fallback_lens_source(refracting, windowsBuild, true) == CompositionLensSource::eHost &&
+        composition_fallback_lens_source(refracting, 22000u, true) == CompositionLensSource::eNone &&
+        composition_fallback_lens_source(refracting, windowsBuild, false) == CompositionLensSource::eNone,
+        "Windows 11 22H2 and later must use the Composition lens when native glass is unavailable");
+    check(composition_fallback_lens_source(notification, windowsBuild, true) == CompositionLensSource::eNone &&
+        !sameGraph(notification, refracting, false) && sameGraph(notification, refracting, true),
+        "Starting fallback refraction must create lens visuals while retaining an active native graph");
+    auto stronger = refracting;
+    stronger.liquidRefraction = 0.75f;
+    check(sameGraph(refracting, stronger, false),
+        "Changing fallback refraction must reuse the Composition lens");
+    auto masked = refracting;
+    masked.viewportFade[3] = 1.0f;
+    check(composition_fallback_lens_source(masked, windowsBuild, true) == CompositionLensSource::eHost &&
+        !sameGraph(refracting, masked, false),
+        "Viewport-faded glass must build a masked lens for the host backdrop");
+    auto acrylic = refracting;
+    acrylic.material = 1u;
+    check(composition_fallback_lens_source(acrylic, windowsBuild, true) == CompositionLensSource::eNone,
+        "System acrylic must not acquire a fallback refraction lens");
+    auto portable = refracting;
+    portable.liquidBackend = 0u;
+    check(composition_fallback_lens_source(portable, 22000u, true) == CompositionLensSource::eScene &&
+        composition_fallback_lens_source(portable, windowsBuild, false) == CompositionLensSource::eScene,
+        "Existing Composition lens callers must work when the host backdrop is unavailable");
+    check(composition_fallback_lens_source(portable, windowsBuild, true) == CompositionLensSource::eHost,
+        "A region submitted directly to Composition must refract the host backdrop too");
+    auto clearer = portable;
+    clearer.liquidRefraction = 0.1f;
+    check(sameGraph(portable, clearer, false),
+        "A Composition backdrop must update refraction in place when the slider moves");
+    clearer.liquidRefraction = 0.0f;
+    check(!sameGraph(portable, clearer, false),
+        "Zero refraction must remove the host lens for a direct Composition region");
     const auto tint = composition_fallback_tint(notification);
     check(tint == std::array<float, 4> { 58.0f / 255.0f, 58.0f / 255.0f, 64.0f / 255.0f, 0.8f },
         "Notification fallback must retain its Liquid Glass tint when system tint is transparent");
@@ -142,19 +184,19 @@ int main()
         changed.liquidTintAlpha = intensity;
         check(composition_fallback_tint(changed)[3] == intensity,
             "Fallback tint must honour clear, intermediate and opaque slider values");
-        check(same_composition_region_effect_graph(notification, changed, false) == (intensity == 0.8f),
+        check(sameGraph(notification, changed, false) == (intensity == 0.8f),
             "A changed fallback tint must invalidate retained card visuals");
-        check(same_composition_region_effect_graph(notification, changed, true),
+        check(sameGraph(notification, changed, true),
             "A DWM tint uniform update must retain its native marker graph");
     }
     auto coloured = notification;
     auto frosted = notification;
     frosted.liquidBlur = 0.45f;
-    check(!same_composition_region_effect_graph(notification, frosted, false) &&
-        same_composition_region_effect_graph(notification, frosted, true),
+    check(!sameGraph(notification, frosted, false) &&
+        sameGraph(notification, frosted, true),
         "Frost must update a fallback blur graph while remaining a uniform update in the native lens");
     coloured.liquidTintRed = 0.9f;
-    check(!same_composition_region_effect_graph(notification, coloured, false),
+    check(!sameGraph(notification, coloured, false),
         "Changing the notification palette must refresh fallback tint colour");
     auto moved = notification;
     moved.x = 20.0f;
@@ -163,7 +205,7 @@ int main()
     moved.height = 90.0f;
     moved.topLeftRadius = 18.0f;
     moved.opacity = 0.5f;
-    check(same_composition_region_effect_graph(notification, moved, false),
+    check(sameGraph(notification, moved, false),
         "Notification scroll, resize and fade must retain a compatible fallback graph");
     auto system = notification;
     system.material = 1u;
@@ -176,7 +218,7 @@ int main()
     system.tintAlpha = 0.5f;
     auto changedSystem = system;
     changedSystem.tintAlpha = 0.6f;
-    check(!same_composition_region_effect_graph(system, changedSystem, false),
+    check(!sameGraph(system, changedSystem, false),
         "System-glass tint changes must still invalidate its graph");
     return passed ? 0 : 1;
 }

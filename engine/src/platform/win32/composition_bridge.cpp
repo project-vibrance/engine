@@ -336,15 +336,15 @@ private:
 
 
 
-class RawBackdropGeometrySource :
-    public winrt::implements<RawBackdropGeometrySource,
+class BackdropGeometrySource :
+    public winrt::implements<BackdropGeometrySource,
         winrt::Windows::Graphics::IGeometrySource2D,
         ABI::Windows::Graphics::IGeometrySource2DInterop>
 {
 public:
-    RawBackdropGeometrySource(const VibranceCompositionRegion& region,
+    BackdropGeometrySource(const VibranceCompositionRegion& region,
         float horizontalPadding) :
-        region_(vibrance::win32::composition_raw_backdrop_source_region(region)),
+        region_(region),
         horizontalPadding_(horizontalPadding)
     {
 
@@ -525,6 +525,11 @@ private:
                 -horizontalPadding_, 0, region_.width + horizontalPadding_,
                 region_.height), bounds.put()));
             result = combine(factory, result.get(), bounds.get(), D2D1_COMBINE_MODE_INTERSECT);
+        }
+        if (region_.hasExclusion != 0u)
+        {
+            const auto exclusion = placed_leaf(factory, region_.exclusion);
+            result = combine(factory, result.get(), exclusion.get(), D2D1_COMBINE_MODE_EXCLUDE);
         }
         return result;
     }
@@ -800,6 +805,9 @@ struct CompositionDevice
 
 class CompositionBridge
 {
+    static constexpr std::size_t liquidColumns = 20u;
+    static constexpr std::size_t liquidRows = 8u;
+
     struct LiquidTile
     {
         composition::CompositionSurfaceBrush brush { nullptr };
@@ -816,8 +824,10 @@ class CompositionBridge
         composition::CompositionClip rawBackdropClip { nullptr };
         composition::ContainerVisual rawBackdropContainer { nullptr };
         composition::SpriteVisual liquidSourceVisual { nullptr };
+        composition::ContainerVisual liquidLensContainer { nullptr };
         composition::CompositionVisualSurface liquidSurface { nullptr };
         std::vector<LiquidTile> liquidTiles;
+        std::vector<composition::CompositionLinearGradientBrush> liquidViewportMasks;
         composition::SpriteVisual tintVisual { nullptr };
         composition::CompositionLinearGradientBrush viewportMaskBrush { nullptr };
         bool materialInset = false;
@@ -1435,6 +1445,7 @@ public:
 
     bool apply_regions(const VibranceCompositionRegion* regions, std::uint32_t count)
     {
+        const auto windowsBuild = windows_build_number();
         std::vector<std::uint32_t> shaderSlots(count,
             vibrance::win32::liquidDwmRegionSlots);
         std::unordered_set<std::uint64_t> nativeIdentities;
@@ -1535,9 +1546,9 @@ public:
                             &regionVisuals_[index].descriptor,
                             &regions[index],
                             sizeof(regions[index])) == 0;
-                    if (!same_region_effect_graph(
-                            regionVisuals_[index].descriptor,
-                            regions[index], shaderOnly))
+                    if (!vibrance::win32::same_composition_region_effect_graph(
+                            regionVisuals_[index].descriptor, regions[index], shaderOnly, windowsBuild,
+                            hostBackdropEnabled_))
                     {
                         canUpdateGeometry = false;
                         break;
@@ -1573,7 +1584,7 @@ public:
             auto retainedVisuals = std::move(regionVisuals_);
             regionVisuals_.clear();
             regionVisuals_.reserve(count);
-            if (windows_build_number() >= 22621u)
+            if (windowsBuild >= 22621u)
             {
                 const DWM_SYSTEMBACKDROP_TYPE disabled = DWMSBT_NONE;
                 DwmSetWindowAttribute(window_, DWMWA_SYSTEMBACKDROP_TYPE,
@@ -1586,7 +1597,8 @@ public:
                     [&](const auto& state) {
                         return state.container && state.descriptor.identity == regions[index].identity &&
                             state.shaderOnly == shaderOnly && state.shaderSlot == shaderSlots[index] &&
-                            same_region_effect_graph(state.descriptor, regions[index], shaderOnly);
+                            vibrance::win32::same_composition_region_effect_graph(
+                                state.descriptor, regions[index], shaderOnly, windowsBuild, hostBackdropEnabled_);
                     });
                 if (retained != retainedVisuals.end())
                 {
@@ -1596,9 +1608,7 @@ public:
                     regionVisuals_.push_back(std::move(*retained));
                     continue;
                 }
-                if (!add_region(regions[index],
-                        shaderSlots[index] < vibrance::win32::liquidDwmRegionSlots,
-                        shaderSlots[index]))
+                if (!add_region(regions[index], shaderOnly, shaderSlots[index], windowsBuild))
                 {
                     continue;
                 }
@@ -2276,14 +2286,6 @@ private:
         return true;
     }
 
-    static bool same_region_effect_graph(
-        VibranceCompositionRegion left,
-        VibranceCompositionRegion right,
-        bool shaderOnly) noexcept
-    {
-        return vibrance::win32::same_composition_region_effect_graph(left, right, shaderOnly);
-    }
-
     bool initialise_liquid_pipeline()
     {
         if (liquidShaderProbeDone_)
@@ -2310,44 +2312,48 @@ private:
         return liquidShaderProbeResult_;
     }
 
-    static float liquid_sample_coordinate(float coordinate, float extent) noexcept
+    static float liquid_sample_coordinate(float coordinate, float extent, float strength) noexcept
     {
         const float half = std::max(extent * 0.5f, 1.0f);
         const float u = std::clamp((coordinate - half) / half, -1.0f, 1.0f);
         const float edge = std::pow(std::abs(u), 6.0f);
 
 
-        const float depth = std::min(extent * 0.125f, 34.0f);
+        const float depth = std::min(extent * 0.125f, 34.0f) * strength;
         return coordinate - depth * u * (0.55f + 0.45f * edge);
     }
 
     static void update_liquid_tiles(RegionVisualState& state,
-                                    float width,
-                                    float height)
+        const VibranceCompositionRegion& region, float height)
     {
-        constexpr std::size_t columns = 20u;
-        constexpr std::size_t rows = 8u;
-        if (state.liquidTiles.size() != columns * rows)
+        if (state.liquidTiles.size() != liquidColumns * liquidRows)
         {
             return;
         }
-        for (std::size_t row = 0u; row < rows; ++row)
+        const float width = region.width;
+        const float strength = state.liquidLensContainer ? std::clamp(region.liquidRefraction, 0.0f, 1.0f) : 1.0f;
+        if (state.liquidLensContainer)
         {
-            const float top = height * static_cast<float>(row) / static_cast<float>(rows);
-            const float bottom = height * static_cast<float>(row + 1u) / static_cast<float>(rows);
-            const float sourceTop = liquid_sample_coordinate(top, height);
-            const float sourceBottom = liquid_sample_coordinate(bottom, height);
-            for (std::size_t column = 0u; column < columns; ++column)
+            const float blend = std::clamp(strength / 0.20f, 0.0f, 1.0f);
+            state.liquidLensContainer.Opacity(blend * blend * (3.0f - 2.0f * blend));
+        }
+        for (std::size_t row = 0u; row < liquidRows; ++row)
+        {
+            const float top = height * static_cast<float>(row) / static_cast<float>(liquidRows);
+            const float bottom = height * static_cast<float>(row + 1u) / static_cast<float>(liquidRows);
+            const float sourceTop = liquid_sample_coordinate(top, height, strength);
+            const float sourceBottom = liquid_sample_coordinate(bottom, height, strength);
+            for (std::size_t column = 0u; column < liquidColumns; ++column)
             {
-                const float left = width * static_cast<float>(column) / static_cast<float>(columns);
-                const float right = width * static_cast<float>(column + 1u) / static_cast<float>(columns);
-                const float sourceLeft = liquid_sample_coordinate(left, width);
-                const float sourceRight = liquid_sample_coordinate(right, width);
+                const float left = width * static_cast<float>(column) / static_cast<float>(liquidColumns);
+                const float right = width * static_cast<float>(column + 1u) / static_cast<float>(liquidColumns);
+                const float sourceLeft = liquid_sample_coordinate(left, width, strength);
+                const float sourceRight = liquid_sample_coordinate(right, width, strength);
                 const float xScale = (right - left) /
                     std::max(sourceRight - sourceLeft, 0.01f);
                 const float yScale = (bottom - top) /
                     std::max(sourceBottom - sourceTop, 0.01f);
-                auto& tile = state.liquidTiles[row * columns + column];
+                auto& tile = state.liquidTiles[row * liquidColumns + column];
                 tile.visual.Offset({ left, top, 0.0f });
                 tile.visual.Size({ right - left, bottom - top });
                 tile.brush.Scale({ xScale, yScale });
@@ -2421,7 +2427,7 @@ private:
             {
                 state.container.Opacity(std::clamp(region.opacity, 0.0f, 1.0f));
             }
-            if (clipChanged && !state.shaderOnly)
+            if ((clipChanged || maskGeometryChanged) && !state.shaderOnly)
             {
 
 
@@ -2471,11 +2477,14 @@ private:
         {
             state.liquidSourceVisual.Size({ region.width, materialHeight });
         }
+        if (materialGeometryChanged && state.liquidLensContainer)
+            state.liquidLensContainer.Size({ region.width, materialHeight });
         if (materialGeometryChanged && state.liquidSurface)
         {
             state.liquidSurface.SourceSize({ region.width, materialHeight });
-            update_liquid_tiles(state, region.width, materialHeight);
         }
+        if (state.liquidSurface && (materialGeometryChanged || previous.liquidRefraction != region.liquidRefraction))
+            update_liquid_tiles(state, region, materialHeight);
         if (materialGeometryChanged && state.tintVisual)
         {
             state.tintVisual.Size({ region.width, materialHeight });
@@ -2998,7 +3007,7 @@ private:
     }
 
     composition::CompositionEffectBrush make_effect_brush(
-        const VibranceCompositionRegion& region)
+        const VibranceCompositionRegion& region, bool useHostBackdrop = false)
     {
         auto sourceParameter =
             composition::CompositionEffectSourceParameter(L"backdrop");
@@ -3016,7 +3025,7 @@ private:
         }
         auto factory = compositor_.CreateEffectFactory(graph);
         auto brush = factory.CreateBrush();
-        const bool hostBrush = region.material != 2u && hostBackdropEnabled_ &&
+        const bool hostBrush = (region.material != 2u || useHostBackdrop) && hostBackdropEnabled_ &&
             vibrance::win32::system_backdrop_uses_host_brush(windows_build_number());
         brush.SetSourceParameter(L"backdrop", hostBrush ?
             compositor_.CreateHostBackdropBrush() : compositor_.CreateBackdropBrush());
@@ -3045,7 +3054,7 @@ private:
                 local.shape == 5u || (local.shape == 4u && local.notchAmount > 0.85f);
             if (complex)
             {
-                auto source = winrt::make<RawBackdropGeometrySource>(local, liquid_marker_padding(region));
+                auto source = winrt::make<BackdropGeometrySource>(local, liquid_marker_padding(region));
                 state.rawBackdropClip = compositor_.CreateGeometricClip(
                     compositor_.CreatePathGeometry(composition::CompositionPath(source)));
             }
@@ -3092,9 +3101,21 @@ private:
             else clipped.Clip(nullptr);
         }
         if (!state.viewportMaskBrush) return;
-        auto stops = state.viewportMaskBrush.ColorStops();
-        stops.Clear();
         const float height = std::max(region.height - materialTop, 1.0f);
+        update_viewport_gradient(state.viewportMaskBrush, region, originY, height);
+        for (std::size_t row = 0; row < state.liquidViewportMasks.size(); ++row)
+        {
+            const float top = height * static_cast<float>(row) / static_cast<float>(liquidRows);
+            const float bottom = height * static_cast<float>(row + 1u) / static_cast<float>(liquidRows);
+            update_viewport_gradient(state.liquidViewportMasks[row], region, originY + top, bottom - top);
+        }
+    }
+
+    void update_viewport_gradient(const composition::CompositionLinearGradientBrush& gradient,
+        const VibranceCompositionRegion& region, float originY, float height)
+    {
+        auto stops = gradient.ColorStops();
+        stops.Clear();
         const auto add = [&](float absoluteY, float alpha) {
             stops.Append(compositor_.CreateColorGradientStop(
                 std::clamp((absoluteY - originY) / height, 0.0f, 1.0f),
@@ -3102,7 +3123,7 @@ private:
         };
         const float top = region.viewportRect[1], bottom = top + region.viewportRect[3];
         const auto opacity = [&](float y) {
-            if (!enabled) return 1.0f;
+            if (region.viewportFade[3] == 0.0f) return 1.0f;
             const auto smooth = [](float distance, float extent) {
                 if (extent <= 0.0f) return 1.0f;
                 const float t = std::clamp(distance / extent, 0.0f, 1.0f);
@@ -3134,14 +3155,13 @@ private:
     composition::CompositionClip make_clip(
         const VibranceCompositionRegion& region)
     {
+        if (region.contourCount != 0u || region.hasExclusion != 0u || region.shape == 5u)
+        {
+            const auto source = winrt::make<BackdropGeometrySource>(region, 0.0f);
+            return compositor_.CreateGeometricClip(compositor_.CreatePathGeometry(composition::CompositionPath(source)));
+        }
         if (region.shape == 0u)
         {
-            if (region.contourCount != 0u)
-            {
-                auto geometry = compositor_.CreateRectangleGeometry();
-                geometry.Size({ region.width, region.height });
-                return compositor_.CreateGeometricClip(geometry);
-            }
             return nullptr;
         }
         if (region.shape == 2u)
@@ -3264,7 +3284,7 @@ private:
     }
 
     bool add_region(const VibranceCompositionRegion& region, bool shaderOnly,
-        std::uint32_t shaderSlot)
+        std::uint32_t shaderSlot, std::uint32_t windowsBuild)
     {
 
         if ((region.material != 1u && region.material != 2u) ||
@@ -3298,7 +3318,7 @@ private:
 
 
 
-            if (vibrance::win32::liquid_dwm_uses_raw_backdrop_dependency(windows_build_number()))
+            if (vibrance::win32::liquid_dwm_uses_raw_backdrop_dependency(windowsBuild))
             {
                 if (!rawBackdropEffectFactory_)
                 {
@@ -3349,7 +3369,7 @@ private:
 
 
         const auto implementation = vibrance::win32::system_backdrop_implementation(
-            region.provider, windows_build_number());
+            region.provider, windowsBuild);
         if (implementation != vibrance::win32::SystemBackdropImplementation::eCompositionAcrylic)
         {
             const bool coversWindow =
@@ -3415,15 +3435,16 @@ private:
             state.viewportMaskBrush.StartPoint({ 0.0f, 0.0f });
             state.viewportMaskBrush.EndPoint({ 0.0f, 1.0f });
         }
-        sync_viewport_mask(state, region);
-
         auto backdrop = compositor_.CreateSpriteVisual();
         backdrop.Size(materialContainer.Size());
         backdrop.Brush(mask_viewport_brush(state, make_effect_brush(materialRegion)));
         materialContainer.Children().InsertAtBottom(backdrop);
         state.materialVisual = backdrop;
-        if (region.material == 2u && region.liquidBackend != 2u && region.viewportFade[3] == 0.0f)
+        using vibrance::win32::CompositionLensSource;
+        const auto lens = vibrance::win32::composition_fallback_lens_source(region, windowsBuild, hostBackdropEnabled_);
+        if (lens != CompositionLensSource::eNone)
         {
+            const bool hostLens = lens == CompositionLensSource::eHost;
             try
             {
 
@@ -3433,14 +3454,27 @@ private:
                 lensSource.Size(materialContainer.Size());
                 VibranceCompositionRegion lensRegion = materialRegion;
                 lensRegion.blurRadius = 0.75f;
-                lensSource.Brush(make_effect_brush(lensRegion));
-                materialContainer.Children().InsertAtBottom(lensSource);
+                lensSource.Brush(mask_viewport_brush(state, make_effect_brush(lensRegion, hostLens)));
+                const auto lensContainer = hostLens ? compositor_.CreateContainerVisual() : materialContainer;
+                if (hostLens) lensContainer.Size(materialContainer.Size());
+                lensContainer.Children().InsertAtBottom(lensSource);
                 auto surface = compositor_.CreateVisualSurface();
                 surface.SourceVisual(lensSource);
                 surface.SourceSize({ region.width, materialRegion.height });
                 state.liquidSourceVisual = lensSource;
                 state.liquidSurface = surface;
-                constexpr std::size_t tileCount = 20u * 8u;
+                if (hostLens && state.viewportMaskBrush)
+                {
+                    state.liquidViewportMasks.reserve(liquidRows);
+                    for (std::size_t row = 0; row < liquidRows; ++row)
+                    {
+                        auto mask = compositor_.CreateLinearGradientBrush();
+                        mask.StartPoint({ 0.0f, 0.0f });
+                        mask.EndPoint({ 0.0f, 1.0f });
+                        state.liquidViewportMasks.push_back(std::move(mask));
+                    }
+                }
+                constexpr std::size_t tileCount = liquidColumns * liquidRows;
                 state.liquidTiles.reserve(tileCount);
                 for (std::size_t index = 0u; index < tileCount; ++index)
                 {
@@ -3449,19 +3483,30 @@ private:
                     brush.HorizontalAlignmentRatio(0.0f);
                     brush.VerticalAlignmentRatio(0.0f);
                     auto visual = compositor_.CreateSpriteVisual();
-                    visual.Brush(brush);
+                    if (state.liquidViewportMasks.empty()) visual.Brush(brush);
+                    else
+                    {
+                        auto masked = compositor_.CreateMaskBrush();
+                        masked.Source(brush);
+                        masked.Mask(state.liquidViewportMasks[index / liquidColumns]);
+                        visual.Brush(masked);
+                    }
                     visual.Opacity(0.92f);
-                    materialContainer.Children().InsertAtTop(visual);
+                    lensContainer.Children().InsertAtTop(visual);
                     state.liquidTiles.push_back({ brush, visual });
                 }
-                update_liquid_tiles(state, region.width, materialRegion.height);
+                if (hostLens) state.liquidLensContainer = lensContainer;
+                update_liquid_tiles(state, region, materialRegion.height);
+                if (hostLens) materialContainer.Children().InsertAtTop(lensContainer);
             }
             catch (const winrt::hresult_error&)
             {
+                state.liquidViewportMasks.clear();
                 OutputDebugStringW(
                     L"vibranceUI: liquid refraction unavailable; retaining shaped backdrop blur.\n");
             }
         }
+        sync_viewport_mask(state, region);
 
         const auto fallbackTint = vibrance::win32::composition_fallback_tint(region);
         if (fallbackTint[3] > 0.0001f)
