@@ -129,6 +129,17 @@ struct NativeTray::Impl
 
             nativeMenu = [[NSMenu alloc] initWithTitle:make_string(options.tooltip)];
             [nativeMenu setAutoenablesItems:NO];
+            update_menu();
+            apply_menu_mode();
+            return true;
+        }
+    }
+
+    void update_menu()
+    {
+        @autoreleasepool
+        {
+            [nativeMenu removeAllItems];
             for (const auto& entry : options.menu)
             {
                 if (entry.separator)
@@ -147,8 +158,6 @@ struct NativeTray::Impl
                 [item release];
             }
 
-            apply_menu_mode();
-            return true;
         }
     }
 
@@ -249,6 +258,13 @@ NativeTrayEvent NativeTray::take_event()
 NativeTrayAnchor NativeTray::menu_anchor() const
 {
     return impl ? impl->state.anchor : NativeTrayAnchor {};
+}
+
+void NativeTray::set_menu(std::vector<NativeTrayMenuItem> menu)
+{
+    if (!impl) return;
+    impl->options.menu = std::move(menu);
+    if (impl->nativeMenu) impl->update_menu();
 }
 
 void NativeTray::set_custom_menu_enabled(bool enabled)

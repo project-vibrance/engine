@@ -6,8 +6,10 @@ set(ENGINE_SOURCES
     src/renderer/common/font_atlas.cpp
     src/renderer/common/media2d.cpp
     src/renderer/common/deferred_media_loader.cpp
+    src/renderer/common/particle_layer2d.cpp
     src/renderer/common/text_direction.cpp
     src/animation/lottie.cpp
+    src/particles/particles2d.cpp
     src/audio/audio.cpp
     src/audio/loopback_capture.cpp
     src/audio/loopback_verification.cpp
@@ -49,6 +51,7 @@ set(ENGINE_SOURCES
     src/ui/dialog_controls.cpp
     src/ui/modal_lifecycle.cpp
     src/ui/resource_loading.cpp
+    src/ui/snowfall.cpp
     src/ui/theme.cpp
     src/ui/text_editing.cpp
 )

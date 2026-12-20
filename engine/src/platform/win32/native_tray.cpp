@@ -586,6 +586,11 @@ NativeTrayAnchor NativeTray::menu_anchor() const
     return impl->lastAnchor;
 }
 
+void NativeTray::set_menu(std::vector<NativeTrayMenuItem> menu)
+{
+    if (impl && menu.size() <= 65535u) impl->options.menu = std::move(menu);
+}
+
 void NativeTray::set_custom_menu_enabled(bool enabled)
 {
     if (impl)

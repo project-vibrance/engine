@@ -36,6 +36,7 @@ constexpr auto interfaces = R"xml(
     <property name="Menu" type="o" access="read"/>
   </interface>
   <interface name="com.canonical.dbusmenu">
+    <signal name="LayoutUpdated"><arg type="u"/><arg type="i"/></signal>
     <method name="GetLayout"><arg type="i" direction="in"/><arg type="i" direction="in"/><arg type="as" direction="in"/>
       <arg type="u" direction="out"/><arg type="(ia{sv}av)" direction="out"/></method>
     <method name="GetGroupProperties"><arg type="ai" direction="in"/><arg type="as" direction="in"/><arg type="a(ia{sv})" direction="out"/></method>
@@ -183,7 +184,8 @@ struct NativeTray::Impl
         {
             gint id = 0, depth = 0;
             g_variant_get(parameters, "(ii@as)", &id, &depth, nullptr);
-            g_dbus_method_invocation_return_value(reply, g_variant_new("(u@(ia{sv}av))", 1u, self.layout(id, depth)));
+            g_dbus_method_invocation_return_value(reply,
+                g_variant_new("(u@(ia{sv}av))", self.menuRevision, self.layout(id, depth)));
         }
         else if (name == "GetGroupProperties")
         {
@@ -270,6 +272,7 @@ struct NativeTray::Impl
     std::unique_ptr<GMainContext, decltype(&g_main_context_unref)> context {g_main_context_new(), g_main_context_unref};
     std::unique_ptr<GDBusConnection, decltype(&g_object_unref)> bus {nullptr, g_object_unref};
     guint item = 0, menu = 0, watch = 0;
+    guint menuRevision = 1;
     bool registered = false;
 };
 
@@ -290,6 +293,15 @@ NativeTrayEvent NativeTray::take_event()
 }
 
 NativeTrayAnchor NativeTray::menu_anchor() const { return impl->anchor; }
+void NativeTray::set_menu(std::vector<NativeTrayMenuItem> menu)
+{
+    impl->options.menu = std::move(menu);
+    ++impl->menuRevision;
+    if (impl->bus)
+        g_dbus_connection_emit_signal(impl->bus.get(), nullptr, menuPath, menuInterface,
+            "LayoutUpdated", g_variant_new("(ui)", impl->menuRevision, 0), nullptr);
+}
+
 void NativeTray::set_custom_menu_enabled(bool enabled)
 {
     if (impl->options.preferCustomMenu == enabled) return;

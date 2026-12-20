@@ -40,6 +40,7 @@ see the [Applications guide](applications.md).
 | A reusable borderless panel | `GlfwPanelWindow`, `GlfwPanelWindowHost`, and their option/context types | [Applications](applications.md#services) |
 | Constructing UI | `UiBuilder` factories such as `block()`, `text()` and `media()`; chain `place()` calls using `UiPlacement` | [User interface](user-interface.md) |
 | Updating scene content | `Renderer2DScene` creation, playback, transition and `mark_dirty()` methods; edit components through its EnTT registry | [Public-header catalogue](#complete-public-header-catalogue) |
+| 2D particles | `ParticleSystem2D`, `create_particle_layer_2d()`, and `sync_particle_layer_2d()` | [2D particles](particles.md) |
 | Standard controls and surfaces | `ui_create_*` factories and the control/surface option and handle types | [User interface](user-interface.md) |
 | Pages and navigation history | `UiPageStackHandle`, `ui_create_page_stack()` and the navigation-history controls | [User interface](user-interface.md#control-headers) |
 | Themes, fonts, localisation and overrides | `ui_*` resource/theme loaders and `Localisation` | [User interface](user-interface.md#fonts-and-localisation) |
@@ -195,6 +196,7 @@ entry point. Prefer the portable service facades where available.
 provides forwarding headers for the former include paths.
 
 ```text
+<vibranceUI/particles/particles2d.h>
 <vibranceUI/renderer/renderer.h>
 
 <vibranceUI/renderer/common/content_size.h>
@@ -203,6 +205,7 @@ provides forwarding headers for the former include paths.
 <vibranceUI/renderer/common/font_atlas.h>
 <vibranceUI/renderer/common/font_file.h>
 <vibranceUI/renderer/common/media2d.h>
+<vibranceUI/renderer/common/particle_layer2d.h>
 <vibranceUI/renderer/common/present_mode.h>
 <vibranceUI/renderer/common/render_types.h>
 <vibranceUI/renderer/common/renderer2d_components.h>

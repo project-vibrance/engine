@@ -65,6 +65,7 @@ public:
     bool available() const;
     NativeTrayEvent take_event();
     NativeTrayAnchor menu_anchor() const;
+    void set_menu(std::vector<NativeTrayMenuItem> menu);
     void set_custom_menu_enabled(bool enabled);
     bool custom_menu_enabled() const;
     void show_native_menu();
