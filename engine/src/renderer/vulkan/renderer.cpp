@@ -28,7 +28,7 @@
 #ifdef VIBRANCE_HAS_DESKTOP_BACKDROP
 #include "../../platform/unix/desktop_backdrop.h"
 #endif
-#if defined(VIBRANCE_HAS_X11_WINDOW_SHAPE) || defined(VIBRANCE_HAS_DESKTOP_BACKDROP)
+#if defined(_WIN32) || defined(VIBRANCE_HAS_X11_WINDOW_SHAPE) || defined(VIBRANCE_HAS_DESKTOP_BACKDROP)
 #include <vibranceUI/glfw/window.h>
 #endif
 #if defined(_WIN32)
@@ -52,7 +52,9 @@
 #include <chrono>
 #include <cmath>
 #include <limits>
+#include <map>
 #include <thread>
+#include <tuple>
 
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -78,6 +80,80 @@ using namespace vibrance::renderer;
 
 namespace
 {
+	struct VulkanDeviceResources
+	{
+		vk::Device device;
+		VmaAllocator allocator = nullptr;
+		std::recursive_mutex queueMutex;
+		std::deque<std::function<void(vk::Device)>> deletionQueue;
+		std::unique_ptr<vibrance::vulkan::PipelineCache> pipelineCache;
+		std::unordered_map<DescriptorScope, vk::DescriptorSetLayout> descriptorLayouts;
+		std::unordered_map<PipelineType, vk::PipelineLayout> pipelineLayouts;
+		std::unordered_map<PipelineType, vk::Pipeline> windowPipelines;
+
+		~VulkanDeviceResources()
+		{
+			pipelineCache.reset();
+			if (allocator) vmaDestroyAllocator(allocator);
+			while (!deletionQueue.empty())
+			{
+				deletionQueue.back()(device);
+				deletionQueue.pop_back();
+			}
+		}
+	};
+
+	std::shared_ptr<VulkanDeviceResources> make_device_resources(vk::Instance instance,
+		vk::PhysicalDevice physicalDevice, vk::SurfaceKHR surface, bool compositionInterop,
+		uint32_t instanceApiVersion, uint32_t deviceApiVersion)
+	{
+		auto resources = std::make_shared<VulkanDeviceResources>();
+		resources->device = create_logical_device(physicalDevice, surface, resources->deletionQueue,
+			compositionInterop, instanceApiVersion);
+		if (!resources->device) return {};
+
+		VmaVulkanFunctions functions {};
+		functions.vkGetInstanceProcAddr = vkGetInstanceProcAddr;
+		functions.vkGetDeviceProcAddr = vkGetDeviceProcAddr;
+		VmaAllocatorCreateInfo allocatorInfo {};
+		allocatorInfo.pVulkanFunctions = &functions;
+		allocatorInfo.device = resources->device;
+		allocatorInfo.instance = instance;
+		allocatorInfo.physicalDevice = physicalDevice;
+		allocatorInfo.vulkanApiVersion = deviceApiVersion;
+		allocatorInfo.preferredLargeHeapBlockSize = 4ull * 1024ull * 1024ull;
+		const auto result = vmaCreateAllocator(&allocatorInfo, &resources->allocator);
+		if (result == VK_SUCCESS && resources->allocator) return resources;
+		Logger::fetch_logger()->error("Renderer initialisation could not create its graphics allocator: " +
+			vk::to_string(static_cast<vk::Result>(result)));
+		return {};
+	}
+
+#if defined(_WIN32)
+	std::shared_ptr<VulkanDeviceResources> acquire_glfw_device(vk::Instance instance,
+		vk::PhysicalDevice physicalDevice, vk::SurfaceKHR surface, uint32_t queueFamily,
+		bool compositionInterop, uint32_t instanceApiVersion, uint32_t deviceApiVersion)
+	{
+		using Key = std::tuple<VkInstance, VkPhysicalDevice, uint32_t, bool, uint32_t, bool>;
+		static std::mutex mutex;
+		static std::map<Key, std::weak_ptr<VulkanDeviceResources>> devices;
+		const Key key { instance, physicalDevice, queueFamily, compositionInterop, deviceApiVersion,
+			Logger::fetch_logger()->is_vulkan_validation_enabled() };
+		const std::lock_guard lock(mutex);
+		std::erase_if(devices, [](const auto& entry) { return entry.second.expired(); });
+		auto& entry = devices[key];
+		if (auto existing = entry.lock())
+		{
+			Logger::fetch_logger()->info("Reusing the Vulkan device for this window.");
+			return existing;
+		}
+		auto resources = make_device_resources(instance, physicalDevice, surface,
+			compositionInterop, instanceApiVersion, deviceApiVersion);
+		entry = resources;
+		return resources;
+	}
+#endif
+
 	constexpr uint32_t kCompositionBufferCount = 2u;
 	constexpr uint64_t kGpuTimestampSampleInterval = 16u;
 
@@ -981,6 +1057,7 @@ private:
 	vk::detail::DispatchLoaderDynamic dldi;
 	vk::DebugUtilsMessengerEXT debugMessenger = nullptr;
 	vk::PhysicalDevice physicalDevice;
+	std::shared_ptr<VulkanDeviceResources> deviceResources;
 	vk::Device logicalDevice;
 	VmaAllocator allocator = nullptr;
 	vk::Queue graphicsQueue;
@@ -1011,7 +1088,6 @@ private:
 	std::vector<std::unordered_map<DescriptorScope, vk::DescriptorSet>> descriptorSets;
 	std::vector<Frame> frames;
 	std::unordered_map<PipelineType, vk::Pipeline> pipelines;
-	std::unique_ptr<vibrance::vulkan::PipelineCache> pipelineCache;
 	vk::RenderPass hosted3DRenderPass = nullptr;
 	vk::SampleCountFlagBits hosted3DSamples = vk::SampleCountFlagBits::e1;
 	Renderer2DScene renderer2DScene;
@@ -1026,6 +1102,12 @@ private:
 
 	vk::CommandPool commandPool;
 	vk::CommandBuffer mainCommandBuffer;
+
+	std::unique_lock<std::recursive_mutex> lock_device_queue() const
+	{
+		return deviceResources ? std::unique_lock(deviceResources->queueMutex) :
+			std::unique_lock<std::recursive_mutex> {};
+	}
 
 	double lastTime = 0.0;
 	double currentTime = 0.0;
@@ -1446,8 +1528,13 @@ VulkanRenderer::VulkanRenderer(const EngineCreateInfo& createInfo)
     logger->vulkan("Initialising renderer.");
 
     startupStage("Vulkan instance");
+    const char* instanceName = createInfo.applicationName;
+#if defined(_WIN32)
+    const bool glfwSurface = createInfo.createSurface == vibrance_glfw_create_surface;
+    if (glfwSurface) instanceName = "vibranceUI";
+#endif
     instance = make_instance(
-        createInfo.applicationName,
+        instanceName,
         createInfo.instanceExtensionCount,
         createInfo.instanceExtensions,
         instanceDeletionQueue, &instanceApiVersion
@@ -1550,51 +1637,49 @@ VulkanRenderer::VulkanRenderer(const EngineCreateInfo& createInfo)
 	logger->vulkan(std::string("Hosted 3D MSAA sample count: ") + sample_count_name(hosted3DSamples) + ".");
 
 	startupStage("graphics device creation");
-	logicalDevice = create_logical_device(
-		physicalDevice,
-		surface,
-		deviceDeletionQueue,
-		compositionGpuInterop, instanceApiVersion);
-	if (!logicalDevice)
-	{
-		logger->vulkan("Failed to create a logical device.");
-		return;
-	}
 	graphicsQueueFamilyIndex = find_queue_family_index(physicalDevice, surface, vk::QueueFlagBits::eGraphics);
-	graphicsQueue = logicalDevice.getQueue(graphicsQueueFamilyIndex, 0);
-
-
-
-
-	VmaVulkanFunctions allocatorFunctions = {};
-	allocatorFunctions.vkGetInstanceProcAddr = vkGetInstanceProcAddr;
-	allocatorFunctions.vkGetDeviceProcAddr = vkGetDeviceProcAddr;
-	VmaAllocatorCreateInfo allocatorInfo = {};
-	allocatorInfo.pVulkanFunctions = &allocatorFunctions;
-	allocatorInfo.device = logicalDevice;
-	allocatorInfo.instance = instance;
-	allocatorInfo.physicalDevice = physicalDevice;
-	allocatorInfo.vulkanApiVersion = deviceApiVersion;
-
-
-	allocatorInfo.preferredLargeHeapBlockSize = 4ull * 1024ull * 1024ull;
-	const VkResult allocatorResult = vmaCreateAllocator(&allocatorInfo, &allocator);
-	if (allocatorResult != VK_SUCCESS || !allocator)
+	if (graphicsQueueFamilyIndex == UINT32_MAX)
 	{
-		logger->error("Renderer initialisation could not create its graphics allocator: " +
-			vk::to_string(static_cast<vk::Result>(allocatorResult)));
+		logger->error("Failed to find a suitable Vulkan graphics queue family.");
 		return;
 	}
+#if defined(_WIN32)
+	if (glfwSurface)
+		deviceResources = acquire_glfw_device(instance, physicalDevice, surface, graphicsQueueFamilyIndex,
+			compositionGpuInterop, instanceApiVersion, deviceApiVersion);
+	else
+#endif
+		deviceResources = make_device_resources(instance, physicalDevice, surface,
+			compositionGpuInterop, instanceApiVersion, deviceApiVersion);
+	if (!deviceResources)
+	{
+		logger->error("Failed to initialise the Vulkan graphics device.");
+		return;
+	}
+	const auto deviceLock = lock_device_queue();
+	logicalDevice = deviceResources->device;
+	allocator = deviceResources->allocator;
+	graphicsQueue = logicalDevice.getQueue(graphicsQueueFamilyIndex, 0);
 
 	startupStage("presentation surface");
 	swapchain.presentModePreference = createInfo.presentMode;
-	swapchain.build(logicalDevice, physicalDevice, surface, framebufferWidth, framebufferHeight, transparentFramebuffer);
-	if (!swapchain.chain || swapchain.images.empty())
+	const auto buildNativeSurface = [&] {
+		swapchain.build(logicalDevice, physicalDevice, surface, framebufferWidth, framebufferHeight, transparentFramebuffer);
+		outputExtent = swapchain.extent;
+		nativeSwapchainOutdated = false;
+		return swapchain.chain && !swapchain.images.empty();
+	};
+	if (compositionRequested && transparentFramebuffer &&
+		swapchain.configure_surface(physicalDevice, surface, framebufferWidth, framebufferHeight, true))
+	{
+		outputExtent = swapchain.extent;
+		nativeSwapchainOutdated = initialise_composition_presenter();
+	}
+	if (!nativeSwapchainOutdated && !buildNativeSurface())
 	{
 		logger->vulkan("Swapchain creation produced no drawable images.");
 		return;
 	}
-	outputExtent = swapchain.extent;
 #ifdef VIBRANCE_HAS_X11_WINDOW_SHAPE
 	if (transparentFramebuffer && createSurface == vibrance_glfw_create_surface)
 	{
@@ -1617,7 +1702,8 @@ VulkanRenderer::VulkanRenderer(const EngineCreateInfo& createInfo)
 		renderer2DScene.registry().ctx().insert_or_assign(desktopBackdrop->paint());
 	}
 #endif
-	if (compositionRequested && initialise_composition_presenter())
+	if (compositionPresenter.available() ||
+		(compositionRequested && !transparentFramebuffer && initialise_composition_presenter()))
 	{
 		activePresentationBackend = PresentationBackend::eWindowsCompositionD3D11;
 
@@ -1649,11 +1735,14 @@ VulkanRenderer::VulkanRenderer(const EngineCreateInfo& createInfo)
 			nativeWindowHandle,
 			transparentFramebuffer);
 #endif
+		if (!swapchain.chain)
+		{
+			if (!buildNativeSurface()) return;
+			renderExtent = choose_render_extent(outputExtent.width, outputExtent.height, maxRenderPixels);
+			modelRenderExtent = hosted_3d_extent(renderExtent, renderer2DScene);
+		}
 	}
 
-	make_descriptor_sets();
-
-	make_pipeline_layouts();
 	hosted3DRenderPass = make_hosted3d_render_pass(logicalDevice, hosted3DSamples, deviceDeletionQueue);
 	if (!hosted3DRenderPass)
 	{
@@ -1662,7 +1751,18 @@ VulkanRenderer::VulkanRenderer(const EngineCreateInfo& createInfo)
 	}
 	
 	startupStage("graphics pipelines");
-	make_pipelines();
+	if (deviceResources->windowPipelines.empty())
+	{
+		make_descriptor_sets();
+		make_pipeline_layouts();
+		make_pipelines();
+	}
+	else
+	{
+		descriptorSetLayouts = deviceResources->descriptorLayouts;
+		pipelineLayouts = deviceResources->pipelineLayouts;
+		pipelines = deviceResources->windowPipelines;
+	}
 	const std::array requiredPipelines = {
 		PipelineType::eClear,
 		PipelineType::eShape2D,
@@ -1681,6 +1781,12 @@ VulkanRenderer::VulkanRenderer(const EngineCreateInfo& createInfo)
 	{
 		logger->vulkan("Failed to create all required pipelines.");
 		return;
+	}
+	if (deviceResources->windowPipelines.empty())
+	{
+		deviceResources->descriptorLayouts = descriptorSetLayouts;
+		deviceResources->pipelineLayouts = pipelineLayouts;
+		deviceResources->windowPipelines = pipelines;
 	}
 
 	commandPool = make_command_pool(logicalDevice, graphicsQueueFamilyIndex, deviceDeletionQueue);
@@ -1701,14 +1807,6 @@ VulkanRenderer::VulkanRenderer(const EngineCreateInfo& createInfo)
 	descriptorTypes[0] = vk::DescriptorType::eStorageBuffer;
 	descriptorPools[DescriptorScope::eDrawCall] = make_descriptor_pool(logicalDevice, frameCount, 1, descriptorTypes.data(), deviceDeletionQueue);
 	descriptorPools[DescriptorScope::eTextBatch] = make_descriptor_pool(logicalDevice, frameCount, 1, descriptorTypes.data(), deviceDeletionQueue);
-	descriptorTypes = {
-		vk::DescriptorType::eCombinedImageSampler,
-		vk::DescriptorType::eCombinedImageSampler,
-		vk::DescriptorType::eCombinedImageSampler,
-		vk::DescriptorType::eCombinedImageSampler,
-		vk::DescriptorType::eCombinedImageSampler
-	};
-	descriptorPools[DescriptorScope::eModel3DTexture] = make_descriptor_pool(logicalDevice, kMaxModel3DMaterialSets, descriptorTypes.size(), descriptorTypes.data(), deviceDeletionQueue);
 	descriptorTypes = { vk::DescriptorType::eCombinedImageSampler };
 	descriptorPools[DescriptorScope::eMediaTexture] = make_descriptor_pool(logicalDevice, kMaxMedia2DTextures, descriptorTypes.size(), descriptorTypes.data(), deviceDeletionQueue);
 	descriptorTypes = {
@@ -1820,22 +1918,22 @@ void VulkanRenderer::make_descriptor_sets()
 
 	builder.add_entry(vk::ShaderStageFlagBits::eCompute, vk::DescriptorType::eStorageImage);
 	builder.add_entry(vk::ShaderStageFlagBits::eCompute, vk::DescriptorType::eStorageImage);
-	descriptorSetLayouts[DescriptorScope::eFrame] = builder.build(deviceDeletionQueue);
+	descriptorSetLayouts[DescriptorScope::eFrame] = builder.build(deviceResources->deletionQueue);
 	builder.add_entry(vk::ShaderStageFlagBits::eCompute, vk::DescriptorType::eStorageImage);
 	builder.add_entry(vk::ShaderStageFlagBits::eCompute, vk::DescriptorType::eStorageImage);
-	descriptorSetLayouts[DescriptorScope::eModelFrame] = builder.build(deviceDeletionQueue);
+	descriptorSetLayouts[DescriptorScope::eModelFrame] = builder.build(deviceResources->deletionQueue);
 	builder.add_entry(vk::ShaderStageFlagBits::eCompute, vk::DescriptorType::eStorageBuffer);
-	descriptorSetLayouts[DescriptorScope::eDrawCall] = builder.build(deviceDeletionQueue);
+	descriptorSetLayouts[DescriptorScope::eDrawCall] = builder.build(deviceResources->deletionQueue);
 	builder.add_entry(vk::ShaderStageFlagBits::eCompute, vk::DescriptorType::eStorageBuffer);
-	descriptorSetLayouts[DescriptorScope::eTextBatch] = builder.build(deviceDeletionQueue);
+	descriptorSetLayouts[DescriptorScope::eTextBatch] = builder.build(deviceResources->deletionQueue);
 	builder.add_entry(vk::ShaderStageFlagBits::eFragment, vk::DescriptorType::eCombinedImageSampler);
 	builder.add_entry(vk::ShaderStageFlagBits::eFragment, vk::DescriptorType::eCombinedImageSampler);
 	builder.add_entry(vk::ShaderStageFlagBits::eFragment, vk::DescriptorType::eCombinedImageSampler);
 	builder.add_entry(vk::ShaderStageFlagBits::eFragment, vk::DescriptorType::eCombinedImageSampler);
 	builder.add_entry(vk::ShaderStageFlagBits::eFragment, vk::DescriptorType::eCombinedImageSampler);
-	descriptorSetLayouts[DescriptorScope::eModel3DTexture] = builder.build(deviceDeletionQueue);
+	descriptorSetLayouts[DescriptorScope::eModel3DTexture] = builder.build(deviceResources->deletionQueue);
 	builder.add_entry(vk::ShaderStageFlagBits::eCompute, vk::DescriptorType::eCombinedImageSampler);
-	descriptorSetLayouts[DescriptorScope::eMediaTexture] = builder.build(deviceDeletionQueue);
+	descriptorSetLayouts[DescriptorScope::eMediaTexture] = builder.build(deviceResources->deletionQueue);
 	builder.add_entry(vk::ShaderStageFlagBits::eCompute, vk::DescriptorType::eStorageImage);
 	builder.add_entry(vk::ShaderStageFlagBits::eCompute, vk::DescriptorType::eStorageImage);
 	builder.add_entry(vk::ShaderStageFlagBits::eCompute, vk::DescriptorType::eStorageImage);
@@ -1845,7 +1943,7 @@ void VulkanRenderer::make_descriptor_sets()
 	builder.add_entry(vk::ShaderStageFlagBits::eCompute, vk::DescriptorType::eStorageImage);
 	builder.add_entry(vk::ShaderStageFlagBits::eCompute, vk::DescriptorType::eStorageImage);
 	builder.add_entry(vk::ShaderStageFlagBits::eCompute, vk::DescriptorType::eStorageImage);
-	descriptorSetLayouts[DescriptorScope::ePost] = builder.build(deviceDeletionQueue);
+	descriptorSetLayouts[DescriptorScope::ePost] = builder.build(deviceResources->deletionQueue);
 	descriptorSetLayouts[DescriptorScope::eUICache] = descriptorSetLayouts[DescriptorScope::eFrame];
 	descriptorSetLayouts[DescriptorScope::eForegroundBlur] = descriptorSetLayouts[DescriptorScope::eFrame];
 	descriptorSetLayouts[DescriptorScope::eUICachePost] = descriptorSetLayouts[DescriptorScope::ePost];
@@ -1857,60 +1955,61 @@ void VulkanRenderer::make_pipeline_layouts()
 
 	builder.add(descriptorSetLayouts[DescriptorScope::eFrame]);
 	builder.add_push_constants(vk::ShaderStageFlagBits::eCompute, sizeof(glm::uvec4));
-	pipelineLayouts[PipelineType::eClear] = builder.build(deviceDeletionQueue);
+	pipelineLayouts[PipelineType::eClear] = builder.build(deviceResources->deletionQueue);
 
 	builder.add(descriptorSetLayouts[DescriptorScope::eFrame]);
 	builder.add(descriptorSetLayouts[DescriptorScope::eDrawCall]);
 	builder.add_push_constants(vk::ShaderStageFlagBits::eCompute, sizeof(RasterPushConstants));
-	vk::PipelineLayout renderLayout = builder.build(deviceDeletionQueue);
+	vk::PipelineLayout renderLayout = builder.build(deviceResources->deletionQueue);
 	pipelineLayouts[PipelineType::eRasteriseSmall] = renderLayout;
 
 	builder.add(descriptorSetLayouts[DescriptorScope::eFrame]);
 	builder.add_push_constants(vk::ShaderStageFlagBits::eCompute, sizeof(Renderer2DPushConstants));
-	vk::PipelineLayout renderer2DPrimitiveLayout = builder.build(deviceDeletionQueue);
+	vk::PipelineLayout renderer2DPrimitiveLayout = builder.build(deviceResources->deletionQueue);
 	pipelineLayouts[PipelineType::eShape2D] = renderer2DPrimitiveLayout;
 	pipelineLayouts[PipelineType::eShadow2D] = renderer2DPrimitiveLayout;
 
 	builder.add(descriptorSetLayouts[DescriptorScope::eFrame]);
 	builder.add(descriptorSetLayouts[DescriptorScope::ePost]);
 	builder.add_push_constants(vk::ShaderStageFlagBits::eCompute, sizeof(Renderer2DPushConstants));
-	pipelineLayouts[PipelineType::eTextMSDF] = builder.build(deviceDeletionQueue);
+	pipelineLayouts[PipelineType::eTextMSDF] = builder.build(deviceResources->deletionQueue);
 	builder.add(descriptorSetLayouts[DescriptorScope::eFrame]);
 	builder.add(descriptorSetLayouts[DescriptorScope::ePost]);
 	builder.add(descriptorSetLayouts[DescriptorScope::eTextBatch]);
 	builder.add_push_constants(vk::ShaderStageFlagBits::eCompute, sizeof(glm::uvec4));
-	pipelineLayouts[PipelineType::eTextMSDFBatch] = builder.build(deviceDeletionQueue);
+	pipelineLayouts[PipelineType::eTextMSDFBatch] = builder.build(deviceResources->deletionQueue);
 
 	builder.add(descriptorSetLayouts[DescriptorScope::eFrame]);
 	builder.add(descriptorSetLayouts[DescriptorScope::eMediaTexture]);
 	builder.add(descriptorSetLayouts[DescriptorScope::ePost]);
 	builder.add_push_constants(vk::ShaderStageFlagBits::eCompute, sizeof(Renderer2DPushConstants));
-	pipelineLayouts[PipelineType::eMedia2D] = builder.build(deviceDeletionQueue);
+	pipelineLayouts[PipelineType::eMedia2D] = builder.build(deviceResources->deletionQueue);
 
 	builder.add(descriptorSetLayouts[DescriptorScope::eFrame]);
 	builder.add(descriptorSetLayouts[DescriptorScope::ePost]);
 	builder.add_push_constants(vk::ShaderStageFlagBits::eCompute, sizeof(Renderer2DPushConstants));
-	pipelineLayouts[PipelineType::eBlur2D] = builder.build(deviceDeletionQueue);
+	pipelineLayouts[PipelineType::eBlur2D] = builder.build(deviceResources->deletionQueue);
 
 	builder.add(descriptorSetLayouts[DescriptorScope::eFrame]);
 	builder.add(descriptorSetLayouts[DescriptorScope::ePost]);
 	builder.add_push_constants(vk::ShaderStageFlagBits::eCompute, sizeof(glm::uvec4));
-	vk::PipelineLayout compositeLayout = builder.build(deviceDeletionQueue);
+	vk::PipelineLayout compositeLayout = builder.build(deviceResources->deletionQueue);
 	pipelineLayouts[PipelineType::eCompositeHosted3D] = compositeLayout;
 	builder.add(descriptorSetLayouts[DescriptorScope::eFrame]);
 	builder.add(descriptorSetLayouts[DescriptorScope::ePost]);
 	builder.add_push_constants(vk::ShaderStageFlagBits::eCompute, sizeof(Renderer2DCompositeConstants));
-	pipelineLayouts[PipelineType::eComposite2D] = builder.build(deviceDeletionQueue);
+	pipelineLayouts[PipelineType::eComposite2D] = builder.build(deviceResources->deletionQueue);
 
 	builder.add(descriptorSetLayouts[DescriptorScope::eModel3DTexture]);
 	builder.add_push_constants(
 		vk::ShaderStageFlagBits::eVertex | vk::ShaderStageFlagBits::eFragment,
 		sizeof(Model3DPushConstants));
-	pipelineLayouts[PipelineType::eModel3D] = builder.build(deviceDeletionQueue);
+	pipelineLayouts[PipelineType::eModel3D] = builder.build(deviceResources->deletionQueue);
 }
 
 void VulkanRenderer::make_pipelines()
 {
+	auto& pipelineCache = deviceResources->pipelineCache;
 	vk::PipelineCache cache {};
 	try
 	{
@@ -1923,45 +2022,46 @@ void VulkanRenderer::make_pipelines()
 		logger->vulkan("Vulkan pipeline cache unavailable; compiling normally.");
 	}
 	pipelines[PipelineType::eClear] = make_compute_pipeline(
-		logicalDevice, "clear_screen", pipelineLayouts[PipelineType::eClear], deviceDeletionQueue, cache, shaderProfile
+		logicalDevice, "clear_screen", pipelineLayouts[PipelineType::eClear], deviceResources->deletionQueue, cache, shaderProfile
 	);
 	pipelines[PipelineType::eShape2D] = make_compute_pipeline(
-		logicalDevice, "shape_2d", pipelineLayouts[PipelineType::eShape2D], deviceDeletionQueue, cache, shaderProfile
+		logicalDevice, "shape_2d", pipelineLayouts[PipelineType::eShape2D], deviceResources->deletionQueue, cache, shaderProfile
 	);
 	pipelines[PipelineType::eShadow2D] = make_compute_pipeline(
-		logicalDevice, "shadow_2d", pipelineLayouts[PipelineType::eShadow2D], deviceDeletionQueue, cache, shaderProfile
+		logicalDevice, "shadow_2d", pipelineLayouts[PipelineType::eShadow2D], deviceResources->deletionQueue, cache, shaderProfile
 	);
 	pipelines[PipelineType::eBlur2D] = make_compute_pipeline(
-		logicalDevice, "blur_2d", pipelineLayouts[PipelineType::eBlur2D], deviceDeletionQueue, cache, shaderProfile
+		logicalDevice, "blur_2d", pipelineLayouts[PipelineType::eBlur2D], deviceResources->deletionQueue, cache, shaderProfile
 	);
 	pipelines[PipelineType::eTextMSDF] = make_compute_pipeline(
-		logicalDevice, "text_msdf", pipelineLayouts[PipelineType::eTextMSDF], deviceDeletionQueue, cache, shaderProfile
+		logicalDevice, "text_msdf", pipelineLayouts[PipelineType::eTextMSDF], deviceResources->deletionQueue, cache, shaderProfile
 	);
 
 
 	pipelines[PipelineType::eTextMSDFBatch] = make_compute_pipeline(
-		logicalDevice, "text_msdf_batch", pipelineLayouts[PipelineType::eTextMSDFBatch], deviceDeletionQueue, cache, shaderProfile
+		logicalDevice, "text_msdf_batch", pipelineLayouts[PipelineType::eTextMSDFBatch], deviceResources->deletionQueue, cache, shaderProfile
 	);
 	const uint32_t mediaVendorId = physicalDevice.getProperties().vendorID;
 	const std::string_view mediaShaderName =
 		vibrance::vulkan::media_pipeline_shader_name(mediaVendorId);
 	pipelines[PipelineType::eMedia2D] = make_compute_pipeline(
-		logicalDevice, mediaShaderName.data(), pipelineLayouts[PipelineType::eMedia2D], deviceDeletionQueue, cache, shaderProfile
+		logicalDevice, mediaShaderName.data(), pipelineLayouts[PipelineType::eMedia2D], deviceResources->deletionQueue, cache, shaderProfile
 	);
 	if (!pipelines[PipelineType::eMedia2D] && mediaShaderName != "media_2d")
 	{
 		pipelines[PipelineType::eMedia2D] = make_compute_pipeline(
 			logicalDevice, vibrance::vulkan::media_pipeline_shader_name(mediaVendorId, false).data(),
-			pipelineLayouts[PipelineType::eMedia2D], deviceDeletionQueue, cache, shaderProfile);
+			pipelineLayouts[PipelineType::eMedia2D], deviceResources->deletionQueue, cache, shaderProfile);
 	}
 	pipelines[PipelineType::eComposite2D] = make_compute_pipeline(
-		logicalDevice, "composite_2d", pipelineLayouts[PipelineType::eComposite2D], deviceDeletionQueue, cache, shaderProfile
+		logicalDevice, "composite_2d", pipelineLayouts[PipelineType::eComposite2D], deviceResources->deletionQueue, cache, shaderProfile
 	);
 	if (pipelineCache) pipelineCache->persist();
 }
 
 bool VulkanRenderer::ensure_model_pipelines()
 {
+	auto& pipelineCache = deviceResources->pipelineCache;
 	if (!modelPipelineCreationAttempted)
 	{
 		modelPipelineCreationAttempted = true;
@@ -2028,7 +2128,7 @@ bool VulkanRenderer::rebuild_composition_presenter(bool retainTarget)
 #if defined(_WIN32)
 	if (requestedPresentationBackend != PresentationBackend::eWindowsCompositionD3D11 ||
 		!nativeWindowHandle || !logicalDevice || !physicalDevice ||
-		!swapchain.chain || swapchain.images.empty())
+		!surface || !outputExtent.width || !outputExtent.height)
 	{
 		return false;
 	}
@@ -2043,6 +2143,9 @@ bool VulkanRenderer::rebuild_composition_presenter(bool retainTarget)
 				"Windows Composition host-upload staging could not be rebuilt.");
 			compositionPresenter.shutdown(logicalDevice);
 			activePresentationBackend = PresentationBackend::eNative;
+#if defined(_WIN32)
+			restore_native_window_redirection(nativeWindowHandle, transparentFramebuffer);
+#endif
 			return false;
 		}
 		if (compositionPresenter.gpu_interop())
@@ -2349,6 +2452,7 @@ bool VulkanRenderer::poll_pending_presentation()
 
 void VulkanRenderer::draw()
 {
+	const auto deviceLock = lock_device_queue();
     poll_retired_media_uploads();
 	RendererDrawActivity activity;
 	if (renderDiagnosticsEnabled)
@@ -2835,6 +2939,16 @@ void VulkanRenderer::draw()
 		return;
 	}
 	collect_gpu_render_timings(frame);
+	try
+	{
+		frame.prepare_effect_resources();
+	}
+	catch (const std::exception& error)
+	{
+		logger->error(std::string("Could not allocate Vulkan effect targets: ") + error.what());
+		rendererReady = false;
+		return;
+	}
 
 	const bool clearNativeSurface =
 		compositionAvailable && !nativeTransparencyPrimed;
@@ -3169,6 +3283,7 @@ bool VulkanRenderer::set_external_backdrop_rgba(
 	const unsigned char* rgba,
 	std::size_t byteCount)
 {
+	const auto deviceLock = lock_device_queue();
 	if (!rendererReady || !logicalDevice || !allocator || !mainCommandBuffer || !graphicsQueue)
 	{
 		return false;
@@ -3302,6 +3417,7 @@ void VulkanRenderer::resize(uint32_t width, uint32_t height)
 
 Model3DHandle VulkanRenderer::load_model_3d(const std::filesystem::path& path)
 {
+	const auto deviceLock = lock_device_queue();
 	Model3DHandle handle = {};
 	if (!logicalDevice || !allocator || !mainCommandBuffer || !graphicsQueue)
 	{
@@ -3341,6 +3457,16 @@ Model3DHandle VulkanRenderer::load_model_3d(const std::filesystem::path& path)
 	for (Frame& frame : frames)
 		if (!frame.prepare_hosted_3d()) return handle;
 
+	auto& materialPool = descriptorPools[DescriptorScope::eModel3DTexture];
+	if (!materialPool)
+	{
+		std::array<vk::DescriptorType, 5> materialDescriptors;
+		materialDescriptors.fill(vk::DescriptorType::eCombinedImageSampler);
+		materialPool = make_descriptor_pool(logicalDevice, kMaxModel3DMaterialSets,
+			materialDescriptors.size(), materialDescriptors.data(), deviceDeletionQueue);
+		if (!materialPool) return handle;
+	}
+
 	Model3DAsset asset = load_gltf_mesh(
 		absolutePath,
 		allocator,
@@ -3349,7 +3475,7 @@ Model3DHandle VulkanRenderer::load_model_3d(const std::filesystem::path& path)
 		mainCommandBuffer,
 		graphicsQueue,
 		logicalDevice,
-		descriptorPools[DescriptorScope::eModel3DTexture],
+		materialPool,
 		descriptorSetLayouts[DescriptorScope::eModel3DTexture]);
 	if (!asset.valid())
 	{
@@ -3372,6 +3498,7 @@ Model3DHandle VulkanRenderer::load_model_3d(const std::filesystem::path& path)
 
 Media2DHandle VulkanRenderer::load_media_2d(const std::filesystem::path& path, const Media2DLoadOptions& options)
 {
+	const auto deviceLock = lock_device_queue();
 	Media2DHandle handle = {};
 	if (!logicalDevice || !allocator || !mainCommandBuffer || !graphicsQueue)
 	{
@@ -3425,6 +3552,7 @@ Media2DHandle VulkanRenderer::load_media_2d(const std::filesystem::path& path, c
 Media2DUploadResult VulkanRenderer::upload_media_2d(
     const PreparedMedia2D& prepared, uint32_t maxFrameUploads)
 {
+	const auto deviceLock = lock_device_queue();
     poll_retired_media_uploads();
     if (!prepared.valid() || !logicalDevice || !allocator || !graphicsQueue)
         return { {}, true };
@@ -3609,6 +3737,7 @@ const AudioEngine& VulkanRenderer::audio() const
 bool VulkanRenderer::replace_font_atlas(const std::filesystem::path& path,
 	const Renderer2DFontAtlasLoadOptions& options)
 {
+	const auto deviceLock = lock_device_queue();
 	auto resources = std::make_unique<FontImage>();
 	resources->allocator = allocator;
 	resources->device = logicalDevice;
@@ -3923,6 +4052,7 @@ const Renderer2DFontAtlas& VulkanRenderer::renderer2d_font_atlas() const
 
 VulkanRenderer::~VulkanRenderer()
 {
+	auto deviceLock = lock_device_queue();
 	if (logicalDevice && graphicsQueue)
 	{
 		vk::Result result = graphicsQueue.waitIdle();
@@ -3933,7 +4063,6 @@ VulkanRenderer::~VulkanRenderer()
 	}
 
 
-	pipelineCache.reset();
 	compositionPresenter.shutdown(logicalDevice);
 	destroy_composition_readback();
 #ifdef VIBRANCE_HAS_X11_WINDOW_SHAPE
@@ -3953,8 +4082,6 @@ VulkanRenderer::~VulkanRenderer()
 	for (auto &f : frames) f.free_resources();
 	fontImage.reset();
 
-	if (allocator) vmaDestroyAllocator(allocator);
-
 	if (logicalDevice) swapchain.destroy(logicalDevice);
 
     while (deviceDeletionQueue.size() > 0) 
@@ -3963,6 +4090,8 @@ VulkanRenderer::~VulkanRenderer()
 		deviceDeletionQueue.pop_back();
 	}
 
+	if (deviceLock.owns_lock()) deviceLock.unlock();
+	deviceResources.reset();
     while (instanceDeletionQueue.size() > 0)
     {
         instanceDeletionQueue.back()(instance);
@@ -3971,3 +4100,7 @@ VulkanRenderer::~VulkanRenderer()
 }
 
 std::string Engine::graphics_api_version() const { return impl->graphics_api_version(); }
+
+#if defined(_WIN32)
+std::string_view Engine::renderer_failure_reason() const { return impl->failure_reason(); }
+#endif

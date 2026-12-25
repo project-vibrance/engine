@@ -18,10 +18,18 @@ constexpr double scheduleTolerance = .00075;
 constexpr float padding = 18.0f;
 constexpr float drag = 3.5f;
 constexpr std::size_t maximumFlakes = 40;
+constexpr double particleStepSeconds = 1.0 / 120.0;
+constexpr unsigned normalSubsteps = 8u;
+constexpr unsigned maximumSpeed = 3u;
 }
 
 UiSnowfall::UiSnowfall()
-    : particles(ParticleSystemOptions2D { .capacity = maximumFlakes, .seed = std::random_device{}() })
+    : particles(ParticleSystemOptions2D {
+        .capacity = maximumFlakes,
+        .stepSeconds = particleStepSeconds,
+        .maximumSubsteps = normalSubsteps * maximumSpeed,
+        .seed = std::random_device{}()
+    })
 {}
 
 void UiSnowfall::build(UiBuilder& ui, entt::entity panel, int zLayer, bool dark)
@@ -78,6 +86,11 @@ void UiSnowfall::clear(Renderer2DScene& scene)
 
 void UiSnowfall::tick(Engine& engine, GLFWwindow* window, double now)
 {
+    tick(engine, window, now, 0.0f);
+}
+
+void UiSnowfall::tick(Engine& engine, GLFWwindow* window, double now, float subBassLevel)
+{
     if (!ready(now)) return;
     const bool visible = window && glfwGetWindowAttrib(window, GLFW_VISIBLE) &&
         !glfwGetWindowAttrib(window, GLFW_ICONIFIED);
@@ -90,7 +103,7 @@ void UiSnowfall::tick(Engine& engine, GLFWwindow* window, double now)
     if (!hovered && !glfw_window_focused(window) && now - lastUpdate < backgroundInterval) return;
     const auto pointer = glfw_ui_pointer_sample(window, &engine, hovered);
     update(engine.renderer2d_scene(), now, pointer.renderWidth > 0 && pointer.renderHeight > 0,
-        pointer.hasPoint ? std::optional(pointer.point) : std::nullopt);
+        pointer.hasPoint ? std::optional(pointer.point) : std::nullopt, subBassLevel);
 }
 
 bool UiSnowfall::ready(double now) const
@@ -99,6 +112,12 @@ bool UiSnowfall::ready(double now) const
 }
 
 void UiSnowfall::update(Renderer2DScene& scene, double now, bool active, std::optional<glm::vec2> cursor)
+{
+    update(scene, now, active, cursor, 0.0f);
+}
+
+void UiSnowfall::update(Renderer2DScene& scene, double now, bool active,
+    std::optional<glm::vec2> cursor, float subBassLevel)
 {
     const double seconds = std::clamp(now - lastUpdate, 0.0, backgroundInterval);
     lastUpdate = now;
@@ -133,7 +152,9 @@ void UiSnowfall::update(Renderer2DScene& scene, double now, bool active, std::op
         .vector = { std::sin(static_cast<float>(now) * .8f) * 7.0f * drag, 0.0f },
         .depthResponse = { .25f, 1.0f }
     };
-    particles.advance(seconds, std::span(&breeze, 1));
+    const float bass = std::isfinite(subBassLevel) ? std::clamp(subBassLevel, 0.0f, 1.0f) : 0.0f;
+    const double simulationSeconds = std::min(seconds, particleStepSeconds * normalSubsteps);
+    particles.advance(simulationSeconds * (1.0 + (maximumSpeed - 1u) * bass), std::span(&breeze, 1));
     vibrance::sync_particle_layer_2d(scene, layer, particles, parallax);
 }
 

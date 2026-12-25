@@ -283,6 +283,26 @@ if(NOT APPLE)
                 "${CMAKE_CURRENT_BINARY_DIR}/pipeline-initialisation-directx12" --directx12)
         set_tests_properties(vibrance_directx12_pipeline_initialisation_tests
             PROPERTIES ENVIRONMENT "VIBRANCE_D3D12_DEBUG=1")
+        add_test(NAME vibrance_directx12_composition_startup_tests
+            COMMAND vibrance_vulkan_pipeline_initialisation_tests
+                "${CMAKE_CURRENT_BINARY_DIR}/pipeline-initialisation-directx12-composition" --directx12-composition)
+        set_tests_properties(vibrance_directx12_composition_startup_tests
+            PROPERTIES ENVIRONMENT "VIBRANCE_FORCE_COMPOSITION_HOST_UPLOAD=1;VIBRANCE_D3D12_DEBUG=1" TIMEOUT 90)
+        add_test(NAME vibrance_vulkan_composition_sharing_tests
+            COMMAND vibrance_vulkan_pipeline_initialisation_tests
+                "${CMAKE_CURRENT_BINARY_DIR}/pipeline-initialisation-vulkan-shared" --vulkan-composition-sharing)
+        set_tests_properties(vibrance_vulkan_composition_sharing_tests
+            PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 90 FAIL_REGULAR_EXPRESSION "Validation Error;VUID-")
+        add_test(NAME vibrance_windows_vulkan_fallback_tests
+            COMMAND vibrance_vulkan_pipeline_initialisation_tests
+                "${CMAKE_CURRENT_BINARY_DIR}/pipeline-initialisation-vulkan-fallback" --vulkan-fallback)
+        set_tests_properties(vibrance_windows_vulkan_fallback_tests
+            PROPERTIES ENVIRONMENT "VIBRANCE_RENDER_BACKEND=vulkan" TIMEOUT 90)
+        add_test(NAME vibrance_windows_directx12_fallback_tests
+            COMMAND vibrance_vulkan_pipeline_initialisation_tests
+                "${CMAKE_CURRENT_BINARY_DIR}/pipeline-initialisation-directx12-fallback" --directx12-fallback)
+        set_tests_properties(vibrance_windows_directx12_fallback_tests
+            PROPERTIES ENVIRONMENT "VIBRANCE_RENDER_BACKEND=directx12" TIMEOUT 90)
         add_test(NAME vibrance_vulkan_pipeline_initialisation_vulkan12_tests
             COMMAND vibrance_vulkan_pipeline_initialisation_tests
                 "${CMAKE_CURRENT_BINARY_DIR}/pipeline-initialisation-vulkan12")

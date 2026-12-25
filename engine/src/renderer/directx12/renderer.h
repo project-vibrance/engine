@@ -49,6 +49,7 @@ public:
     bool ready() const override { return initialised; }
     std::string vulkan_api_version() const override { return {}; }
     std::string graphics_api_version() const override { return "12"; }
+    std::string_view failure_reason() const override { return failureReason; }
     void refresh_localised_texts() override;
     Localisation& localisation() override { return localiser; }
     const Localisation& localisation() const override { return localiser; }
@@ -115,6 +116,7 @@ private:
     Renderer2DFontAtlas font;
     Renderer2DRecordingState recording;
     Device gpu;
+    std::string failureReason;
     CompositionPresenter composition;
     std::vector<SystemBackdropRegion> appliedRegions, frameRegions;
     ComPtr<IDXGISwapChain3> swapchain;

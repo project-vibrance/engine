@@ -4,6 +4,7 @@
 #include <vibranceUI/core/path_utf8.h>
 #include <vibranceUI/glfw/panel_window.h>
 #include "cursor_macos.h"
+#include "window_engine.h"
 #if defined(__unix__) && !defined(__APPLE__)
 #include "../platform/unix/window_metadata.h"
 #endif
@@ -2510,7 +2511,7 @@ Engine* GlfwPanelWindowHost::build_engine_for_window()
     }
     if (!configureVulkan && engineCreateInfo.renderBackend == RenderBackend::eVulkan && !engineCreateInfo.instanceExtensions)
         engineCreateInfo.instanceExtensions = glfw_required_instance_extensions(engineCreateInfo.instanceExtensionCount);
-    return new Engine(engineCreateInfo);
+    return vibrance::glfw::create_window_engine(engineCreateInfo).release();
 }
 
 GlfwPanelWindowTemplateOptions GlfwPanelWindowHost::make_template_options()

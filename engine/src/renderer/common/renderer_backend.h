@@ -53,6 +53,7 @@ public:
     virtual Renderer2DFontAtlas& renderer2d_font_atlas() = 0;
     virtual const Renderer2DFontAtlas& renderer2d_font_atlas() const = 0;
     virtual std::string graphics_api_version() const { return vulkan_api_version(); }
+    virtual std::string_view failure_reason() const { return {}; }
 };
 
 #if defined(_WIN32)

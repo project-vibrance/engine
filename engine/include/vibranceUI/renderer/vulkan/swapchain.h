@@ -27,6 +27,8 @@ class Swapchain
 
 
     void destroy(vk::Device logicalDevice);
+    bool configure_surface(vk::PhysicalDevice physicalDevice, vk::SurfaceKHR surface,
+        uint32_t width, uint32_t height, bool transparent);
 
     void build(
         vk::Device logicalDevice,
@@ -75,6 +77,7 @@ class Swapchain
     std::deque<std::function<void(vk::Device)>> deletionQueue;
 
     SurfaceDetails query_surface_support(vk::PhysicalDevice physicalDevice, vk::SurfaceKHR surface);
+    void configure_surface(const SurfaceDetails& support, uint32_t width, uint32_t height, bool transparent);
 
     vk::Extent2D choose_extent(uint32_t width, uint32_t height, vk::SurfaceCapabilitiesKHR capabilities);
 

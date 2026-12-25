@@ -40,23 +40,19 @@ namespace
 	void create_frame_storage_images(Frame& frame)
 	{
 
-		frame.depthBuffer = new StorageImage(frame.allocator, vk::Format::eR32Uint, frame.renderExtent,
+		frame.depthBuffer = new StorageImage(frame.allocator, vk::Format::eR32Uint, vk::Extent2D { 1u, 1u },
 			frame.commandBuffer, frame.queue, frame.logicalDevice, frame.vmaDeletionQueue, frame.deviceDeletionQueue);
 		frame.colorBuffer = new StorageImage(frame.allocator, vk::Format::eR8G8B8A8Unorm, frame.renderExtent,
 			frame.commandBuffer, frame.queue, frame.logicalDevice, frame.vmaDeletionQueue, frame.deviceDeletionQueue,
 			vk::ImageUsageFlagBits::eColorAttachment);
 		frame.tempSurface = new StorageImage(frame.allocator, vk::Format::eR8G8B8A8Unorm, frame.renderExtent,
 			frame.commandBuffer, frame.queue, frame.logicalDevice, frame.vmaDeletionQueue, frame.deviceDeletionQueue);
-		frame.compositionSurface = new StorageImage(frame.allocator, vk::Format::eR8G8B8A8Unorm, frame.renderExtent,
-			frame.commandBuffer, frame.queue, frame.logicalDevice, frame.vmaDeletionQueue, frame.deviceDeletionQueue);
 		frame.uiBlurSurface = new StorageImage(frame.allocator, vk::Format::eR8G8B8A8Unorm, frame.renderExtent,
 			frame.commandBuffer, frame.queue, frame.logicalDevice, frame.vmaDeletionQueue, frame.deviceDeletionQueue);
-		frame.foregroundBlurSurface = new StorageImage(frame.allocator, vk::Format::eR8G8B8A8Unorm, frame.renderExtent,
-			frame.commandBuffer, frame.queue, frame.logicalDevice, frame.vmaDeletionQueue, frame.deviceDeletionQueue);
 
 
 
-		frame.mediaBlurSurface = new StorageImage(frame.allocator, vk::Format::eR16G16B16A16Sfloat, frame.renderExtent,
+		frame.mediaBlurSurface = new StorageImage(frame.allocator, vk::Format::eR16G16B16A16Sfloat, vk::Extent2D { 1u, 1u },
 			frame.commandBuffer, frame.queue, frame.logicalDevice, frame.vmaDeletionQueue, frame.deviceDeletionQueue);
 		frame.uiStaticSurface = new StorageImage(frame.allocator, vk::Format::eR8G8B8A8Unorm, frame.renderExtent,
 			frame.commandBuffer, frame.queue, frame.logicalDevice, frame.vmaDeletionQueue, frame.deviceDeletionQueue,
@@ -146,7 +142,8 @@ namespace
 		add_image_write(DescriptorScope::eFrame, 0, frame.depthBuffer);
 		add_image_write(DescriptorScope::eFrame, 1, frame.colorBuffer);
 		add_image_write(DescriptorScope::eForegroundBlur, 0, frame.depthBuffer);
-		add_image_write(DescriptorScope::eForegroundBlur, 1, frame.foregroundBlurSurface);
+		add_image_write(DescriptorScope::eForegroundBlur, 1,
+			frame.foregroundBlurSurface ? frame.foregroundBlurSurface : frame.uiBlurSurface);
 		add_image_write(DescriptorScope::eModelFrame, 0, modelDepth);
 		add_image_write(DescriptorScope::eModelFrame, 1, modelColour);
 		add_image_write(DescriptorScope::ePost, 0, frame.tempSurface);
@@ -156,7 +153,7 @@ namespace
 		add_image_write(DescriptorScope::ePost, 4, frame.uiStaticSurface);
 		add_image_write(DescriptorScope::ePost, 5, frame.uiStaticBlurSurface);
 		add_image_write(DescriptorScope::ePost, 6, backdrop);
-		add_image_write(DescriptorScope::ePost, 7, frame.compositionSurface);
+		add_image_write(DescriptorScope::ePost, 7, frame.tempSurface);
 		add_image_write(DescriptorScope::ePost, 8, frame.mediaBlurSurface);
 
 		add_image_write(DescriptorScope::eUICache, 0, frame.depthBuffer);
@@ -169,7 +166,7 @@ namespace
 		add_image_write(DescriptorScope::eUICachePost, 4, frame.uiStaticSurface);
 		add_image_write(DescriptorScope::eUICachePost, 5, frame.uiStaticBlurSurface);
 		add_image_write(DescriptorScope::eUICachePost, 6, backdrop);
-		add_image_write(DescriptorScope::eUICachePost, 7, frame.compositionSurface);
+		add_image_write(DescriptorScope::eUICachePost, 7, frame.tempSurface);
 		add_image_write(DescriptorScope::eUICachePost, 8, frame.mediaBlurSurface);
 
 		frame.logicalDevice.updateDescriptorSets(updateCount, updates.data(), 0, nullptr);
@@ -220,6 +217,35 @@ Frame::Frame(
 		free_resources();
 		throw;
 	}
+}
+
+void Frame::prepare_effect_resources()
+{
+	bool descriptorsChanged = false;
+	if (!same_extent(mediaBlurSurface->extent, renderExtent) &&
+		!scene2D.registry().view<const Media2DComponent>().empty())
+	{
+		auto* expanded = new StorageImage(allocator, vk::Format::eR16G16B16A16Sfloat, renderExtent,
+			commandBuffer, queue, logicalDevice, vmaDeletionQueue, deviceDeletionQueue);
+		delete mediaBlurSurface;
+		mediaBlurSurface = expanded;
+		descriptorsChanged = true;
+	}
+	if (!foregroundBlurSurface)
+	{
+		const auto& registry = scene2D.registry();
+		const auto groups = registry.view<const ForegroundBlurGroup2DComponent>();
+		for (const auto entity : groups)
+		{
+			if (groups.get<const ForegroundBlurGroup2DComponent>(entity).radius <= 0.01f &&
+				!registry.all_of<ForegroundViewportFade2DComponent>(entity)) continue;
+			foregroundBlurSurface = new StorageImage(allocator, vk::Format::eR8G8B8A8Unorm, renderExtent,
+				commandBuffer, queue, logicalDevice, vmaDeletionQueue, deviceDeletionQueue);
+			descriptorsChanged = true;
+			break;
+		}
+	}
+	if (descriptorsChanged) update_frame_descriptor_sets(*this);
 }
 
 void Frame::prepare_text_batch_resources()
@@ -311,6 +337,7 @@ void Frame::record_command_buffer(
 	}
 
 	vk::CommandBufferBeginInfo beginInfo = {};
+	beginInfo.flags = vk::CommandBufferUsageFlagBits::eOneTimeSubmit;
 	result = commandBuffer.begin(beginInfo);
 	if (result != vk::Result::eSuccess)
 	{
@@ -390,23 +417,19 @@ void Frame::record_command_buffer(
 
 
 	prepare_cache_target(colorBuffer);
-	prepare_cache_target(foregroundBlurSurface);
+	if (foregroundBlurSurface) prepare_cache_target(foregroundBlurSurface);
 	if (renderHosted3D)
 	{
 		clear_render_target(modelDepthBuffer, farDepth);
 		clear_render_target(modelColorBuffer, transparent);
 	}
 	const bool writeNativeContent = presentNativeSurface && !clearNativeSurface;
-	if (writeNativeContent)
-	{
-		transition_render_target(tempSurface, vk::AccessFlagBits::eShaderRead | vk::AccessFlagBits::eShaderWrite);
-	}
 	const bool writeCompositionSurface =
 		static_cast<bool>(compositionImage) ||
 		static_cast<bool>(compositionReadbackBuffer);
-	if (writeCompositionSurface)
+	if (writeNativeContent || writeCompositionSurface)
 	{
-		transition_render_target(compositionSurface, vk::AccessFlagBits::eShaderWrite);
+		transition_render_target(tempSurface, vk::AccessFlagBits::eShaderRead | vk::AccessFlagBits::eShaderWrite);
 	}
 	transition_render_target(uiBlurSurface, vk::AccessFlagBits::eMemoryWrite);
 	transition_render_target(mediaBlurSurface, vk::AccessFlagBits::eMemoryWrite);
@@ -416,7 +439,8 @@ void Frame::record_command_buffer(
 
 	barrier_render_target(uiBlurSurface, vk::AccessFlagBits::eShaderRead | vk::AccessFlagBits::eShaderWrite);
 	barrier_render_target(mediaBlurSurface, vk::AccessFlagBits::eShaderRead | vk::AccessFlagBits::eShaderWrite);
-	barrier_render_target(foregroundBlurSurface, vk::AccessFlagBits::eShaderRead | vk::AccessFlagBits::eShaderWrite);
+	if (foregroundBlurSurface)
+		barrier_render_target(foregroundBlurSurface, vk::AccessFlagBits::eShaderRead | vk::AccessFlagBits::eShaderWrite);
 
 	renderer2D.record(
 		commandBuffer,
@@ -551,7 +575,7 @@ void Frame::record_command_buffer(
 	barrier_render_target(uiBlurSurface, vk::AccessFlagBits::eShaderRead);
 	barrier_render_target(uiStaticSurface, vk::AccessFlagBits::eShaderRead);
 	barrier_render_target(uiStaticBlurSurface, vk::AccessFlagBits::eShaderRead);
-	if (writeNativeContent)
+	if (writeNativeContent || writeCompositionSurface)
 	{
 		barrier_render_target(tempSurface, vk::AccessFlagBits::eShaderWrite);
 	}
@@ -629,7 +653,7 @@ void Frame::record_command_buffer(
     if (compositionReadbackBuffer &&
         compositionReadbackRect.z > 0u && compositionReadbackRect.w > 0u)
 	{
-		transition_image_layout(commandBuffer, compositionSurface->image,
+		transition_image_layout(commandBuffer, tempSurface->image,
 			vk::ImageLayout::eGeneral, vk::ImageLayout::eTransferSrcOptimal,
 			vk::AccessFlagBits::eShaderWrite, vk::AccessFlagBits::eTransferRead,
 			vk::PipelineStageFlagBits::eComputeShader,
@@ -650,7 +674,7 @@ void Frame::record_command_buffer(
         copyRegion.imageExtent = vk::Extent3D{
             readback.width, readback.height, 1u };
 		commandBuffer.copyImageToBuffer(
-			compositionSurface->image,
+			tempSurface->image,
 			vk::ImageLayout::eTransferSrcOptimal,
 			compositionReadbackBuffer,
 			copyRegion);
@@ -673,7 +697,7 @@ void Frame::record_command_buffer(
 	}
 	else if (compositionImage)
 	{
-		transition_image_layout(commandBuffer, compositionSurface->image,
+		transition_image_layout(commandBuffer, tempSurface->image,
 			vk::ImageLayout::eGeneral, vk::ImageLayout::eTransferSrcOptimal,
 			vk::AccessFlagBits::eShaderWrite, vk::AccessFlagBits::eTransferRead,
 			vk::PipelineStageFlagBits::eComputeShader, vk::PipelineStageFlagBits::eTransfer
@@ -741,9 +765,9 @@ void Frame::record_command_buffer(
 
 			copy_image_region_to_image(
 				commandBuffer,
-				compositionSurface->image,
+				tempSurface->image,
 				compositionImage,
-				compositionSurface->extent,
+				tempSurface->extent,
 				compositionExtent,
 				vk::Rect2D {
 					vk::Offset2D {
@@ -973,7 +997,6 @@ void Frame::free_resources()
 	delete_storage_image(modelDepthBuffer);
 	delete_storage_image(modelColorBuffer);
 	delete_storage_image(tempSurface);
-	delete_storage_image(compositionSurface);
 	delete_storage_image(uiBlurSurface);
 	delete_storage_image(mediaBlurSurface);
 	delete_storage_image(foregroundBlurSurface);

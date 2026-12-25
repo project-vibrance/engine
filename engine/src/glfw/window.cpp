@@ -7,6 +7,7 @@
 #include <vibranceUI/ui/controls.h>
 #include <vibranceUI/ui/liquid_controls.h>
 #include "cursor_macos.h"
+#include "window_engine.h"
 #include "window_monitor.h"
 #if defined(__unix__) && !defined(__APPLE__)
 #include "../platform/unix/window_metadata.h"
@@ -26,6 +27,8 @@
 #include <shobjidl.h>
 #include "../platform/win32/glfw_event_wait.h"
 #include "../platform/win32/monitor_names.h"
+#include "../platform/win32/renderer_recovery.h"
+#include <vibranceUI/core/windows_renderer_startup.h>
 #ifndef WS_EX_NOREDIRECTIONBITMAP
 #define WS_EX_NOREDIRECTIONBITMAP 0x00200000L
 #endif
@@ -474,6 +477,71 @@ const GlfwWindowHostOptions& GlfwWindowHost::options() const
     return hostOptions;
 }
 
+std::unique_ptr<Engine> vibrance::glfw::create_window_engine(const EngineCreateInfo& requestedInfo)
+{
+#if defined(_WIN32)
+    auto info = requestedInfo;
+    const auto configureVulkan = [](EngineCreateInfo& candidate) {
+        candidate.renderBackend = RenderBackend::eVulkan;
+        candidate.instanceExtensions = glfw_required_instance_extensions(candidate.instanceExtensionCount);
+    };
+    const bool recovered = vibrance::win32::using_vulkan_after_directx_failure();
+    const bool restartRecovery = vibrance::win32::directx_startup_recovery_requested();
+    if ((recovered || restartRecovery) && info.renderBackend == RenderBackend::eDirectX12) configureVulkan(info);
+    auto* logger = Logger::fetch_logger();
+    const auto backendName = std::string(render_backend_name(info.renderBackend));
+    logger->info("Starting " + backendName + " renderer for " + info.applicationName + ".");
+    if (info.renderBackend == RenderBackend::eVulkan && restartRecovery)
+    {
+        auto engine = std::make_unique<Engine>(info);
+        if (engine->ready())
+            vibrance::win32::record_directx_recovery(static_cast<HWND>(info.nativeWindowHandle), info.applicationName, {});
+        return engine;
+    }
+    if (!recovered &&
+        (info.renderBackend == RenderBackend::eDirectX12 || info.renderBackend == configured_render_backend()))
+    {
+        std::string failure;
+        try
+        {
+            std::optional<vibrance::win32::DirectXStartupSignal> startup;
+            if (info.renderBackend == RenderBackend::eDirectX12) startup.emplace();
+            auto engine = std::make_unique<Engine>(info);
+            if (engine->ready()) return engine;
+            failure = engine->renderer_failure_reason();
+        }
+        catch (const std::exception& error)
+        {
+            failure = error.what();
+            logger->error(backendName + " renderer initialisation failed: " + failure);
+        }
+
+        auto fallback = info;
+        if (info.renderBackend == RenderBackend::eDirectX12)
+        {
+            configureVulkan(fallback);
+        }
+        else
+        {
+            fallback.renderBackend = RenderBackend::eDirectX12;
+            fallback.instanceExtensions = nullptr;
+            fallback.instanceExtensionCount = 0u;
+        }
+        logger->warning("Retrying " + std::string(info.applicationName) + " with " +
+            std::string(render_backend_name(fallback.renderBackend)) + ".");
+        std::optional<vibrance::win32::DirectXStartupSignal> startup;
+        if (fallback.renderBackend == RenderBackend::eDirectX12) startup.emplace();
+        auto engine = std::make_unique<Engine>(fallback);
+        if (engine->ready() && fallback.renderBackend == RenderBackend::eVulkan)
+            vibrance::win32::record_directx_recovery(static_cast<HWND>(info.nativeWindowHandle), info.applicationName, failure);
+        return engine;
+    }
+    return std::make_unique<Engine>(info);
+#else
+    return std::make_unique<Engine>(requestedInfo);
+#endif
+}
+
 bool GlfwWindowHost::open()
 {
     close();
@@ -578,7 +646,7 @@ bool GlfwWindowHost::open()
 
     try
     {
-        hostedEngine = std::make_unique<Engine>(engineInfo);
+        hostedEngine = vibrance::glfw::create_window_engine(engineInfo);
     }
     catch (const std::exception& error)
     {
@@ -1069,6 +1137,9 @@ bool glfw_window_should_close(GLFWwindow* window)
 void poll_glfw_events()
 {
     glfwPollEvents();
+#if defined(_WIN32)
+    vibrance::win32::show_renderer_recovery_dialogue();
+#endif
 }
 
 uint32_t glfw_monitor_refresh_rate(GLFWmonitor* monitor)
@@ -1087,14 +1158,14 @@ void wait_glfw_events(double timeoutSeconds)
 
         static thread_local vibrance::win32::GlfwEventWaitTimer timer;
         vibrance::win32::wait_for_glfw_events(timer, timeoutSeconds);
-        glfwPollEvents();
+        poll_glfw_events();
 #else
         glfwWaitEventsTimeout(timeoutSeconds);
 #endif
     }
     else
     {
-        glfwPollEvents();
+        poll_glfw_events();
     }
 }
 

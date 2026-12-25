@@ -97,6 +97,7 @@ if(WIN32)
         src/platform/win32/image_services.cpp
         src/platform/win32/native_files.cpp
         src/platform/win32/native_tray.cpp
+        src/platform/win32/renderer_recovery.cpp
         src/platform/win32/composition_presenter.cpp
         src/renderer/directx12/device.cpp
         src/renderer/directx12/pipelines.cpp

@@ -83,6 +83,7 @@ class Frame
 
 
     bool prepare_hosted_3d();
+    void prepare_effect_resources();
     void prepare_external_backdrop();
     void set_font_atlas_image(StorageImage* image);
 
@@ -124,7 +125,6 @@ class Frame
 
 
 
-    StorageImage* compositionSurface = nullptr;
     StorageImage* uiBlurSurface = nullptr, *mediaBlurSurface = nullptr;
     StorageImage* foregroundBlurSurface = nullptr;
     StorageImage* uiStaticSurface = nullptr, *uiStaticBlurSurface = nullptr;

@@ -3,6 +3,7 @@
 
 #include <vibranceUI/glfw/panel_window.h>
 #include <vibranceUI/core/logger.h>
+#include "../src/platform/win32/renderer_policy.h"
 
 #include <array>
 #include <cstdlib>
@@ -14,6 +15,17 @@
 
 namespace
 {
+using vibrance::win32::select_render_backend;
+using vibrance::win32::supports_shared_directx_composition;
+
+static_assert(!supports_shared_directx_composition(19045u));
+static_assert(!supports_shared_directx_composition(22621u));
+static_assert(!supports_shared_directx_composition(22631u));
+static_assert(supports_shared_directx_composition(26100u));
+static_assert(select_render_backend({}, {}) == RenderBackend::eDirectX12);
+static_assert(select_render_backend(RenderBackend::eVulkan, {}) == RenderBackend::eVulkan);
+static_assert(select_render_backend(RenderBackend::eVulkan, RenderBackend::eDirectX12) == RenderBackend::eDirectX12);
+
 void expect(bool condition, const char* message)
 {
     if (!condition) throw std::runtime_error(message);
@@ -37,7 +49,12 @@ std::size_t occurrences(const std::string& text, const std::string& needle)
 int main(int argc, char** argv)
 {
     if (argc < 2 || argc > 3) return 2;
-    const bool directx12 = argc == 3 && std::string_view(argv[2]) == "--directx12";
+    const std::string_view mode = argc == 3 ? argv[2] : "";
+    const bool sharedWindows = mode == "--vulkan-composition-sharing";
+    const bool composition = mode == "--directx12-composition" || sharedWindows;
+    const bool directx12 = mode == "--directx12" || mode == "--directx12-composition";
+    const bool vulkanFallback = mode == "--vulkan-fallback";
+    const bool directxFallback = mode == "--directx12-fallback" || mode == "--directx12-fallback-dialogue";
     const auto directory = std::filesystem::absolute(argv[1]);
     std::filesystem::create_directories(directory);
     LoggerOutputOptions logging;
@@ -48,14 +65,22 @@ int main(int argc, char** argv)
     try
     {
         GlfwPanelWindowHostOptions options;
-        options.renderBackend = directx12 ? default_render_backend() : RenderBackend::eVulkan;
+        options.renderBackend = directx12 || directxFallback ? RenderBackend::eDirectX12 : RenderBackend::eVulkan;
         options.width = options.height = 80;
         options.enableAudio = false;
         options.msaaSamples = directx12 ? 4u : 1u;
-        options.transparentFramebuffer = false;
+        options.transparentFramebuffer = composition;
+        if (composition) options.presentationBackend = PresentationBackend::eWindowsCompositionD3D11;
         options.focusOnShow = options.showInTaskbar = options.showInAltTab = false;
-        options.configureEngine = [](EngineCreateInfo& info) {
+        options.configureEngine = [vulkanFallback, directxFallback](EngineCreateInfo& info) {
             set_glfw_window_visible(static_cast<GLFWwindow*>(info.surfaceUserData), false);
+            if (directxFallback) info.nativeWindowHandle = nullptr;
+            if (vulkanFallback)
+            {
+                static const char* const unavailableExtensions[] = { "VK_VIBRANCE_unavailable_for_startup_test" };
+                info.instanceExtensions = unavailableExtensions;
+                info.instanceExtensionCount = 1u;
+            }
         };
         options.makeTemplateOptions = [](Engine&) {
             GlfwPanelWindowTemplateOptions panel;
@@ -67,12 +92,11 @@ int main(int argc, char** argv)
         GlfwPanelWindowHost host(options);
         if (!host.open())
         {
-            if (!directx12) return 77;
-            throw std::runtime_error("The default Windows renderer must initialise its presentation and compute pipelines");
+            if (!directx12 && !vulkanFallback && !directxFallback) return 77;
+            throw std::runtime_error("The window must initialise its presentation and compute pipelines");
         }
-        if (directx12)
-            expect(host.engine()->render_backend() == RenderBackend::eDirectX12,
-                "Windows must select DirectX 12 by default");
+        const auto expectedBackend = directx12 || vulkanFallback ? RenderBackend::eDirectX12 : RenderBackend::eVulkan;
+        expect(host.engine()->render_backend() == expectedBackend, "The expected renderer must initialise");
         expect(host.engine() && host.engine()->ready(), "The 2D renderer must become ready before any model is requested");
         const auto draw = [&] {
 
@@ -83,6 +107,59 @@ int main(int argc, char** argv)
         };
         draw();
         const auto startupLog = log_text(logger);
+        if (sharedWindows)
+        {
+            expect(host.engine()->presentation_backend() == PresentationBackend::eWindowsCompositionD3D11,
+                "The first Vulkan window must use Windows Composition");
+            options.title = "Second Vulkan window";
+            GlfwPanelWindowHost second(options);
+            expect(second.open() && second.engine()->render_backend() == RenderBackend::eVulkan &&
+                second.engine()->presentation_backend() == PresentationBackend::eWindowsCompositionD3D11,
+                "The second Vulkan window must use Windows Composition");
+            host.close();
+            second.engine()->resize(96u, 72u);
+            for (int frame = 0; frame < 4; ++frame)
+            {
+                Engine::begin_externally_paced_frame(60u);
+                second.engine()->draw();
+                Engine::end_externally_paced_frame();
+                second.engine()->poll_pending_presentation();
+            }
+            expect(second.engine()->ready() && second.engine()->render_width() == 96u,
+                "The remaining Vulkan window must keep rendering after resize and closure of the first window");
+            second.close();
+            terminate_glfw();
+            const auto sharedLog = log_text(logger);
+            expect(occurrences(sharedLog, "Reusing the Vulkan device for this window.") == 1u &&
+                occurrences(sharedLog, "pipeline creation: shape_2d.") == 1u &&
+                sharedLog.find("Validation Error") == sharedLog.npos &&
+                sharedLog.find("VUID-") == sharedLog.npos,
+                "The Vulkan windows must share their device and pipelines without validation errors");
+            return 0;
+        }
+        if (vulkanFallback || directxFallback)
+        {
+            expect(startupLog.find(std::string(render_backend_name(options.renderBackend)) +
+                " renderer initialisation failed.") != startupLog.npos &&
+                startupLog.find("with " + std::string(render_backend_name(expectedBackend)) + ".") != startupLog.npos &&
+                host.engine()->ready(), "The window must recover and draw after renderer initialisation fails");
+            if (directxFallback)
+            {
+                expect(startupLog.find("DirectX 12 error: DirectX 12 requires a Win32 window handle.") != startupLog.npos,
+                    "The recovery report must include the original DirectX 12 error");
+                expect(configured_render_backend() == RenderBackend::eVulkan,
+                    "The recovered renderer must be used for subsequent windows in this process");
+                if (mode == "--directx12-fallback-dialogue") poll_glfw_events();
+            }
+            return 0;
+        }
+        if (composition)
+        {
+            expect(host.engine()->presentation_backend() == PresentationBackend::eWindowsCompositionD3D11 &&
+                startupLog.find("DirectX 12 Composition uses GPU readback.") != startupLog.npos &&
+                startupLog.find("BEGIN DirectX 12 startup frame") != startupLog.npos,
+                "DirectX 12 must draw a startup frame with the compatibility composition path");
+        }
         const char* forcedApi = std::getenv("VIBRANCE_FORCE_VULKAN_12");
         if (forcedApi && std::string_view(forcedApi) == "1")
         {

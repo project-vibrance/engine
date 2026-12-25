@@ -591,7 +591,7 @@ bool constant_solid_interior(float2 pixelCenter) {
     return true;
 }
 
-#if defined(VIBRANCE_DIRECTX12)
+#if defined(VIBRANCE_DIRECTX12) || defined(VIBRANCE_VULKAN_SAMPLE_LOOPS)
 float4 resolve_shape(float2 pixelCenter, bool transformed, bool foregroundBlur) {
     bool blurred = !transformed && foregroundBlur;
     bool centreOnly = !blurred && constant_solid_interior(pixelCenter);
@@ -626,20 +626,10 @@ float4 resolve_filtered_shape(float2 pixelCenter) {
     float alpha = 0.0;
     float weightSum = 0.0;
 
-#if defined(VIBRANCE_VULKAN_SAMPLE_LOOPS)
-
-    const float2 offsets[4] = { float2(-0.375, -0.125), float2(0.125, -0.375),
-        float2(-0.125, 0.375), float2(0.375, 0.125) };
-    [loop] for (int index = 0; index < 4; ++index) {
-        accumulate_shape_sample(pixelCenter + offsets[index], 0.25,
-            premultiplied, alpha, weightSum);
-    }
-#else
     accumulate_shape_sample(pixelCenter + float2(-0.375, -0.125), 0.25, premultiplied, alpha, weightSum);
     accumulate_shape_sample(pixelCenter + float2( 0.125, -0.375), 0.25, premultiplied, alpha, weightSum);
     accumulate_shape_sample(pixelCenter + float2(-0.125,  0.375), 0.25, premultiplied, alpha, weightSum);
     accumulate_shape_sample(pixelCenter + float2( 0.375,  0.125), 0.25, premultiplied, alpha, weightSum);
-#endif
 
     return resolve_accumulated_shape(premultiplied, alpha, weightSum);
 }
@@ -661,21 +651,6 @@ float4 resolve_blurred_shape(float2 pixelCenter) {
     float midRadius = radius * 0.62;
     float farRadius = radius * 0.9;
 
-#if defined(VIBRANCE_VULKAN_SAMPLE_LOOPS)
-    float2 offsets[13] = { (float2)(0.0),
-        float2(nearRadius, 0.0), float2(-nearRadius, 0.0),
-        float2(0.0, nearRadius), float2(0.0, -nearRadius),
-        float2(midRadius, midRadius), float2(-midRadius, midRadius),
-        float2(midRadius, -midRadius), float2(-midRadius, -midRadius),
-        float2(farRadius, 0.0), float2(-farRadius, 0.0),
-        float2(0.0, farRadius), float2(0.0, -farRadius) };
-    const float weights[13] = { 0.18, 0.10, 0.10, 0.10, 0.10,
-        0.07, 0.07, 0.07, 0.07, 0.035, 0.035, 0.035, 0.035 };
-    [loop] for (int index = 0; index < 13; ++index) {
-        accumulate_shape_sample(pixelCenter + offsets[index], weights[index],
-            premultiplied, alpha, weightSum);
-    }
-#else
     accumulate_shape_sample(pixelCenter, 0.18, premultiplied, alpha, weightSum);
     accumulate_shape_sample(pixelCenter + float2( nearRadius, 0.0), 0.10, premultiplied, alpha, weightSum);
     accumulate_shape_sample(pixelCenter + float2(-nearRadius, 0.0), 0.10, premultiplied, alpha, weightSum);
@@ -689,7 +664,6 @@ float4 resolve_blurred_shape(float2 pixelCenter) {
     accumulate_shape_sample(pixelCenter + float2(-farRadius, 0.0), 0.035, premultiplied, alpha, weightSum);
     accumulate_shape_sample(pixelCenter + float2(0.0,  farRadius), 0.035, premultiplied, alpha, weightSum);
     accumulate_shape_sample(pixelCenter + float2(0.0, -farRadius), 0.035, premultiplied, alpha, weightSum);
-#endif
 
     return resolve_accumulated_shape(premultiplied, alpha, weightSum);
 }
@@ -724,7 +698,7 @@ void main(uint3 dispatchThread : SV_DispatchThreadID) {
     }
 
     bool foregroundBlur = (pc.data.y & STYLE_BLUR) != 0u && pc.effect0.z > 0.5;
-#if defined(VIBRANCE_DIRECTX12)
+#if defined(VIBRANCE_DIRECTX12) || defined(VIBRANCE_VULKAN_SAMPLE_LOOPS)
     float4 src = resolve_shape(p, transformed, foregroundBlur);
 #else
     float4 src = transformed

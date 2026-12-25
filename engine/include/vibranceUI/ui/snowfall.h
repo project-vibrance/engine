@@ -19,8 +19,10 @@ public:
     void build(UiBuilder& ui, entt::entity panel, int layer, bool dark = false);
     void clear(Renderer2DScene& scene);
     void tick(Engine& engine, GLFWwindow* window, double now);
+    void tick(Engine& engine, GLFWwindow* window, double now, float subBassLevel);
     bool ready(double now) const;
     void update(Renderer2DScene& scene, double now, bool active, std::optional<glm::vec2> cursor);
+    void update(Renderer2DScene& scene, double now, bool active, std::optional<glm::vec2> cursor, float subBassLevel);
 
 private:
     void configure_emitters();

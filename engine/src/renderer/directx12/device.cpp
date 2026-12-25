@@ -4,6 +4,7 @@
 #include "device.h"
 #include "pipelines.h"
 #include <vibranceUI/core/logger.h>
+#include <vibranceUI/core/path_utf8.h>
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -11,6 +12,7 @@
 #include <cstring>
 #include <memory>
 #include <mutex>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <system_error>
@@ -91,24 +93,34 @@ ComPtr<ID3D12DescriptorHeap> make_heap(ID3D12Device* device, D3D12_DESCRIPTOR_HE
     return heap;
 }
 
-bool device_for(IDXGIAdapter* adapter, ComPtr<ID3D12Device>& device)
+std::string failure_message(HRESULT result, const char* operation)
+{
+    std::ostringstream message;
+    message << operation << " failed (HRESULT 0x" << std::hex << static_cast<uint32_t>(result) << ").";
+    return message.str();
+}
+
+std::string device_for(IDXGIAdapter* adapter, ComPtr<ID3D12Device>& device)
 {
     ComPtr<ID3D12Device> candidate;
-    if (FAILED(D3D12CreateDevice(adapter, D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(candidate.GetAddressOf()))))
-        return false;
+    const auto created = D3D12CreateDevice(adapter, D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(candidate.GetAddressOf()));
+    if (FAILED(created)) return failure_message(created, "Create DirectX 12 device");
     D3D12_FEATURE_DATA_SHADER_MODEL model { D3D_SHADER_MODEL_6_0 };
-    if (FAILED(candidate->CheckFeatureSupport(D3D12_FEATURE_SHADER_MODEL, &model, sizeof(model))) ||
-        model.HighestShaderModel < D3D_SHADER_MODEL_6_0)
-        return false;
+    const auto shaderSupport = candidate->CheckFeatureSupport(D3D12_FEATURE_SHADER_MODEL, &model, sizeof(model));
+    if (FAILED(shaderSupport)) return failure_message(shaderSupport, "Query DirectX 12 shader model");
+    if (model.HighestShaderModel < D3D_SHADER_MODEL_6_0) return "The device does not support Shader Model 6.0.";
     for (DXGI_FORMAT format : { colourFormat, DXGI_FORMAT_R16G16B16A16_FLOAT })
     {
         D3D12_FEATURE_DATA_FORMAT_SUPPORT support { format, {}, {} };
         const auto required = D3D12_FORMAT_SUPPORT2_UAV_TYPED_LOAD | D3D12_FORMAT_SUPPORT2_UAV_TYPED_STORE;
-        if (FAILED(candidate->CheckFeatureSupport(D3D12_FEATURE_FORMAT_SUPPORT, &support, sizeof(support))) ||
-            (support.Support2 & required) != required) return false;
+        const auto formatSupport = candidate->CheckFeatureSupport(D3D12_FEATURE_FORMAT_SUPPORT, &support, sizeof(support));
+        if (FAILED(formatSupport)) return failure_message(formatSupport, "Query DirectX 12 texture format");
+        if ((support.Support2 & required) != required)
+            return "The device does not support typed UAV loads and stores for DXGI format " +
+                std::to_string(format) + ".";
     }
     device = std::move(candidate);
-    return true;
+    return {};
 }
 
 D3D12_TEXTURE_ADDRESS_MODE address_mode(uint32_t mode)
@@ -141,8 +153,7 @@ D3D12_SAMPLER_DESC sampler_description(const Sampler& source)
 
 void check(HRESULT result, const char* operation)
 {
-    if (FAILED(result)) throw std::runtime_error(std::string(operation) + " failed (HRESULT " +
-        std::to_string(static_cast<int32_t>(result)) + ").");
+    if (FAILED(result)) throw std::runtime_error(failure_message(result, operation));
 }
 
 Device::~Device()
@@ -189,14 +200,25 @@ void Device::initialise(HWND window, uint32_t requestedSamples)
         if (drivesWindow) candidates.insert(candidates.begin(), std::move(candidate));
         else candidates.push_back(std::move(candidate));
     }
+    std::string adapterErrors;
     for (const auto& adapter : candidates)
-        if (device_for(adapter.Get(), device)) break;
-    if (!device)
+    {
+        const auto error = device_for(adapter.Get(), device);
+        if (device) break;
+        DXGI_ADAPTER_DESC1 description {};
+        const auto name = SUCCEEDED(adapter->GetDesc1(&description)) ?
+            vibrance::path_utf8(std::filesystem::path(description.Description)) : "Graphics adapter";
+        if (!adapterErrors.empty()) adapterErrors += '\n';
+        adapterErrors += name + " - " + error;
+    }
+    if (!device && !candidates.empty())
+        throw std::runtime_error(adapterErrors);
+    if (candidates.empty())
     {
         ComPtr<IDXGIAdapter1> warp;
         check(factory->EnumWarpAdapter(IID_PPV_ARGS(warp.GetAddressOf())), "Find DirectX 12 WARP adapter");
-        if (!device_for(warp.Get(), device))
-            throw std::runtime_error("No DirectX 12 adapter supports Shader Model 6.0 and typed UAV loads.");
+        if (const auto error = device_for(warp.Get(), device); !device)
+            throw std::runtime_error("DirectX 12 WARP - " + error);
     }
     if (debugging) device.As(&diagnostics);
     ComPtr<IDXGIFactory5> factory5;
@@ -259,7 +281,7 @@ void Device::wait(uint64_t value)
     if (complete(value)) return;
     check(fence->SetEventOnCompletion(value, fenceEvent), "Set DirectX 12 fence event");
     if (WaitForSingleObject(fenceEvent, INFINITE) != WAIT_OBJECT_0)
-        throw std::runtime_error("Waiting for a DirectX 12 fence failed.");
+        check(HRESULT_FROM_WIN32(GetLastError()), "Wait for a DirectX 12 fence");
     (void)complete(value);
 }
 

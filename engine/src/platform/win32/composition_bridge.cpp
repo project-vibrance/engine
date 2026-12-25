@@ -22,6 +22,7 @@
 #include "liquid_glass_dwm_windows10_layout.h"
 #include "private_composition_19041.h"
 #include "system_backdrop_policy.h"
+#include "windows_version.h"
 #include "../../../include/vibranceUI/graphics/liquid_glass_profile.h"
 
 #include <DispatcherQueue.h>
@@ -111,7 +112,7 @@ constexpr HRESULT windowAlreadyComposed =
 
 std::mutex activeCompositionWindowsMutex;
 std::unordered_set<HWND> activeCompositionWindows;
-DWORD windows_build_number() noexcept;
+using vibrance::win32::windows_build_number;
 
 bool liquid_extension_disabled()
 {
@@ -143,18 +144,6 @@ void release_composition_window(HWND window) noexcept
 {
     std::lock_guard<std::mutex> lock(activeCompositionWindowsMutex);
     activeCompositionWindows.erase(window);
-}
-
-DWORD windows_build_number() noexcept
-{
-    using RtlGetVersionFn = LONG(WINAPI*)(OSVERSIONINFOW*);
-    const HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
-    const auto rtlGetVersion = ntdll ?
-        reinterpret_cast<RtlGetVersionFn>(GetProcAddress(ntdll, "RtlGetVersion")) :
-        nullptr;
-    OSVERSIONINFOW version { sizeof(version) };
-    return rtlGetVersion && rtlGetVersion(&version) >= 0 ?
-        version.dwBuildNumber : 0u;
 }
 
 void set_last_error(const char* stage, const winrt::hresult_error& error)

@@ -3,10 +3,16 @@
 
 #include "renderer.h"
 #include "../common/backdrop_regions.h"
+#include "../../platform/win32/renderer_policy.h"
+#include "../../platform/win32/renderer_recovery.h"
+#include "../../platform/win32/windows_version.h"
 #include <vibranceUI/core/logger.h>
+#include <vibranceUI/core/windows_renderer_startup.h>
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <cstdlib>
+#include <cstring>
 #include <cwchar>
 #include <optional>
 #include <stdexcept>
@@ -18,6 +24,15 @@
 namespace
 {
 std::atomic<std::optional<RenderBackend>> renderBackendPreference;
+
+std::optional<RenderBackend> render_backend_override() noexcept
+{
+    wchar_t value[16] {};
+    const auto length = GetEnvironmentVariableW(L"VIBRANCE_RENDER_BACKEND", value, static_cast<DWORD>(std::size(value)));
+    if (length == 6u && _wcsicmp(value, L"vulkan") == 0) return RenderBackend::eVulkan;
+    if (length == 9u && _wcsicmp(value, L"directx12") == 0) return RenderBackend::eDirectX12;
+    return std::nullopt;
+}
 }
 
 void set_render_backend_preference(RenderBackend backend) noexcept
@@ -28,12 +43,10 @@ void set_render_backend_preference(RenderBackend backend) noexcept
 
 RenderBackend configured_render_backend() noexcept
 {
-    const auto preferred = renderBackendPreference.load(std::memory_order_relaxed);
-    if (preferred) return *preferred;
-    wchar_t value[16] {};
-    const auto length = GetEnvironmentVariableW(L"VIBRANCE_RENDER_BACKEND", value, static_cast<DWORD>(std::size(value)));
-    if (length == 6u && _wcsicmp(value, L"vulkan") == 0) return RenderBackend::eVulkan;
-    return default_render_backend();
+    if (vibrance::win32::using_vulkan_after_directx_failure() || vibrance::win32::directx_startup_recovery_requested())
+        return RenderBackend::eVulkan;
+    return vibrance::win32::select_render_backend(renderBackendPreference.load(std::memory_order_relaxed),
+        render_backend_override());
 }
 
 namespace vibrance::renderer::directx12
@@ -41,6 +54,13 @@ namespace vibrance::renderer::directx12
 namespace
 {
 constexpr auto unordered = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+
+bool use_composition_readback()
+{
+    const char* forceUpload = std::getenv("VIBRANCE_FORCE_COMPOSITION_HOST_UPLOAD");
+    return !vibrance::win32::supports_shared_directx_composition(vibrance::win32::windows_build_number()) ||
+        (forceUpload && std::strcmp(forceUpload, "0") != 0);
+}
 
 glm::uvec2 render_size(glm::uvec2 size, uint32_t maximum)
 {
@@ -91,6 +111,16 @@ Renderer::Renderer(const EngineCreateInfo& info)
             !path.empty())
             load_font(path, {}, true);
         if (windowPipelines.valid()) windowPipelines.get();
+        if (size.x && size.y && use_composition_readback())
+        {
+            const LogOperation firstFrame("DirectX 12 startup frame");
+            draw();
+            if (ready())
+            {
+                gpu.drain();
+                poll_pending_presentation();
+            }
+        }
     }
     catch (const std::exception& error)
     {
@@ -208,7 +238,7 @@ void Renderer::rebuild_targets()
     temporary = blurSurface = foregroundSource = mediaBlur = {};
     hosted = hostedMSAA = hostedDepth = externalBackdrop = scaledOutput = {};
     compositionSources = {};
-    sharedComposition = composition.available() && bind_shared_composition_sources();
+    sharedComposition = composition.available() && !use_composition_readback() && bind_shared_composition_sources();
     if (composition.available() && firstOutput)
         Logger::fetch_logger()->info(sharedComposition ? "DirectX 12 Composition uses shared GPU textures." :
             "DirectX 12 Composition uses GPU readback.");
@@ -306,7 +336,8 @@ void Renderer::presentation_failed(const std::exception& error)
     initialised = false;
     pendingFence = 0u;
     nativePresentPending = false;
-    Logger::fetch_logger()->error(std::string("DirectX 12: ") + error.what());
+    failureReason = error.what();
+    Logger::fetch_logger()->error("DirectX 12: " + failureReason);
 }
 
 bool Renderer::bind_shared_composition_sources()
@@ -393,7 +424,7 @@ bool Renderer::poll_pending_presentation()
         if (!sharedComposition && !uploaded)
         {
             if (!composition.acquire(compositionIndex)) return true;
-            const D3D12_RANGE reads { 0u, static_cast<SIZE_T>(readbackFootprint.Footprint.RowPitch) * outputSize.y };
+            const D3D12_RANGE reads { 0u, static_cast<SIZE_T>(readback->GetDesc().Width) };
             void* bytes = nullptr;
             check(readback->Map(0u, &reads, &bytes), "Map DirectX 12 Composition readback");
             uploaded = composition.upload(compositionIndex, bytes, outputSize.x, outputSize.y, readbackFootprint.Footprint.RowPitch);

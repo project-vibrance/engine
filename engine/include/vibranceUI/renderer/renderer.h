@@ -56,6 +56,9 @@ class VIBRANCE_ENGINE_API Engine
 
     void draw();
 
+#if defined(_WIN32)
+    std::string_view renderer_failure_reason() const;
+#endif
 
 
 

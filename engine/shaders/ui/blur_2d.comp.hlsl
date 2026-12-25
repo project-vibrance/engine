@@ -401,10 +401,20 @@ float4 liquid_backdrop(float2 samplePoint, float radius, float diffusion, bool p
     if (painted || diffusion >= 0.999) return wide;
     float2 n = length(normal) > 0.1 ? normal : float2(0.0, 1.0);
     float2 across = n * (0.5 * footprint), along = float2(-n.y, n.x) * 0.5;
+#if defined(VIBRANCE_VULKAN_SAMPLE_LOOPS)
+    float4 detail = (float4)(0.0);
+    [loop] for (int tap = 0; tap < 4; ++tap) {
+        float acrossDirection = tap < 2 ? 1.0 : -1.0;
+        float alongDirection = tap % 2 == 0 ? 1.0 : -1.0;
+        detail += blur_input_color_at(samplePoint + across * acrossDirection + along * alongDirection, false);
+    }
+    detail *= 0.25;
+#else
     float4 detail = (blur_input_color_at(samplePoint + across + along, false) +
         blur_input_color_at(samplePoint + across - along, false) +
         blur_input_color_at(samplePoint - across + along, false) +
         blur_input_color_at(samplePoint - across - along, false)) * 0.25;
+#endif
     if (!preserveColour) detail.rgb = lerp(detail.rgb, min(detail.rgb, wide.rgb), lerp(0.16, 0.70, diffusion));
     return lerp(detail, wide, diffusion);
 }
@@ -532,7 +542,7 @@ void main(uint3 dispatchThread : SV_DispatchThreadID) {
         float rimWidth = glass_rim_width(shortSide);
         float2 normal = (float2)(0.0);
         if (glass_lens_band(distance, edge, pc.rect.z, pc.rect.w, 1.0) > 0.0 || distance > -5.0 * rimWidth) {
-#if defined(VIBRANCE_DIRECTX12)
+#if defined(VIBRANCE_DIRECTX12) || defined(VIBRANCE_VULKAN_SAMPLE_LOOPS)
             const float2 glassBlurOffsets[4] = { float2(0.5, 0.0), float2(-0.5, 0.0),
                 float2(0.0, 0.5), float2(0.0, -0.5) };
             float4 distances;
@@ -574,14 +584,29 @@ void main(uint3 dispatchThread : SV_DispatchThreadID) {
             distance, edge, bend, normal.x, normal.y, local.x, local.y, pc.rect.z, pc.rect.w) : 1.0;
         float diffusion = glass_rim_diffusion(diffusionRadius, band);
         bool opticalTone = strength > 0.0 || diffusionRadius > 0.5;
+#if !defined(VIBRANCE_VULKAN_SAMPLE_LOOPS)
         source = !opticalTone && !paintedGlass ? blur_input_color_at(samplePoint, false) :
             liquid_backdrop(samplePoint, radius, diffusion, paintedGlass, preserveColour, opticalNormal, footprint);
+#endif
         float spread = float((pc.data.z >> 7u) & 127u) / 127.0;
         float dispersion = compactLens ?
             lensPresence * spread * clamp(shortSide * 0.075, 1.4, 3.0) * band * sqrt(band) *
                 lerp(0.45, 1.0, rimTaper) * (sliderLens ? 1.25 : 1.0) :
             glass_dispersion_strength(spread) * band * (1.0 - diffusion * 0.75);
 
+#if defined(VIBRANCE_VULKAN_SAMPLE_LOOPS)
+        int opticalSamples = dispersion > 0.0 ? 3 : 1;
+        [loop] for (int sampleIndex = 0; sampleIndex < opticalSamples; ++sampleIndex) {
+            float direction = sampleIndex == 1 ? 1.0 : -1.0;
+            float2 opticalPoint = sampleIndex == 0 ? samplePoint : samplePoint + opticalNormal * (dispersion * direction);
+            float sampleDiffusion = sampleIndex == 0 && !opticalTone && !paintedGlass ? 0.0 : diffusion;
+            float4 backdrop = liquid_backdrop(opticalPoint, radius, sampleDiffusion, paintedGlass, preserveColour,
+                opticalNormal, footprint);
+            if (sampleIndex == 0) source = backdrop;
+            else if (sampleIndex == 1) source.r = backdrop.r;
+            else source.b = backdrop.b;
+        }
+#else
         if (dispersion > 0.0) {
 #if defined(VIBRANCE_DIRECTX12)
             [loop] for (int channel = 0; channel <= 2; channel += 2) {
@@ -595,6 +620,7 @@ void main(uint3 dispatchThread : SV_DispatchThreadID) {
             source.b = liquid_backdrop(samplePoint - opticalNormal * dispersion, radius, diffusion, paintedGlass, preserveColour, opticalNormal, footprint).b;
 #endif
         }
+#endif
         if (!paintedGlass && !preserveColour && opticalTone)
             source.rgb = lerp(source.rgb, liquid_tone(source.rgb), 1.0 - 0.5 * band * band);
         if (compactLens && distance > -5.0 * rimWidth) {
@@ -622,13 +648,13 @@ void main(uint3 dispatchThread : SV_DispatchThreadID) {
 #endif
                 float2 tangent = float2(-normal.y, normal.x);
                 float3 nearby = (float3)(0.0);
-#if defined(VIBRANCE_DIRECTX12)
+#if defined(VIBRANCE_DIRECTX12) || defined(VIBRANCE_VULKAN_SAMPLE_LOOPS)
                 [loop]
 #endif
                 for (int row = 0; row < 3; ++row) {
                     float radialWeight = row == 1 ? 0.5 : 0.25;
                     float2 centre = (float2)(pixel) + normal * reach * (0.15 + 0.35 * float(row));
-#if defined(VIBRANCE_DIRECTX12)
+#if defined(VIBRANCE_DIRECTX12) || defined(VIBRANCE_VULKAN_SAMPLE_LOOPS)
                     [loop]
 #endif
                     for (int column = 0; column < 3; ++column) {

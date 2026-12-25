@@ -168,6 +168,27 @@ void Swapchain::destroy(vk::Device logicalDevice)
     chain = nullptr;
 }
 
+bool Swapchain::configure_surface(vk::PhysicalDevice physicalDevice, vk::SurfaceKHR surface,
+    uint32_t width, uint32_t height, bool transparent)
+{
+    const auto support = query_surface_support(physicalDevice, surface);
+    if (!support.valid || support.formats.empty() || support.presentModes.empty()) return false;
+    configure_surface(support, width, height, transparent);
+    return true;
+}
+
+void Swapchain::configure_surface(const SurfaceDetails& support, uint32_t width, uint32_t height, bool transparent)
+{
+    format = choose_surface_format(support.formats);
+    extent = choose_extent(width, height, support.capabilities);
+    compositeAlpha = choose_composite_alpha(support.capabilities.supportedCompositeAlpha, transparent);
+    supportedPresentModes.clear();
+    supportedPresentModes.reserve(support.presentModes.size());
+    for (const auto mode : support.presentModes)
+        supportedPresentModes.push_back(renderer_present_mode_from_vk(mode));
+    activePresentMode = renderer_present_mode_from_vk(choose_present_mode(support.presentModes));
+}
+
 void Swapchain::build(
     vk::Device logicalDevice,
     vk::PhysicalDevice physicalDevice,
@@ -190,9 +211,7 @@ void Swapchain::build(
         return;
     }
 
-    format = choose_surface_format(support.formats);
-
-    extent = choose_extent(width, height, support.capabilities);
+    configure_surface(support, width, height, transparent);
 
     imageCount = support.capabilities.minImageCount + 1;
     if (support.capabilities.maxImageCount > 0)
@@ -207,20 +226,8 @@ void Swapchain::build(
     );
 
     createInfo.preTransform = support.capabilities.currentTransform;
-    const vk::CompositeAlphaFlagBitsKHR preferredCompositeAlpha =
-        choose_composite_alpha(
-        support.capabilities.supportedCompositeAlpha,
-        transparent
-    );
-    supportedPresentModes.clear();
-    supportedPresentModes.reserve(support.presentModes.size());
-    for (vk::PresentModeKHR mode : support.presentModes)
-    {
-        supportedPresentModes.push_back(renderer_present_mode_from_vk(mode));
-    }
-
-    const vk::PresentModeKHR preferredPresentMode =
-        choose_present_mode(support.presentModes);
+    const vk::CompositeAlphaFlagBitsKHR preferredCompositeAlpha = compositeAlpha;
+    const vk::PresentModeKHR preferredPresentMode = vk_present_mode_from_renderer(activePresentMode);
     createInfo.clipped = VK_TRUE;
     logger->vulkan(
         std::string("Swapchain supported composite alpha: ") +
