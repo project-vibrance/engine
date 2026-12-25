@@ -44,6 +44,7 @@
 #include <string>
 #include <thread>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 #include <memory>
 #include "playback_quality_probe.h"
@@ -675,6 +676,10 @@ public:
     ~Win32InteropBridge()
     {
         {
+            std::lock_guard lock(eventReceiver->mutex);
+            eventReceiver->bridge = nullptr;
+        }
+        {
             std::lock_guard lock(mutex);
             stopping = true;
         }
@@ -758,6 +763,7 @@ public:
                 return false;
             }
             notificationPolling = true;
+            notificationChangePending = true;
         }
         wake.notify_one();
 
@@ -783,6 +789,7 @@ public:
             next.accessStatus = notification_access_status(
                 listener.RequestAccessAsync().get());
             publish_notifications(next, {});
+            signal_notification_change();
             return true;
         }
         catch (const winrt::hresult_error& error)
@@ -815,9 +822,15 @@ public:
         {
             return false;
         }
+        bool startedPolling = false;
         {
             std::lock_guard lock(mutex);
-            notificationPolling = true;
+            if (!notificationPolling)
+            {
+                notificationPolling = true;
+                notificationChangePending = true;
+                startedPolling = true;
+            }
             *destination = notificationSnapshot;
             const std::uint32_t copied = std::min<std::uint32_t>(
                 capacity,
@@ -828,6 +841,7 @@ public:
                 items[index] = notificationItems[index];
             }
         }
+        if (startedPolling) wake.notify_one();
         return true;
     }
 
@@ -959,6 +973,22 @@ public:
     }
 
 private:
+    struct EventReceiver
+    {
+        explicit EventReceiver(Win32InteropBridge* owner) : bridge(owner) {}
+
+        void notify(bool media)
+        {
+            std::lock_guard lock(mutex);
+            if (!bridge) return;
+            if (media) bridge->signal_media_change();
+            else bridge->signal_notification_change();
+        }
+
+        std::mutex mutex;
+        Win32InteropBridge* bridge = nullptr;
+    };
+
     void publish(VibranceWin32MediaSnapshot next, bool forceSample = false,
         Win32PlaybackQualityProbe::Request seekSource = {})
     {
@@ -1240,20 +1270,17 @@ private:
     std::chrono::steady_clock::time_point lastProcessResolution {};
     std::chrono::steady_clock::time_point playbackResumedAt {};
 
-    void poll(
-        const GlobalSystemMediaTransportControlsSessionManager& manager, bool forceSample = false)
+    bool poll_media(const GlobalSystemMediaTransportControlsSession& session, bool forceSample)
     {
         VibranceWin32MediaSnapshot next {};
         next.structSize = sizeof(next);
         next.serviceReady = 1u;
 
-        const GlobalSystemMediaTransportControlsSession session =
-            manager.GetCurrentSession();
         if (!session)
         {
             if (qualityProbe) qualityProbe->refresh({});
             publish(next);
-            return;
+            return false;
         }
 
         next.sessionAvailable = 1u;
@@ -1261,17 +1288,18 @@ private:
         copy_utf8(next.sourceApp, sourceApp);
         const auto processNow = std::chrono::steady_clock::now();
         DWORD preferredProcessId = 0u;
+        bool processResolutionDue = true;
         {
             std::lock_guard lock(mutex);
             if (std::strcmp(snapshot.sourceApp, next.sourceApp) == 0)
             {
                 preferredProcessId = snapshot.sourceProcessId;
-                if (processNow - lastProcessResolution < std::chrono::seconds(1) &&
-                    process_alive(preferredProcessId))
-                    next.sourceProcessId = preferredProcessId;
+                processResolutionDue = processNow - lastProcessResolution >= std::chrono::seconds(1) ||
+                    (preferredProcessId != 0u && !process_alive(preferredProcessId));
+                if (!processResolutionDue) next.sourceProcessId = preferredProcessId;
             }
         }
-        if (next.sourceProcessId == 0u)
+        if (processResolutionDue)
         {
             next.sourceProcessId = resolve_media_process_id(sourceApp.c_str(), preferredProcessId);
             lastProcessResolution = processNow;
@@ -1389,7 +1417,8 @@ private:
             std::wstring(mediaProperties.Artist()),
             next.playbackStatus == VIBRANCE_WIN32_MEDIA_PLAYING ||
                 next.playbackStatus == VIBRANCE_WIN32_MEDIA_PAUSED,
-            std::wstring(mediaProperties.AlbumTitle()), next.durationMilliseconds };
+            std::wstring(mediaProperties.AlbumTitle()), next.durationMilliseconds,
+            next.playbackStatus == VIBRANCE_WIN32_MEDIA_PLAYING };
         if (qualityProbe)
         {
             const auto quality = qualityProbe->refresh(seekSource);
@@ -1404,7 +1433,9 @@ private:
                 default: break;
             }
         }
+        const bool playing = seekSource.playing;
         publish(next, forceSample, std::move(seekSource));
+        return playing;
     }
 
     static void execute(
@@ -2095,7 +2126,9 @@ private:
         std::optional<Win32MediaSeekFallback::Request>& seekRequest,
         std::deque<std::uint32_t>& dismissals,
         std::deque<std::string>& activations,
-        bool& shouldPollNotifications)
+        bool& shouldPollNotifications,
+        bool& notificationChanged,
+        bool& mediaChanged)
     {
         std::lock_guard lock(mutex);
         pending.swap(commands);
@@ -2103,7 +2136,8 @@ private:
         dismissals.swap(notificationDismissals);
         activations.swap(notificationActivations);
         shouldPollNotifications = notificationPolling;
-        notificationChangePending = false;
+        notificationChanged = std::exchange(notificationChangePending, false);
+        mediaChanged = std::exchange(mediaChangePending, false);
         return stopping;
     }
 
@@ -2116,19 +2150,25 @@ private:
         wake.notify_one();
     }
 
-    bool wait_for_work()
+    void signal_media_change()
+    {
+        {
+            std::lock_guard lock(mutex);
+            mediaChangePending = true;
+        }
+        wake.notify_one();
+    }
+
+    bool wait_for_work(std::chrono::steady_clock::time_point deadline)
     {
         std::unique_lock lock(mutex);
-        wake.wait_for(
-            lock,
-            500ms,
-            [this] {
-                return stopping || !commands.empty() ||
-                    pendingSeekRequest.has_value() ||
-                    !notificationDismissals.empty() ||
-                    !notificationActivations.empty() ||
-                    notificationChangePending;
-            });
+        const auto pending = [this] {
+            return stopping || !commands.empty() || pendingSeekRequest.has_value() ||
+                !notificationDismissals.empty() || !notificationActivations.empty() ||
+                notificationChangePending || mediaChangePending;
+        };
+        if (deadline == std::chrono::steady_clock::time_point::max()) wake.wait(lock, pending);
+        else wake.wait_until(lock, deadline, pending);
         return stopping;
     }
 
@@ -2151,9 +2191,22 @@ private:
             } apartment;
 
             GlobalSystemMediaTransportControlsSessionManager manager = nullptr;
+            GlobalSystemMediaTransportControlsSession currentSession = nullptr;
+            GlobalSystemMediaTransportControlsSessionManager::CurrentSessionChanged_revoker sessionChanged;
+            GlobalSystemMediaTransportControlsSession::PlaybackInfoChanged_revoker playbackChanged;
+            GlobalSystemMediaTransportControlsSession::MediaPropertiesChanged_revoker propertiesChanged;
+            GlobalSystemMediaTransportControlsSession::TimelinePropertiesChanged_revoker timelineChanged;
+            const auto mediaEvent = [receiver = eventReceiver](const auto&, const auto&) { receiver->notify(true); };
+            bool watchingManager = false;
+            bool watchingSession = false;
+            bool mediaRefreshRequested = false;
+            std::chrono::steady_clock::time_point earliestMediaEventRefresh {};
+            std::chrono::steady_clock::time_point nextMediaRefresh {};
             UserNotificationListener notificationListener = nullptr;
             winrt::event_token notificationChangedToken {};
             bool notificationChangedSubscribed = false;
+            bool notificationSubscriptionAttempted = false;
+            std::chrono::steady_clock::time_point nextNotificationRefresh {};
             if ((featureMask & VIBRANCE_WIN32_INTEROP_MEDIA) != 0u)
             {
                 try
@@ -2166,6 +2219,15 @@ private:
                     publish_error(error);
                 }
             }
+            if (manager)
+            {
+                try
+                {
+                    sessionChanged = manager.CurrentSessionChanged(winrt::auto_revoke, mediaEvent);
+                    watchingManager = true;
+                }
+                catch (const winrt::hresult_error&) {}
+            }
 
             while (true)
             {
@@ -2174,12 +2236,16 @@ private:
                 std::deque<std::uint32_t> dismissals;
                 std::deque<std::string> activations;
                 bool shouldPollNotifications = false;
+                bool notificationChanged = false;
+                bool mediaChanged = false;
                 if (take_work(
                         pending,
                         seekRequest,
                         dismissals,
                         activations,
-                        shouldPollNotifications))
+                        shouldPollNotifications,
+                        notificationChanged,
+                        mediaChanged))
                 {
                     break;
                 }
@@ -2224,19 +2290,49 @@ private:
                     }
                 }
 
-                if (manager)
+                const bool mediaAction = !pending.empty() || seekRequest.has_value();
+                const auto mediaNow = std::chrono::steady_clock::now();
+                mediaRefreshRequested |= mediaChanged;
+                if (manager && (mediaAction || mediaNow >= nextMediaRefresh ||
+                    (mediaRefreshRequested && mediaNow >= earliestMediaEventRefresh)))
                 {
+                    mediaRefreshRequested = false;
+                    earliestMediaEventRefresh = mediaNow + 100ms;
+                    auto interval = 500ms;
                     try
                     {
-                        poll(manager, !pending.empty() || seekRequest.has_value());
+                        const auto session = manager.GetCurrentSession();
+                        if (session != currentSession)
+                        {
+                            playbackChanged.revoke();
+                            propertiesChanged.revoke();
+                            timelineChanged.revoke();
+                            currentSession = session;
+                            watchingSession = false;
+                            if (currentSession)
+                            {
+                                try
+                                {
+                                    playbackChanged = currentSession.PlaybackInfoChanged(winrt::auto_revoke, mediaEvent);
+                                    propertiesChanged = currentSession.MediaPropertiesChanged(winrt::auto_revoke, mediaEvent);
+                                    timelineChanged = currentSession.TimelinePropertiesChanged(winrt::auto_revoke, mediaEvent);
+                                    watchingSession = true;
+                                }
+                                catch (const winrt::hresult_error&) {}
+                            }
+                        }
+                        if (!poll_media(session, mediaAction) && watchingManager && (!session || watchingSession))
+                            interval = 2s;
                     }
                     catch (const winrt::hresult_error& error)
                     {
                         publish_error(error);
                     }
+                    nextMediaRefresh = std::chrono::steady_clock::now() + interval;
                 }
 
-                if (shouldPollNotifications)
+                if (shouldPollNotifications && (notificationChanged || !dismissals.empty() ||
+                    std::chrono::steady_clock::now() >= nextNotificationRefresh))
                 {
                     try
                     {
@@ -2244,12 +2340,17 @@ private:
                         {
                             notificationListener =
                                 UserNotificationListener::Current();
-                            notificationChangedToken =
-                                notificationListener.NotificationChanged(
-                                    [this](const auto&, const auto&) {
-                                        signal_notification_change();
-                                    });
-                            notificationChangedSubscribed = true;
+                        }
+                        if (!notificationSubscriptionAttempted)
+                        {
+                            notificationSubscriptionAttempted = true;
+                            try
+                            {
+                                notificationChangedToken = notificationListener.NotificationChanged(
+                                    [receiver = eventReceiver](const auto&, const auto&) { receiver->notify(false); });
+                                notificationChangedSubscribed = true;
+                            }
+                            catch (const winrt::hresult_error&) {}
                         }
                         for (const std::uint32_t id : dismissals)
                         {
@@ -2265,9 +2366,15 @@ private:
                     {
                         publish_notification_error(error.what());
                     }
+                    nextNotificationRefresh = std::chrono::steady_clock::now() +
+                        (notificationChangedSubscribed ? 3s : 500ms);
                 }
 
-                if (wait_for_work())
+                auto deadline = manager ? nextMediaRefresh :
+                    std::chrono::steady_clock::time_point::max();
+                if (manager && mediaRefreshRequested) deadline = std::min(deadline, earliestMediaEventRefresh);
+                if (shouldPollNotifications) deadline = std::min(deadline, nextNotificationRefresh);
+                if (wait_for_work(deadline))
                 {
                     break;
                 }
@@ -2314,10 +2421,12 @@ private:
         notificationIconCache;
     bool notificationPolling = false;
     bool notificationChangePending = false;
+    bool mediaChangePending = false;
     std::uint32_t featureMask = VIBRANCE_WIN32_INTEROP_MEDIA;
     bool stopping = false;
     std::unique_ptr<Win32PlaybackQualityProbe> qualityProbe;
     std::unique_ptr<Win32MediaSeekFallback> seekFallback;
+    std::shared_ptr<EventReceiver> eventReceiver = std::make_shared<EventReceiver>(this);
     std::thread worker;
 };
 }

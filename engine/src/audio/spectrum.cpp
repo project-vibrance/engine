@@ -405,7 +405,9 @@ struct AudioSpectrumProcessor::Impl
 
         normalisedSampleBlock[sampleCursor] = sourceVolume > 0.0f ?
             rawSample / sourceVolume : 0.0f;
-        sampleCursor = (sampleCursor + 1u) % sampleBlock.size();
+        if (++sampleCursor == sampleBlock.size()) sampleCursor = 0u;
+        if (rawSample != 0.0f) samplesSinceSignal = 0u;
+        else if (samplesSinceSignal < sampleBlock.size()) ++samplesSinceSignal;
 
         if (samplesCollected < sampleBlock.size())
         {
@@ -428,7 +430,7 @@ struct AudioSpectrumProcessor::Impl
         process_block_unlocked();
     }
 
-    void process_block_unlocked()
+    void analyse_window_unlocked()
     {
         float signalGain = 1.0f;
         const bool estimateGain = options.normalisationPeakTarget > 0.0f;
@@ -473,7 +475,12 @@ struct AudioSpectrumProcessor::Impl
             const float magnitude = std::abs(fftBuffer[i]) * magnitudeScale;
             magnitudes[i] = magnitude < 1.0e-12f ? 0.0f : magnitude;
         }
+    }
 
+    void process_block_unlocked()
+    {
+        if (samplesSinceSignal == sampleBlock.size()) std::fill(magnitudes.begin(), magnitudes.end(), 0.0f);
+        else analyse_window_unlocked();
         if (!envelopes.empty())
         {
             process_envelopes_unlocked();
@@ -618,6 +625,7 @@ struct AudioSpectrumProcessor::Impl
         sampleCursor = 0u;
         samplesCollected = 0u;
         samplesSinceFft = 0u;
+        samplesSinceSignal = sampleBlock.size();
         normalisationPeak = 0.0f;
         normalisationPeakHoldSeconds = 0.0f;
         hasPreviousMagnitudeSpectrum = false;
@@ -633,6 +641,7 @@ struct AudioSpectrumProcessor::Impl
     float delaySeconds;
     std::size_t fftLength = 0u;
     std::size_t hopLength = 0u;
+    std::size_t samplesSinceSignal = 0u;
     std::vector<std::complex<float>> fftBuffer;
     std::vector<std::complex<float>> fftRotations;
     std::vector<float> window;

@@ -144,5 +144,16 @@ int main()
         passed &= expect(std::abs(totals[band] / 208.0 - reference[band]) < 0.002,
             "the six-bar response must retain 07df895's musical tuning");
 
+    constexpr std::array envelopes { AudioSpectrumBandEnvelope { 45.0f, 130.0f } };
+    AudioSpectrumProcessor sustained({}, { envelopes, 0.075f }, 44100.0f);
+    const auto sustainedBass = sine_wave(100.0f, 44100.0f, 22050u);
+    sustained.push_samples(sustainedBass);
+    passed &= expect(sustained.levels().front() > 0.05f, "the envelope must respond to captured bass");
+    const std::vector<float> silence(44100u * 2u, 0.0f);
+    sustained.push_samples(silence);
+    passed &= expect(sustained.levels().front() < 0.001f, "silent windows must still release the envelope");
+    sustained.push_samples(sustainedBass);
+    passed &= expect(sustained.levels().front() > 0.05f, "analysis must resume on the first audible windows");
+
     return passed ? 0 : 1;
 }

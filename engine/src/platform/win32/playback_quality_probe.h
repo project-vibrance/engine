@@ -30,6 +30,7 @@ public:
         bool active = false;
         std::wstring album;
         std::int64_t durationMilliseconds = 0;
+        bool playing = false;
 
         bool operator==(const Request&) const = default;
     };
@@ -50,18 +51,22 @@ public:
 
     MediaPlaybackQuality refresh(Request next)
     {
+        next.durationMilliseconds = 0;
         std::lock_guard lock(mutex);
         if (request != next)
         {
-            if (request.processId != next.processId || request.sourceApp != next.sourceApp || !next.active)
+            const bool sameSource = request.processId == next.processId && request.sourceApp == next.sourceApp;
+            if (!sameSource || !next.active)
                 playerGain = 1.0f;
+            if (!sameSource || !next.active || request.title != next.title ||
+                request.artist != next.artist || request.album != next.album)
+                quality = MediaPlaybackQuality::eUnknown;
             request = std::move(next);
             ++generation;
-            quality = MediaPlaybackQuality::eUnknown;
             wake.notify_all();
         }
         if (!request.active || request.processId == 0u ||
-            std::chrono::steady_clock::now() - sampledAt > std::chrono::milliseconds(2500))
+            (request.playing && std::chrono::steady_clock::now() - sampledAt > std::chrono::milliseconds(2500)))
             return MediaPlaybackQuality::eUnknown;
         return quality;
     }
@@ -260,8 +265,9 @@ private:
                     if (gain) playerGain = *gain;
                     sampledAt = std::chrono::steady_clock::now();
                 }
-                wake.wait_for(lock, std::chrono::seconds(1),
-                    [this, version] { return stopping || generation != version; });
+                const auto changed = [this, version] { return stopping || generation != version; };
+                if (current.playing) wake.wait_for(lock, std::chrono::seconds(1), changed);
+                else wake.wait(lock, changed);
             }
         }
         catch (...) {  }

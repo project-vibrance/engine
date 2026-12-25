@@ -192,8 +192,8 @@ struct GlobalMediaSession::Impl
             return false;
         }
 
-        const std::uint64_t previousRevision = snapshot.revision;
         snapshot.bridgeLoaded = true;
+        if (snapshot.revision == bridgeSnapshot.revision) return false;
         snapshot.serviceReady = bridgeSnapshot.serviceReady != 0u;
         snapshot.sessionAvailable = bridgeSnapshot.sessionAvailable != 0u;
         snapshot.canTogglePlayPause =
@@ -263,7 +263,7 @@ struct GlobalMediaSession::Impl
                 break;
         }
 
-        return snapshot.revision != previousRevision;
+        return true;
     }
 
     bool send(MediaSessionCommand command)

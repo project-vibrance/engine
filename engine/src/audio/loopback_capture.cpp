@@ -129,6 +129,7 @@ namespace
         };
         std::vector<Session> cached;
         std::chrono::steady_clock::time_point nextDiscovery {};
+        std::chrono::milliseconds discoveryRetry { 200 };
 
         ~SourceSessionVolume() { clear(); }
         SourceSessionVolume() = default;
@@ -155,7 +156,16 @@ namespace
             if (now >= nextDiscovery)
             {
                 discover(processId);
-                nextDiscovery = now + std::chrono::seconds(2);
+                if (cached.empty())
+                {
+                    nextDiscovery = now + discoveryRetry;
+                    discoveryRetry = std::min(discoveryRetry * 2, std::chrono::milliseconds(2000));
+                }
+                else
+                {
+                    nextDiscovery = now + std::chrono::seconds(2);
+                    discoveryRetry = std::chrono::milliseconds(200);
+                }
             }
             float volume = 1.0f;
             bool found = false;
@@ -173,17 +183,17 @@ namespace
                 else if (FAILED(session.control->GetState(&state)) ||
                     FAILED(session.gain->GetMasterVolume(&value)) || FAILED(session.gain->GetMute(&muted)))
                 {
-                    nextDiscovery = {};
+                    nextDiscovery = std::min(nextDiscovery, now + std::chrono::milliseconds(400));
                     continue;
                 }
-                if (state == AudioSessionStateExpired) nextDiscovery = {};
+                if (state == AudioSessionStateExpired)
+                    nextDiscovery = std::min(nextDiscovery, now + std::chrono::milliseconds(400));
                 if (state != AudioSessionStateActive) continue;
                 if (muted) value = 0.0f;
                 if (found && std::abs(volume - value) > 0.0001f) ambiguous = true;
                 volume = value;
                 found = true;
             }
-            if (!found) nextDiscovery = std::min(nextDiscovery, now + std::chrono::milliseconds(200));
             return found && !ambiguous ? volume : 1.0f;
         }
 
@@ -550,13 +560,16 @@ struct AudioLoopbackCapture::Impl
     ~Impl()
     {
         stop();
+#ifdef _WIN32
+        if (captureChanged) CloseHandle(captureChanged);
+#endif
     }
 
     bool start()
     {
         if (!AudioLoopbackCapture::platform_supported() ||
 #ifdef _WIN32
-            (!callbacks.onSamples && !onPacket))
+            !captureChanged || (!callbacks.onSamples && !onPacket))
 #else
             !callbacks.onSamples)
 #endif
@@ -589,6 +602,9 @@ struct AudioLoopbackCapture::Impl
     {
         std::lock_guard lifecycleLock(lifecycleMutex);
         captureRequested = false;
+#ifdef _WIN32
+        signal_capture_change();
+#endif
         if (captureThread.joinable())
         {
             if (captureThread.get_id() == std::this_thread::get_id())
@@ -631,6 +647,11 @@ struct AudioLoopbackCapture::Impl
     }
 
 #ifdef _WIN32
+    void signal_capture_change() const
+    {
+        if (captureChanged) SetEvent(captureChanged);
+    }
+
     bool publish_packet(const BYTE* data, const AudioLoopbackFormat& format,
         UINT32 frames, DWORD flags)
     {
@@ -683,7 +704,7 @@ struct AudioLoopbackCapture::Impl
                 : 0u;
             if (processOnly && capturedProcessId == 0u)
             {
-                std::this_thread::sleep_for(std::chrono::milliseconds(50));
+                WaitForSingleObject(captureChanged, INFINITE);
                 continue;
             }
 
@@ -699,7 +720,8 @@ struct AudioLoopbackCapture::Impl
 
 
             SourceSessionVolume sourceVolume;
-            if (callbacks.onSourceVolume) callbacks.onSourceVolume(1.0f);
+            float lastSourceVolume = 1.0f;
+            if (callbacks.onSourceVolume) callbacks.onSourceVolume(lastSourceVolume);
 
             if (processOnly)
             {
@@ -819,18 +841,17 @@ struct AudioLoopbackCapture::Impl
                     mixFormat->nSamplesPerSec,
                     1u))
                 : 48000.0f;
+            const HANDLE audioEvents[] { captureChanged, audioReadyEvent };
             while (captureRequested && mode.load() == capturedMode && captureValid &&
                 (!processOnly ||
                     targetProcessId.load() == capturedProcessId))
             {
-                const DWORD waitResult = WaitForSingleObject(
-                    audioReadyEvent,
-                    100u);
-                if (waitResult == WAIT_TIMEOUT)
+                const DWORD waitResult = WaitForMultipleObjects(ARRAYSIZE(audioEvents), audioEvents, FALSE, INFINITE);
+                if (waitResult == WAIT_OBJECT_0)
                 {
                     continue;
                 }
-                if (waitResult != WAIT_OBJECT_0)
+                if (waitResult != WAIT_OBJECT_0 + 1u)
                 {
                     captureValid = false;
                     break;
@@ -838,21 +859,21 @@ struct AudioLoopbackCapture::Impl
 
                 if (callbacks.onSourceVolume)
                 {
-                    callbacks.onSourceVolume(sourceVolume.read(capturedProcessId));
+                    const float volume = sourceVolume.read(capturedProcessId);
+                    if (volume != lastSourceVolume)
+                    {
+                        callbacks.onSourceVolume(volume);
+                        lastSourceVolume = volume;
+                    }
                 }
-
-                UINT32 packetFrames = 0u;
-                HRESULT packetResult = captureClient->GetNextPacketSize(
-                    &packetFrames);
-                while (captureRequested && mode.load() == capturedMode && SUCCEEDED(packetResult) &&
-                    packetFrames > 0u &&
+                while (captureRequested && mode.load() == capturedMode &&
                     (!processOnly ||
                         targetProcessId.load() == capturedProcessId))
                 {
                     BYTE* data = nullptr;
                     UINT32 frameCount = 0u;
                     DWORD flags = 0u;
-                    packetResult = captureClient->GetBuffer(
+                    const HRESULT packetResult = captureClient->GetBuffer(
                             &data,
                             &frameCount,
                             &flags,
@@ -865,21 +886,18 @@ struct AudioLoopbackCapture::Impl
                     }
                     if (frameCount == 0u) break;
 
+                    const bool silent = (flags & AUDCLNT_BUFFERFLAGS_SILENT) != 0u || !data;
                     captureValid = publish_packet(data, format, frameCount, flags);
                     if (!captureValid || !callbacks.onSamples)
                     {
-                        captureClient->ReleaseBuffer(frameCount);
+                        captureValid = SUCCEEDED(captureClient->ReleaseBuffer(frameCount)) && captureValid;
                         if (!captureValid) break;
-                        packetResult = captureClient->GetNextPacketSize(&packetFrames);
                         continue;
                     }
 
                     const std::uint16_t channels = std::max<std::uint16_t>(
                         mixFormat->nChannels,
                         1u);
-                    const bool silent =
-                        (flags & AUDCLNT_BUFFERFLAGS_SILENT) != 0u ||
-                        data == nullptr;
                     monoSamples.assign(frameCount, 0.0f);
                     for (UINT32 frame = 0u; frame < frameCount; ++frame)
                     {
@@ -930,17 +948,11 @@ struct AudioLoopbackCapture::Impl
                     if (captureRequested && mode.load() == capturedMode &&
                         (!processOnly || targetProcessId.load() == capturedProcessId))
                         captureValid = publish_samples(monoSamples, sampleRateHz);
-                    captureClient->ReleaseBuffer(frameCount);
+                    captureValid = SUCCEEDED(captureClient->ReleaseBuffer(frameCount)) && captureValid;
                     if (!captureValid)
                     {
                         break;
                     }
-                    packetResult = captureClient->GetNextPacketSize(
-                        &packetFrames);
-                }
-                if (FAILED(packetResult))
-                {
-                    captureValid = false;
                 }
             }
 
@@ -977,7 +989,7 @@ struct AudioLoopbackCapture::Impl
                 (!processOnly ||
                     targetProcessId.load() == capturedProcessId))
             {
-                std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                WaitForSingleObject(captureChanged, 100u);
             }
         }
 
@@ -995,6 +1007,7 @@ struct AudioLoopbackCapture::Impl
     AudioLoopbackCaptureCallbacks callbacks;
     AudioLoopbackPacketCallback onPacket;
 #ifdef _WIN32
+    const HANDLE captureChanged = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     mutable std::mutex statusMutex;
     AudioLoopbackCaptureStatus captureStatus;
     AudioLoopbackCaptureMode statusMode = AudioLoopbackCaptureMode::eSystemOutput;
@@ -1095,7 +1108,11 @@ bool AudioLoopbackCapture::captures_process_tree() const
 
 bool AudioLoopbackCapture::set_mode(AudioLoopbackCaptureMode mode)
 {
-    return impl->mode.exchange(mode) != mode;
+    const bool changed = impl->mode.exchange(mode) != mode;
+#ifdef _WIN32
+    if (changed) impl->signal_capture_change();
+#endif
+    return changed;
 }
 
 std::uint32_t AudioLoopbackCapture::target_process_id() const
@@ -1124,6 +1141,10 @@ bool AudioLoopbackCapture::set_target_process_id(std::uint32_t processId, [[mayb
     impl->target.store(std::make_shared<const UnixAudioCaptureTarget>(processId, std::string(application)));
     return true;
 #else
-    return impl->targetProcessId.exchange(processId) != processId;
+    const bool changed = impl->targetProcessId.exchange(processId) != processId;
+#ifdef _WIN32
+    if (changed) impl->signal_capture_change();
+#endif
+    return changed;
 #endif
 }

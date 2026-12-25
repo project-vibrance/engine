@@ -226,13 +226,17 @@ namespace
                 for (std::size_t i = 0; i < renderGains.size(); ++i)
                     if (std::abs(renderGains[i] - gain) < 0.001f) observedGains.fetch_or(1u << i);
             }
-        }, { AudioLoopbackCaptureMode::eProcessTree, source.pid });
+        }, { AudioLoopbackCaptureMode::eProcessTree, 0u });
         if (!capture.start()) return 1;
+        std::this_thread::sleep_for(std::chrono::milliseconds(30));
+        if (!capture.set_target_process_id(source.pid)) return 1;
         const int result = source.wait(8000u);
         const auto status = capture.status();
+        const bool parked = capture.set_target_process_id(0u) && capture.status().framesCaptured == 0u;
         capture.stop();
         if (result != 0) return result;
-        return expect(packets >= 4, "the child process must deliver loopback packets") &&
+        return expect(parked, "clearing the process filter must park capture") &&
+            expect(packets >= 4, "the child process must wake capture and deliver loopback packets") &&
             expect(correctRate, "Windows process capture must deliver 48 kHz audio") &&
             expect(status.format == AudioLoopbackFormat { 48000u, 2u, 32u, 8u, true } &&
                 status.framesCaptured > 0u, "capture status must report the raw stereo float format") &&
