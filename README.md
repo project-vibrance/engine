@@ -5,12 +5,14 @@ windowing, audio, media and native desktop integration. Windows defaults to
 DirectX 12 and supports Vulkan as an alternative. Linux uses Vulkan and macOS
 uses Metal. Applications link to the installed `vibrance::engine` CMake target.
 
+If you have an installed SDK, follow the [application quickstart](docs/applications.md#start-a-project) to run the starter or build a small app of your own.
+
 | Task | Guide |
 | --- | --- |
 | Understand the source tree and ownership boundaries | [Architecture](docs/architecture.md) |
 | Build, test and install an SDK | [Building](docs/building.md) |
-| Create and distribute an application | [Applications](docs/applications.md) |
-| Build a standalone app or an app module | [App modules](docs/appmodules.md) |
+| Package an application and its runtime files | [Applications](docs/applications.md#distribution) |
+| Build an app hosted by Vibrance Bootstrap | [App modules](docs/appmodules.md) |
 | Browse the public API headers and recommended entry points | [vibranceUI API reference](docs/api-reference.md) |
 | Upgrade from engine 0.7.2-a to the 0.1.0 beta line | [Migration notes](docs/migration-0.7.2-a-to-0.1.0-b.md) |
 | Use controls, panels, fonts, themes and the colour picker | [User interface](docs/user-interface.md) |

@@ -6,49 +6,50 @@ This page is the application-developer index for the installed C++20
 feature you need; `<vibranceUI/engine.h>` is a convenient umbrella for the
 usual window, engine, UI, media, audio and localisation APIs.
 
-The header catalogue below is exhaustive for the current SDK checkout. It
-includes low-level renderer and platform headers as well as the recommended
-application-facing API. It does not duplicate every C++ signature: the
-declaration in each installed header is authoritative for overloads,
-parameter types, defaults and platform guards. Use the guides linked here for
-examples and behavioural notes.
+The [recommended entry points](#recommended-entry-points) help you choose an
+API by task. The [header catalogue](#complete-public-header-catalogue) also lists
+headers for specialised integrations. Use the installed declarations for
+overloads, parameter types, defaults and platform guards. The linked guides
+show calling patterns and lifetime requirements.
 
 ## Set up an application
 
-Link the installed SDK rather than adding the engine source tree to an
-application:
+Point CMake at the installed SDK with `CMAKE_PREFIX_PATH` and use the application
+helper.
 
 ```cmake
 find_package(vibrance_engine 0.1 CONFIG REQUIRED)
-target_link_libraries(my_app PRIVATE vibrance::engine)
+vibrance_add_application(my_app SOURCES src/main.cpp)
 ```
 
 ```cpp
 #include <vibranceUI/engine.h>
 ```
 
-For installation, runtime libraries, assets and a complete starter project,
-see the [Applications guide](applications.md).
+The helper links `vibrance::engine` and supplies runtime and installation rules.
+See the [application quickstart](applications.md#start-a-project) for
+working build commands and a starter project.
 
 ## Recommended entry points
 
 | What you are building | Main types and functions | Reference |
 |---|---|---|
-| A conventional single-window app | `UiWindow`, `UiWindowOptions`, `UiWindowContext`; provide the `build` callback and call `run()` | [Applications](applications.md) |
-| Multiple or specially placed windows | `GlfwWindowHost`, `GlfwWindowHostOptions`; use `open()`, `window()`, `engine()` and `close()` | [Applications](applications.md#services) |
-| A retained UI on an existing window | `GlfwUiSurface`, `GlfwUiSurfaceOptions`; configure `build`, `update`, input callbacks, then call `attach()` and `tick()` | [Applications](applications.md#first-window) |
-| A reusable borderless panel | `GlfwPanelWindow`, `GlfwPanelWindowHost`, and their option/context types | [Applications](applications.md#services) |
+| A conventional single-window app | `UiWindow`, `UiWindowOptions`, `UiWindowContext`; provide the `build` callback and call `run()` | [First window](applications.md#first-window) |
+| Multiple or specially placed windows | `GlfwWindowHost`, `GlfwWindowHostOptions`; use `open()`, `window()`, `engine()` and `close()` | [Event loop](applications.md#own-the-event-loop) |
+| A retained UI on an existing window | `GlfwUiSurface`, `GlfwUiSurfaceOptions`; configure `build`, `update` and input callbacks, then call `attach()` and `tick()` | [Window and surface ownership](architecture.md#rendering-and-lifetime) |
+| A reusable borderless panel | `GlfwPanelWindow`, `GlfwPanelWindowHost`, and their option/context types | [Panels](user-interface.md#panels-and-transitions) |
 | Constructing UI | `UiBuilder` factories such as `block()`, `text()` and `media()`; chain `place()` calls using `UiPlacement` | [User interface](user-interface.md) |
-| Updating scene content | `Renderer2DScene` creation, playback, transition and `mark_dirty()` methods; edit components through its EnTT registry | [Public-header catalogue](#complete-public-header-catalogue) |
+| Updating scene content | `set_text_entity()` for labels and `Renderer2DScene::mark_dirty()` after direct component updates | [Button and label example](applications.md#add-a-control) |
 | 2D particles | `ParticleSystem2D`, `create_particle_layer_2d()`, and `sync_particle_layer_2d()` | [2D particles](particles.md) |
 | Standard controls and surfaces | `ui_create_*` factories and the control/surface option and handle types | [User interface](user-interface.md) |
 | Pages and navigation history | `UiPageStackHandle`, `ui_create_page_stack()` and the navigation-history controls | [User interface](user-interface.md#control-headers) |
 | Themes, fonts, localisation and overrides | `ui_*` resource/theme loaders and `Localisation` | [User interface](user-interface.md#fonts-and-localisation) |
-| Images, animation and video | `Engine::load_media_2d()`, `Media2DLoadOptions`, `Media2DHandle`, and scene media controls | [Applications](applications.md#services) |
+| Images, animation and video | `Engine::load_media_2d()` for small assets, `DeferredMediaLoader` for background preparation | [Load media and read playback](applications.md#load-media-and-read-playback) |
 | Audio playback and spectrum analysis | `AudioEngine`, `AudioSpectrumProcessor`, and optional loopback capture | [Applications](applications.md#services) |
-| OS media sessions and notifications | `GlobalMediaSession`, `SystemNotificationProvider` and notification-card helpers | [Applications](applications.md#services) |
+| OS media sessions and notifications | `GlobalMediaSession`, `SystemNotificationProvider` and notification-card helpers | [Services](applications.md#services) |
 | Display targeting | `DisplayTargetTracker`, `resolve_display_targets()` and placement helpers | [Applications](applications.md#services) |
 | Logging and runtime identity | `Logger` and `vibrance_engine_manifest()` | [Applications](applications.md#services) |
+| An app hosted by Vibrance Bootstrap | `vibrance_add_app_module()` and `VIBRANCE_DEFINE_APPMODULE` | [App modules](appmodules.md) |
 
 ### Common UI construction and update functions
 
@@ -107,6 +108,8 @@ functions before relying on optional backends.
 ### Core services
 
 ```text
+<vibranceUI/core/app_module.h>
+<vibranceUI/core/appmodule_context.h>
 <vibranceUI/core/camera.h>
 <vibranceUI/core/crash_diagnostics.h>
 <vibranceUI/core/engine_manifest.h>
@@ -118,9 +121,15 @@ functions before relying on optional backends.
 <vibranceUI/core/runtime_log_storage.h>
 <vibranceUI/core/secure_credential.h>
 <vibranceUI/core/single_instance.h>
+<vibranceUI/core/version.h>
 <vibranceUI/core/windows_diagnostics.h>
 <vibranceUI/core/windows_diagnostic_paths.h>
+<vibranceUI/core/windows_renderer_startup.h>
 ```
+
+Use `core/app_module.h` for the [shared app module entry](appmodules.md).
+`core/appmodule_context.h` provides host-aware resource lookup and relaunch.
+The Windows startup helpers support Bootstrap and low-level diagnostics.
 
 ### Display and placement
 
@@ -137,7 +146,9 @@ functions before relying on optional backends.
 ```text
 <vibranceUI/factories/mesh_factory.h>
 <vibranceUI/glfw/application_identity.h>
+<vibranceUI/glfw/macos_glass.h>
 <vibranceUI/glfw/panel_window.h>
+<vibranceUI/glfw/panel_window_scaling.h>
 <vibranceUI/glfw/pointer_position.h>
 <vibranceUI/glfw/ui_surface.h>
 <vibranceUI/glfw/ui_window.h>
@@ -155,6 +166,7 @@ helpers; prefer `UiWindow` or `GlfwWindowHost` for normal app setup.
 <vibranceUI/graphics/backdrop.h>
 <vibranceUI/graphics/backend.h>
 <vibranceUI/graphics/colour_palette.h>
+<vibranceUI/graphics/liquid_glass.hlsli>
 <vibranceUI/graphics/liquid_glass_profile.h>
 <vibranceUI/graphics/liquid_glass_refraction.h>
 <vibranceUI/graphics/svg_colour_template.h>
@@ -175,6 +187,16 @@ helpers; prefer `UiWindow` or `GlfwWindowHost` for normal app setup.
 <vibranceUI/notifications/provider.h>
 <vibranceUI/notifications/stack_layout.h>
 ```
+
+### Networking
+
+```text
+<vibranceUI/network/https.h>
+```
+
+Call `vibrance_enable_https()` in your CMake project and link your target to
+`vibrance::https` to use this helper. It uses WinHTTP on Windows and requires
+libcurl on Unix.
 
 ### Platform services
 
@@ -210,6 +232,7 @@ provides forwarding headers for the former include paths.
 <vibranceUI/renderer/common/render_types.h>
 <vibranceUI/renderer/common/renderer2d_components.h>
 <vibranceUI/renderer/common/viewport_fade.h>
+<vibranceUI/renderer/common/detail/scene_recording_state.h>
 
 <vibranceUI/renderer/vulkan/buffer.h>
 <vibranceUI/renderer/vulkan/command.h>
@@ -256,6 +279,7 @@ and engine work.
 <vibranceUI/ui/page_stack.h>
 <vibranceUI/ui/resources.h>
 <vibranceUI/ui/resource_loading.h>
+<vibranceUI/ui/snowfall.h>
 <vibranceUI/ui/stack_layout.h>
 <vibranceUI/ui/styles.h>
 <vibranceUI/ui/surfaces.h>

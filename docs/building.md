@@ -7,9 +7,11 @@ local paths and is not part of the distributed SDK.
 
 ## Dependencies
 
-Use the appropriate environment example as a starting point, and edit paths to
-match your machine. Set source-tree paths for dependencies that must be rebuilt
-for multiple architectures.
+Copy `envWindowsExample.cmake` on Windows or `envUnixExample.cmake` on Unix
+to `.env.cmake` at the repository root. Edit the dependency paths for your
+machine. Set source-tree paths for dependencies that must be rebuilt for
+multiple architectures. If you have an installed SDK already, go straight to
+the [application quickstart](applications.md#start-a-project).
 
 | Dependency | Configuration | Purpose |
 | --- | --- | --- |
@@ -238,12 +240,13 @@ for the host compositor.
 For an already configured build tree:
 
 ```sh
-cmake --build build/windows-x64/Release --target vibrance_engine -j4
+cmake --build build/windows-x64/Release --parallel 4
 ctest --test-dir build/windows-x64/Release --output-on-failure
 cmake --install build/windows-x64/Release
 ```
 
-Use your platform's build path. Set `BUILD_TESTING=OFF` for a library-only build.
+Use your platform's build path. The test command expects the test executables
+from the default build. Set `BUILD_TESTING=OFF` when you only need the SDK.
 The `vibrance_control_header_checks` target compiles each focused control header
 independently. Renderer and native tests may need a desktop session, a suitable
 GPU, validation tools or font/media fixtures. Some fixtures are discovered in

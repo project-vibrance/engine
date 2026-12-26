@@ -48,8 +48,8 @@ Imported files are limited to 64 MiB, with media capped at 640 by 360 pixels,
 examples. For larger files, use `prepare_media_2d` on a cancellable worker and
 `Engine::upload_media_2d` on the UI thread. Codec support depends on the SDK build.
 
-The Liquid Glass preview uses the renderer's scene backdrop inside an ordinary
-opaque window. Native system glass and Windows DWM glass have separate platform
+The Liquid Glass preview samples the renderer's scene. Native system glass
+and Windows DWM glass have separate platform
 and deployment requirements described in the SDK's `platforms.md`.
 
 ## Build again
@@ -64,6 +64,8 @@ mingwBuild.bat Release C:\path\to\vibrance-sdk
 
 You can also set `VIBRANCE_ENGINE_ROOT` and omit the second argument. Use the
 architecture-matched SDK and an ABI-compatible C++20 compiler.
+For cross-build commands, read the architecture section in the SDK's
+`share/vibrance_engine/docs/applications.md`.
 
 The generated project uses the SDK's `vibrance_add_application` helper for linking,
 runtime companions, asset staging and installation. Add your sources to its
@@ -107,10 +109,11 @@ features through public headers under `vibranceUI/`:
 | Application support | Resource precedence, atomic file writes, logs, runtime identity, credentials, process relaunch and single-instance handling | `ui/resources.h`, `core/file.h`, `core/logger.h`, `core/engine_manifest.h`, `core/secure_credential.h`, `core/single_instance.h` |
 | Timers | Presentation-independent countdown state and formatting | `time/countdown_timer.h` |
 
-Read the installed guides under `<SDK>/share/vibrance_engine/docs`:
-`applications.md`, `user-interface.md`, `platforms.md`, `architecture.md` and
-`diagnostics.md`. The Windows/Linux renderer uses Vulkan; macOS uses Metal.
-Native services and optional dependencies expose their own availability checks.
+Read the installed guides under `<SDK>/share/vibrance_engine/docs`. Start with
+`applications.md` for a small working example or `api-reference.md` to find an
+API by task. Windows defaults to DirectX 12 and supports Vulkan as an
+alternative. Linux uses Vulkan and macOS uses Metal. Native services and
+optional dependencies expose their own availability checks.
 
 Your application owns its assets, preferences, navigation destinations, theme
 documents and service policy. Keep scene mutations and uploads on the owning UI

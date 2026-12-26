@@ -2,7 +2,9 @@
 
 The installed engine SDK provides `vibrance_add_app_module` for compiling the
 same C or C++ entry function as a standalone executable or a shared library.
-Include `<vibranceUI/core/app_module.h>` and use `VIBRANCE_DEFINE_APP` once.
+Include `<vibranceUI/core/app_module.h>` and use `VIBRANCE_DEFINE_APPMODULE`
+once. For an ordinary standalone UI application, use the
+[application helper](applications.md#first-window).
 
 ```cpp
 #include <cstdio>
@@ -31,12 +33,25 @@ produces `DeskModule.vibrance.dll`, `DeskModule.vibrance.dylib` or
 `DeskModule.vibrance.so`. Select it in the Vibrance app picker or pass its
 absolute path to `Vibrance --appmodule`.
 
+```sh
+Vibrance --appmodule "/absolute/path/to/DeskModule.vibrance.so" -- "Hello from Desk"
+```
+
+Use the launcher executable and module suffix for your operating system. Keep
+the `.appmodule` manifest beside the module and use a loader compatible with
+the architecture of your build.
+
 The SDK wrapper exports the `vibrance_appmodule_main_v1` C ABI. The entry runs
 on the main thread and its return value becomes the process exit code. In
 hosted mode, `argv[0]` identifies the launcher and any extra arguments follow
 `--` in the launch command. Manage your own resources, event loop and teardown,
 and keep exceptions and object ownership within your app. Link
 `vibrance::engine` on your targets when you need its rendering or UI APIs.
+
+For assets shipped beside a module, call `vibrance::module_directory()` from
+`<vibranceUI/core/appmodule_context.h>` with the address of a static object
+defined in your module. This resolves the module's directory even when
+`argv[0]` identifies Bootstrap.
 
 ## Display a native view in the picker
 
