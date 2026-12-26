@@ -68,6 +68,7 @@ if(WIN32 AND VIBRANCE_ENABLE_WIN32_INTEROP)
                 "${CMAKE_CURRENT_SOURCE_DIR}/src/platform/win32/notification_record_cache.h"
                 "${CMAKE_CURRENT_SOURCE_DIR}/src/platform/win32/media_process_routing.h"
                 "${CMAKE_CURRENT_SOURCE_DIR}/src/platform/win32/media_seek_fallback.h"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/media/artwork_refresh.h"
                 "${CMAKE_CURRENT_SOURCE_DIR}/src/media/playback_seek_policy.h"
                 "${CMAKE_CURRENT_SOURCE_DIR}/src/media/playback_quality_detection.h"
                 "${CMAKE_CURRENT_SOURCE_DIR}/src/media/timeline_range.h"

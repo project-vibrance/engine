@@ -53,6 +53,7 @@
 #include "notification_payload_store.h"
 #include "notification_record_cache.h"
 #include "media_process_routing.h"
+#include "../../media/artwork_refresh.h"
 #include "../../media/timeline_range.h"
 
 namespace
@@ -297,7 +298,7 @@ bool cache_encoded_thumbnail(
             return false;
         }
         std::filesystem::rename(temporary, destination, error);
-        if (error && !std::filesystem::exists(destination))
+        if (error && !std::filesystem::exists(destination, error))
         {
             return false;
         }
@@ -975,14 +976,16 @@ public:
 private:
     struct EventReceiver
     {
+        enum class Event { eMedia, eMediaProperties, eNotification };
+
         explicit EventReceiver(Win32InteropBridge* owner) : bridge(owner) {}
 
-        void notify(bool media)
+        void notify(Event event)
         {
             std::lock_guard lock(mutex);
             if (!bridge) return;
-            if (media) bridge->signal_media_change();
-            else bridge->signal_notification_change();
+            if (event == Event::eNotification) bridge->signal_notification_change();
+            else bridge->signal_media_change(event == Event::eMediaProperties);
         }
 
         std::mutex mutex;
@@ -1270,7 +1273,7 @@ private:
     std::chrono::steady_clock::time_point lastProcessResolution {};
     std::chrono::steady_clock::time_point playbackResumedAt {};
 
-    bool poll_media(const GlobalSystemMediaTransportControlsSession& session, bool forceSample)
+    bool poll_media(const GlobalSystemMediaTransportControlsSession& session, bool forceSample, bool sourceChanged)
     {
         VibranceWin32MediaSnapshot next {};
         next.structSize = sizeof(next);
@@ -1287,18 +1290,16 @@ private:
         const winrt::hstring sourceApp = session.SourceAppUserModelId();
         copy_utf8(next.sourceApp, sourceApp);
         const auto processNow = std::chrono::steady_clock::now();
-        DWORD preferredProcessId = 0u;
-        bool processResolutionDue = true;
+        VibranceWin32MediaSnapshot previous;
         {
             std::lock_guard lock(mutex);
-            if (std::strcmp(snapshot.sourceApp, next.sourceApp) == 0)
-            {
-                preferredProcessId = snapshot.sourceProcessId;
-                processResolutionDue = processNow - lastProcessResolution >= std::chrono::seconds(1) ||
-                    (preferredProcessId != 0u && !process_alive(preferredProcessId));
-                if (!processResolutionDue) next.sourceProcessId = preferredProcessId;
-            }
+            previous = snapshot;
         }
+        const bool sameSource = std::strcmp(previous.sourceApp, next.sourceApp) == 0;
+        const DWORD preferredProcessId = sameSource ? previous.sourceProcessId : 0u;
+        const bool processResolutionDue = !sameSource || processNow - lastProcessResolution >= 1s ||
+            (preferredProcessId != 0u && !process_alive(preferredProcessId));
+        next.sourceProcessId = preferredProcessId;
         if (processResolutionDue)
         {
             next.sourceProcessId = resolve_media_process_id(sourceApp.c_str(), preferredProcessId);
@@ -1310,33 +1311,30 @@ private:
         copy_utf8(next.title, mediaProperties.Title());
         copy_utf8(next.artist, mediaProperties.Artist());
         copy_utf8(next.album, mediaProperties.AlbumTitle());
-        bool reuseThumbnail = false;
+        const bool sameItem = previous.sessionAvailable && sameSource && !sourceChanged &&
+            std::strcmp(previous.title, next.title) == 0 &&
+            std::strcmp(previous.artist, next.artist) == 0 &&
+            std::strcmp(previous.album, next.album) == 0;
+        if (sameItem)
         {
-            std::lock_guard lock(mutex);
-            reuseThumbnail =
-                std::strcmp(snapshot.sourceApp, next.sourceApp) == 0 &&
-                std::strcmp(snapshot.title, next.title) == 0 &&
-                std::strcmp(snapshot.artist, next.artist) == 0 &&
-                std::strcmp(snapshot.album, next.album) == 0 &&
-                snapshot.thumbnailRevision != 0u;
-            if (reuseThumbnail)
-            {
-                next.thumbnailRevision = snapshot.thumbnailRevision;
-                std::memcpy(next.thumbnailPath, snapshot.thumbnailPath, sizeof(next.thumbnailPath));
-            }
+            next.thumbnailRevision = previous.thumbnailRevision;
+            std::memcpy(next.thumbnailPath, previous.thumbnailPath, sizeof(next.thumbnailPath));
         }
-        if (!reuseThumbnail)
+        const auto artworkNow = std::chrono::steady_clock::now();
+        if (!sameItem) artworkRefresh.request(artworkNow, true);
+        if (artworkRefresh.take(artworkNow))
         {
-            std::uint64_t thumbnailRevision = 0u;
-            std::string thumbnailPath;
-            if (cache_thumbnail(
-                    mediaProperties.Thumbnail(),
-                    thumbnailRevision,
-                    thumbnailPath))
+            try
             {
-                next.thumbnailRevision = thumbnailRevision;
-                copy_utf8(next.thumbnailPath, thumbnailPath);
+                std::uint64_t thumbnailRevision = 0u;
+                std::string thumbnailPath;
+                if (cache_thumbnail(mediaProperties.Thumbnail(), thumbnailRevision, thumbnailPath))
+                {
+                    next.thumbnailRevision = thumbnailRevision;
+                    copy_utf8(next.thumbnailPath, thumbnailPath);
+                }
             }
+            catch (const winrt::hresult_error&) {}
         }
 
         const auto playbackInfo = session.GetPlaybackInfo();
@@ -1358,16 +1356,6 @@ private:
                 VIBRANCE_WIN32_MEDIA_CAN_SKIP_PREVIOUS;
         }
 
-        VibranceWin32MediaSnapshot previous;
-        {
-            std::lock_guard lock(mutex);
-            previous = snapshot;
-        }
-        const bool sameItem = previous.sessionAvailable &&
-            std::strcmp(previous.sourceApp, next.sourceApp) == 0 &&
-            std::strcmp(previous.title, next.title) == 0 &&
-            std::strcmp(previous.artist, next.artist) == 0 &&
-            std::strcmp(previous.album, next.album) == 0;
         const auto sampledAt = std::chrono::steady_clock::now();
         if (!sameItem) playbackResumedAt = {};
         else if (next.playbackStatus == VIBRANCE_WIN32_MEDIA_PLAYING &&
@@ -2128,7 +2116,8 @@ private:
         std::deque<std::string>& activations,
         bool& shouldPollNotifications,
         bool& notificationChanged,
-        bool& mediaChanged)
+        bool& mediaChanged,
+        bool& mediaPropertiesChanged)
     {
         std::lock_guard lock(mutex);
         pending.swap(commands);
@@ -2138,6 +2127,7 @@ private:
         shouldPollNotifications = notificationPolling;
         notificationChanged = std::exchange(notificationChangePending, false);
         mediaChanged = std::exchange(mediaChangePending, false);
+        mediaPropertiesChanged = std::exchange(mediaPropertiesChangePending, false);
         return stopping;
     }
 
@@ -2150,11 +2140,12 @@ private:
         wake.notify_one();
     }
 
-    void signal_media_change()
+    void signal_media_change(bool propertiesChanged)
     {
         {
             std::lock_guard lock(mutex);
             mediaChangePending = true;
+            mediaPropertiesChangePending |= propertiesChanged;
         }
         wake.notify_one();
     }
@@ -2196,10 +2187,16 @@ private:
             GlobalSystemMediaTransportControlsSession::PlaybackInfoChanged_revoker playbackChanged;
             GlobalSystemMediaTransportControlsSession::MediaPropertiesChanged_revoker propertiesChanged;
             GlobalSystemMediaTransportControlsSession::TimelinePropertiesChanged_revoker timelineChanged;
-            const auto mediaEvent = [receiver = eventReceiver](const auto&, const auto&) { receiver->notify(true); };
+            const auto mediaEvent = [receiver = eventReceiver](const auto&, const auto&) {
+                receiver->notify(EventReceiver::Event::eMedia);
+            };
+            const auto propertiesEvent = [receiver = eventReceiver](const auto&, const auto&) {
+                receiver->notify(EventReceiver::Event::eMediaProperties);
+            };
             bool watchingManager = false;
             bool watchingSession = false;
             bool mediaRefreshRequested = false;
+            bool artworkRefreshRequested = false;
             std::chrono::steady_clock::time_point earliestMediaEventRefresh {};
             std::chrono::steady_clock::time_point nextMediaRefresh {};
             UserNotificationListener notificationListener = nullptr;
@@ -2238,6 +2235,7 @@ private:
                 bool shouldPollNotifications = false;
                 bool notificationChanged = false;
                 bool mediaChanged = false;
+                bool mediaPropertiesChanged = false;
                 if (take_work(
                         pending,
                         seekRequest,
@@ -2245,7 +2243,8 @@ private:
                         activations,
                         shouldPollNotifications,
                         notificationChanged,
-                        mediaChanged))
+                        mediaChanged,
+                        mediaPropertiesChanged))
                 {
                     break;
                 }
@@ -2293,6 +2292,7 @@ private:
                 const bool mediaAction = !pending.empty() || seekRequest.has_value();
                 const auto mediaNow = std::chrono::steady_clock::now();
                 mediaRefreshRequested |= mediaChanged;
+                artworkRefreshRequested |= mediaPropertiesChanged;
                 if (manager && (mediaAction || mediaNow >= nextMediaRefresh ||
                     (mediaRefreshRequested && mediaNow >= earliestMediaEventRefresh)))
                 {
@@ -2302,7 +2302,8 @@ private:
                     try
                     {
                         const auto session = manager.GetCurrentSession();
-                        if (session != currentSession)
+                        const bool sourceChanged = session != currentSession;
+                        if (sourceChanged)
                         {
                             playbackChanged.revoke();
                             propertiesChanged.revoke();
@@ -2314,14 +2315,15 @@ private:
                                 try
                                 {
                                     playbackChanged = currentSession.PlaybackInfoChanged(winrt::auto_revoke, mediaEvent);
-                                    propertiesChanged = currentSession.MediaPropertiesChanged(winrt::auto_revoke, mediaEvent);
+                                    propertiesChanged = currentSession.MediaPropertiesChanged(winrt::auto_revoke, propertiesEvent);
                                     timelineChanged = currentSession.TimelinePropertiesChanged(winrt::auto_revoke, mediaEvent);
                                     watchingSession = true;
                                 }
                                 catch (const winrt::hresult_error&) {}
                             }
                         }
-                        if (!poll_media(session, mediaAction) && watchingManager && (!session || watchingSession))
+                        if (std::exchange(artworkRefreshRequested, false)) artworkRefresh.request(mediaNow);
+                        if (!poll_media(session, mediaAction, sourceChanged) && watchingManager && (!session || watchingSession))
                             interval = 2s;
                     }
                     catch (const winrt::hresult_error& error)
@@ -2347,7 +2349,9 @@ private:
                             try
                             {
                                 notificationChangedToken = notificationListener.NotificationChanged(
-                                    [receiver = eventReceiver](const auto&, const auto&) { receiver->notify(false); });
+                                    [receiver = eventReceiver](const auto&, const auto&) {
+                                        receiver->notify(EventReceiver::Event::eNotification);
+                                    });
                                 notificationChangedSubscribed = true;
                             }
                             catch (const winrt::hresult_error&) {}
@@ -2422,6 +2426,8 @@ private:
     bool notificationPolling = false;
     bool notificationChangePending = false;
     bool mediaChangePending = false;
+    bool mediaPropertiesChangePending = false;
+    vibrance::media::ArtworkRefresh artworkRefresh;
     std::uint32_t featureMask = VIBRANCE_WIN32_INTEROP_MEDIA;
     bool stopping = false;
     std::unique_ptr<Win32PlaybackQualityProbe> qualityProbe;

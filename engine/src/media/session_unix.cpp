@@ -352,6 +352,13 @@ struct UnixMediaSession::Impl
             auto downloaded = artwork.resolve(next.artworkUri);
             if (snapshot.thumbnailPath.empty()) snapshot.thumbnailPath = std::move(downloaded);
 #endif
+            if (snapshot.thumbnailPath.empty() && snapshot.sessionAvailable &&
+                previous.snapshot.sessionAvailable && next.service == previous.service &&
+                next.track == previous.track && next.mediaUri == previous.mediaUri &&
+                snapshot.sourceProcessId == previous.snapshot.sourceProcessId &&
+                snapshot.title == previous.snapshot.title && snapshot.artist == previous.snapshot.artist &&
+                snapshot.album == previous.snapshot.album)
+                snapshot.thumbnailPath = previous.snapshot.thumbnailPath;
             if (snapshot.playbackQuality == MediaPlaybackQuality::eUnknown && !next.mediaUri.empty())
             {
                 const bool sameTrack = next.service == previous.service && next.track == previous.track &&
