@@ -133,6 +133,7 @@ private:
     uint32_t compositionIndex = 0u;
     bool uploaded = false, sharedComposition = false;
     bool nativePresentPending = false;
+    bool firstFramePending = false;
     std::filesystem::path fontPath;
     Renderer2DFontAtlasLoadOptions fontOptions;
     uint64_t scannedGeneration = UINT64_MAX;

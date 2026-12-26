@@ -126,6 +126,7 @@ Renderer::Renderer(const EngineCreateInfo& info)
     {
         presentation_failed(error);
     }
+    firstFramePending = ready();
 }
 
 Renderer::~Renderer()
@@ -338,6 +339,7 @@ void Renderer::presentation_failed(const std::exception& error)
     nativePresentPending = false;
     failureReason = error.what();
     Logger::fetch_logger()->error("DirectX 12: " + failureReason);
+    if (firstFramePending) vibrance::win32::signal_directx_first_frame_failure();
 }
 
 bool Renderer::bind_shared_composition_sources()
@@ -409,12 +411,15 @@ void Renderer::present_native()
     {
         check(result, "Present DirectX 12 swapchain");
         gpu.signal();
+        if (result == S_OK) firstFramePending = false;
     }
 }
 
 bool Renderer::poll_pending_presentation()
 {
     if (!ready() || resized) return false;
+    std::optional<vibrance::win32::DirectXStartupSignal> startup;
+    if (firstFramePending) startup.emplace();
     try
     {
         gpu.release_completed_resources();
@@ -446,6 +451,7 @@ bool Renderer::poll_pending_presentation()
             composition.shutdown({});
             resized = true;
         }
+        else firstFramePending = false;
         compositionIndex = (compositionIndex + 1u) % static_cast<uint32_t>(compositionSources.size());
     }
     catch (const std::exception& error)
@@ -458,6 +464,8 @@ bool Renderer::poll_pending_presentation()
 void Renderer::draw()
 {
     RendererDrawActivity activity;
+    std::optional<vibrance::win32::DirectXStartupSignal> startup;
+    if (firstFramePending && ready() && wantedSize.x && wantedSize.y) startup.emplace();
     try
     {
         reap_cancelled_uploads();

@@ -27,17 +27,35 @@ inline std::wstring renderer_startup_event_name(const wchar_t* id, bool finished
         L"Local\\Vibrance.RendererStarted.") + id;
 }
 
+inline std::wstring renderer_first_frame_failed_event_name(const wchar_t* id)
+{
+    return std::wstring(L"Local\\Vibrance.RendererFirstFrameFailed.") + id;
+}
+
+inline void signal_directx_first_frame_failure()
+{
+    wchar_t id[40] {};
+    if (GetEnvironmentVariableW(rendererStartupEnvironment, id, ARRAYSIZE(id)) != 38u) return;
+    if (const auto event = OpenEventW(EVENT_MODIFY_STATE, FALSE, renderer_first_frame_failed_event_name(id).c_str()))
+    {
+        SetEvent(event);
+        CloseHandle(event);
+    }
+}
+
 class DirectXStartupSignal
 {
 public:
     DirectXStartupSignal()
     {
+        if (active) return;
         wchar_t id[40] {};
         if (GetEnvironmentVariableW(rendererStartupEnvironment, id, ARRAYSIZE(id)) != 38u) return;
         started = OpenEventW(EVENT_MODIFY_STATE, FALSE, renderer_startup_event_name(id, false).c_str());
         finished = OpenEventW(EVENT_MODIFY_STATE, FALSE, renderer_startup_event_name(id, true).c_str());
         if (started && finished)
         {
+            active = true;
             ResetEvent(finished);
             SetEvent(started);
         }
@@ -52,12 +70,14 @@ public:
         {
             ResetEvent(started);
             SetEvent(finished);
+            active = false;
         }
         if (started) CloseHandle(started);
         if (finished) CloseHandle(finished);
     }
 
 private:
+    inline static thread_local bool active = false;
     HANDLE started = nullptr;
     HANDLE finished = nullptr;
 };
