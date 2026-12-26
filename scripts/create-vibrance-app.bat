@@ -65,6 +65,7 @@ echo Source: "%TARGET_DIR%"
 echo Guide:  "%TARGET_DIR%\README.md"
 echo SDK:    "%SDK_DIR%\share\vibrance_engine\docs"
 echo Run:    "%INSTALL_DIR%\bin\hello_vibrance.exe"
+echo For Windows x64, run build.bat doctor or build.bat run from the project directory.
 exit /b 0
 
 :usage

@@ -54,9 +54,39 @@ and deployment requirements described in the SDK's `platforms.md`.
 
 ## Build again
 
+On Windows x64, run these commands from the project directory.
+
 ```bat
-mingwBuild.bat Release C:\path\to\vibrance-sdk
+build.bat doctor
+build.bat build
+build.bat run
 ```
+
+`doctor` reports the selected SDK, CMake, compiler and build directory.
+`build` configures and builds the Release preset, then installs the app and
+its runtime files to `install/bin`. `run` does the same build and opens the
+installed app. Running `build.bat` by itself builds and installs the app.
+
+The wrapper reuses the SDK from the generator's CMake cache. In a fresh
+checkout, pass the SDK directory to the command or set `VIBRANCE_ENGINE_ROOT`.
+
+```bat
+build.bat doctor "C:\dev\vibrance-sdk"
+build.bat run "C:\dev\vibrance-sdk"
+```
+
+SDK selection uses the explicit path, then `VIBRANCE_ENGINE_ROOT`, then a
+configured build in this project, then an adjacent engine checkout's
+`install/windows-x64` SDK. Put your matching MinGW toolchain on `PATH` or set
+`LLVM_MINGW_PATH` before the first build.
+
+For a Windows Debug build, use the existing build script.
+
+```bat
+mingwBuild.bat Debug C:\path\to\vibrance-sdk
+```
+
+On macOS and Linux, use the Unix build script.
 
 ```sh
 ./unixBuild.sh Release /path/to/vibrance-sdk

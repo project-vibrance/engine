@@ -21,7 +21,8 @@ $project = 'C:\dev\hello-vibrance'
 $env:Path = 'C:\llvm-mingw\bin;' + $env:Path
 & "$sdk\share\vibrance_engine\tools\create-vibrance-app.bat" $project $sdk Release
 & "$project\install\bin\hello_vibrance.exe" --smoke-test
-& "$project\install\bin\hello_vibrance.exe"
+& "$project\build.bat" doctor
+& "$project\build.bat" run
 ```
 
 On Linux or macOS, use an SDK for the current architecture. For the default
@@ -66,9 +67,16 @@ native provider access. It requires a working graphical session.
 
 Start with `src/starter.cpp` in the generated project. The `build_controls`,
 `build_graphics` and `build_services` methods implement the respective pages.
-Add further sources to the `SOURCES` list in `CMakeLists.txt`. From the project
-directory, use `mingwBuild.bat Release <SDK>` or `./unixBuild.sh Release <SDK>`
-to rebuild and install it again.
+Add further sources to the `SOURCES` list in `CMakeLists.txt`.
+
+On Windows x64, `build.bat doctor` checks the SDK and toolchain.
+`build.bat build` configures the Release preset and installs the result under
+`install/bin`. `build.bat run` also launches it. The wrapper reuses the
+generator's SDK selection. In a fresh checkout use
+`build.bat run "C:\dev\vibrance-sdk"` or set `VIBRANCE_ENGINE_ROOT`.
+
+Use `mingwBuild.bat Debug <SDK>` for Windows Debug builds and
+`./unixBuild.sh Release <SDK>` on macOS or Linux.
 
 ## First window
 
