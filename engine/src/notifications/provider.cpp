@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <optional>
 #include <utility>
 
 #if defined(_WIN32) && !defined(VIBRANCE_FORCE_PORTABLE_NOTIFICATION_PROVIDER)
@@ -50,6 +51,7 @@ struct SystemNotificationProvider::Impl
     VibranceWin32InteropActivateNotificationSourceFn activateSource = nullptr;
     VibranceWin32InteropActivateNotificationFn activateNotification = nullptr;
     VibranceWin32InteropResolveApplicationIconFn resolveIcon = nullptr;
+    VibranceWin32InteropPollApplicationIconFn pollIcon = nullptr;
     bool hasNotificationSnapshot = false;
 
 
@@ -111,6 +113,8 @@ struct SystemNotificationProvider::Impl
                 VIBRANCE_WIN32_INTEROP_ACTIVATE_NOTIFICATION_SOURCE_SYMBOL);
         resolveIcon = load<VibranceWin32InteropResolveApplicationIconFn>(
             VIBRANCE_WIN32_INTEROP_RESOLVE_APPLICATION_ICON_SYMBOL);
+        pollIcon = load<VibranceWin32InteropPollApplicationIconFn>(
+            VIBRANCE_WIN32_INTEROP_POLL_APPLICATION_ICON_SYMBOL);
         activateNotification = load<VibranceWin32InteropActivateNotificationFn>(
             VIBRANCE_WIN32_INTEROP_ACTIVATE_NOTIFICATION_SYMBOL);
 
@@ -312,6 +316,19 @@ struct SystemNotificationProvider::Impl
         }
         return { icon.path, icon.revision };
     }
+
+    std::optional<SystemApplicationIcon> poll_application_icon(std::string_view activationTarget)
+    {
+        if (!handle || !pollIcon || activationTarget.empty()) return SystemApplicationIcon {};
+        const std::string target(activationTarget);
+        VibranceWin32ApplicationIcon icon {};
+        const auto state = pollIcon(handle, target.c_str(), &icon, sizeof(icon));
+        if (state == VibranceWin32ApplicationIconStatus::ePending) return std::nullopt;
+        if (state != VibranceWin32ApplicationIconStatus::eResolved ||
+            icon.structSize != sizeof(icon) || icon.path[0] == '\0')
+            return SystemApplicationIcon {};
+        return SystemApplicationIcon { icon.path, icon.revision };
+    }
 #else
     Impl()
     {
@@ -327,6 +344,10 @@ struct SystemNotificationProvider::Impl
     SystemApplicationIcon resolve_application_icon(std::string_view)
     {
         return {};
+    }
+    std::optional<SystemApplicationIcon> poll_application_icon(std::string_view)
+    {
+        return SystemApplicationIcon {};
     }
 #endif
 };
@@ -405,6 +426,17 @@ SystemApplicationIcon SystemNotificationProvider::resolve_application_icon(
     return impl ? impl->resolve_application_icon(activationTarget) :
         SystemApplicationIcon {};
 }
+
+#if defined(_WIN32)
+bool vibrance_poll_notification_application_icon(
+    SystemNotificationProvider& provider, std::string_view activationTarget, SystemApplicationIcon& icon)
+{
+    auto result = provider.impl ? provider.impl->poll_application_icon(activationTarget) : SystemApplicationIcon {};
+    if (!result) return false;
+    icon = std::move(*result);
+    return true;
+}
+#endif
 
 const SystemNotificationSnapshot& SystemNotificationProvider::snapshot() const
 {

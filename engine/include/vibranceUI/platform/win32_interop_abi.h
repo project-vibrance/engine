@@ -179,6 +179,20 @@ using VibranceWin32InteropResolveApplicationIconFn =
         VibranceWin32ApplicationIcon*,
         std::uint32_t);
 
+enum class VibranceWin32ApplicationIconStatus : std::uint32_t
+{
+    ePending,
+    eResolved,
+    eUnavailable
+};
+
+using VibranceWin32InteropPollApplicationIconFn =
+    VibranceWin32ApplicationIconStatus(VIBRANCE_WIN32_INTEROP_CALL*)(
+        VibranceWin32InteropHandle,
+        const char*,
+        VibranceWin32ApplicationIcon*,
+        std::uint32_t);
+
 constexpr const char* VIBRANCE_WIN32_INTEROP_ABI_VERSION_SYMBOL =
     "vibrance_win32_interop_abi_version";
 constexpr const char* VIBRANCE_WIN32_INTEROP_CREATE_SYMBOL =
@@ -207,5 +221,7 @@ VIBRANCE_WIN32_INTEROP_ACTIVATE_NOTIFICATION_SOURCE_SYMBOL =
 constexpr const char*
 VIBRANCE_WIN32_INTEROP_RESOLVE_APPLICATION_ICON_SYMBOL =
     "vibrance_win32_interop_resolve_application_icon";
+constexpr const char* VIBRANCE_WIN32_INTEROP_POLL_APPLICATION_ICON_SYMBOL =
+    "vibrance_win32_interop_poll_application_icon";
 
 #undef VIBRANCE_WIN32_INTEROP_CALL

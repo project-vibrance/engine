@@ -232,8 +232,16 @@ std::wstring thumbnail_extension(const std::vector<std::uint8_t>& bytes)
     return L".img";
 }
 
+template <typename Operation>
+auto notification_icon_result(const Operation& operation)
+{
+    if (operation.wait_for(500ms) == winrt::Windows::Foundation::AsyncStatus::Started)
+        winrt::throw_hresult(HRESULT_FROM_WIN32(ERROR_TIMEOUT));
+    return operation.GetResults();
+}
+
 std::vector<std::uint8_t> read_stream_bytes(
-    const IRandomAccessStream& stream)
+    const IRandomAccessStream& stream, bool notificationIcon = false)
 {
     std::vector<std::uint8_t> result;
     stream.Seek(0u);
@@ -244,10 +252,11 @@ std::vector<std::uint8_t> read_stream_bytes(
         return result;
     }
     Buffer buffer(static_cast<std::uint32_t>(streamSize));
-    const auto filled = stream.ReadAsync(
+    const auto read = stream.ReadAsync(
         buffer,
         static_cast<std::uint32_t>(streamSize),
-        InputStreamOptions::None).get();
+        InputStreamOptions::None);
+    const auto filled = notificationIcon ? notification_icon_result(read) : read.get();
     DataReader reader = DataReader::FromBuffer(filled);
     result.resize(reader.UnconsumedBufferLength());
     reader.ReadBytes(winrt::array_view<std::uint8_t>(result));
@@ -403,12 +412,12 @@ bool cache_icon(
                 height,
                 BitmapAlphaMode::Straight);
         InMemoryRandomAccessStream encoded;
-        const auto encoder = BitmapEncoder::CreateAsync(
-            BitmapEncoder::PngEncoderId(), encoded).get();
+        const auto encoder = notification_icon_result(BitmapEncoder::CreateAsync(
+            BitmapEncoder::PngEncoderId(), encoded));
         encoder.SetSoftwareBitmap(softwareBitmap);
-        encoder.FlushAsync().get();
+        notification_icon_result(encoder.FlushAsync());
         return cache_encoded_thumbnail(
-            read_stream_bytes(encoded),
+            read_stream_bytes(encoded, true),
             revision,
             path,
             L".png");
@@ -547,18 +556,18 @@ bool cache_thumbnail(
     {
         try
         {
-            const auto source = reference.OpenReadAsync().get();
-            const auto decoder = BitmapDecoder::CreateAsync(source).get();
-            const auto bitmap = decoder.GetSoftwareBitmapAsync(
+            const auto source = notification_icon_result(reference.OpenReadAsync());
+            const auto decoder = notification_icon_result(BitmapDecoder::CreateAsync(source));
+            const auto bitmap = notification_icon_result(decoder.GetSoftwareBitmapAsync(
                 BitmapPixelFormat::Bgra8,
-                BitmapAlphaMode::Premultiplied).get();
+                BitmapAlphaMode::Premultiplied));
             InMemoryRandomAccessStream encoded;
-            const auto encoder = BitmapEncoder::CreateAsync(
+            const auto encoder = notification_icon_result(BitmapEncoder::CreateAsync(
                 BitmapEncoder::PngEncoderId(),
-                encoded).get();
+                encoded));
             encoder.SetSoftwareBitmap(bitmap);
-            encoder.FlushAsync().get();
-            bytes = read_stream_bytes(encoded);
+            notification_icon_result(encoder.FlushAsync());
+            bytes = read_stream_bytes(encoded, true);
             encodedAsPng = !bytes.empty();
         }
         catch (...)
@@ -569,7 +578,9 @@ bool cache_thumbnail(
     }
     if (bytes.empty())
     {
-        bytes = read_stream_bytes(reference.OpenReadAsync().get());
+        const auto open = reference.OpenReadAsync();
+        bytes = read_stream_bytes(
+            normalizeToPng ? notification_icon_result(open) : open.get(), normalizeToPng);
     }
     if (bytes.empty())
     {
@@ -973,7 +984,61 @@ public:
         return destination->path[0] != '\0';
     }
 
+    VibranceWin32ApplicationIconStatus poll_application_icon(
+        const char* appUserModelId,
+        VibranceWin32ApplicationIcon* destination,
+        std::uint32_t destinationSize)
+    {
+        using Status = VibranceWin32ApplicationIconStatus;
+        if ((featureMask & VIBRANCE_WIN32_INTEROP_NOTIFICATIONS) == 0u ||
+            !appUserModelId || appUserModelId[0] == '\0' ||
+            !destination || destinationSize < sizeof(*destination))
+            return Status::eUnavailable;
+
+        std::lock_guard lock(mutex);
+        if (stopping) return Status::eUnavailable;
+        if (applicationIcon && !applicationIcon->result) return Status::ePending;
+        if (applicationIcon && applicationIcon->target == appUserModelId)
+        {
+            *destination = *applicationIcon->result;
+            applicationIcon.reset();
+            return destination->path[0] != '\0' ? Status::eResolved : Status::eUnavailable;
+        }
+        applicationIcon = ApplicationIconRequest { appUserModelId };
+        wake.notify_one();
+        return Status::ePending;
+    }
+
 private:
+    struct ApplicationIconRequest
+    {
+        std::string target;
+        bool queued = true;
+        std::optional<VibranceWin32ApplicationIcon> result;
+    };
+
+    void resolve_queued_application_icon()
+    {
+        std::string target;
+        {
+            std::lock_guard lock(mutex);
+            if (!applicationIcon || !applicationIcon->queued || stopping) return;
+            target = applicationIcon->target;
+            applicationIcon->queued = false;
+        }
+        VibranceWin32ApplicationIcon icon {};
+        try
+        {
+            if (!resolve_application_icon(target.c_str(), &icon, sizeof(icon))) icon = {};
+        }
+        catch (...)
+        {
+            icon = {};
+        }
+        std::lock_guard lock(mutex);
+        applicationIcon->result = icon;
+    }
+
     struct EventReceiver
     {
         enum class Event { eMedia, eMediaProperties, eNotification };
@@ -2156,6 +2221,7 @@ private:
         const auto pending = [this] {
             return stopping || !commands.empty() || pendingSeekRequest.has_value() ||
                 !notificationDismissals.empty() || !notificationActivations.empty() ||
+                (applicationIcon && applicationIcon->queued) ||
                 notificationChangePending || mediaChangePending;
         };
         if (deadline == std::chrono::steady_clock::time_point::max()) wake.wait(lock, pending);
@@ -2374,6 +2440,7 @@ private:
                         (notificationChangedSubscribed ? 3s : 500ms);
                 }
 
+                resolve_queued_application_icon();
                 auto deadline = manager ? nextMediaRefresh :
                     std::chrono::steady_clock::time_point::max();
                 if (manager && mediaRefreshRequested) deadline = std::min(deadline, earliestMediaEventRefresh);
@@ -2410,6 +2477,7 @@ private:
     std::uint64_t seekGeneration = 0u;
     std::deque<std::uint32_t> notificationDismissals;
     std::deque<std::string> notificationActivations;
+    std::optional<ApplicationIconRequest> applicationIcon;
     VibranceWin32MediaSnapshot snapshot {};
     Win32PlaybackQualityProbe::Request publishedSeekSource;
     VibranceWin32NotificationSnapshot notificationSnapshot {};
@@ -2453,6 +2521,7 @@ private:
 #pragma comment(linker, "/EXPORT:vibrance_win32_interop_activate_notification_source=_vibrance_win32_interop_activate_notification_source")
 #pragma comment(linker, "/EXPORT:vibrance_win32_interop_activate_notification=_vibrance_win32_interop_activate_notification")
 #pragma comment(linker, "/EXPORT:vibrance_win32_interop_resolve_application_icon=_vibrance_win32_interop_resolve_application_icon")
+#pragma comment(linker, "/EXPORT:vibrance_win32_interop_poll_application_icon=_vibrance_win32_interop_poll_application_icon")
 #endif
 
 extern "C" __declspec(dllexport) std::uint32_t __cdecl
@@ -2715,6 +2784,24 @@ vibrance_win32_interop_resolve_application_icon(
         }
         return 0u;
     }
+}
+
+extern "C" __declspec(dllexport) VibranceWin32ApplicationIconStatus __cdecl
+vibrance_win32_interop_poll_application_icon(
+    VibranceWin32InteropHandle handle,
+    const char* appUserModelId,
+    VibranceWin32ApplicationIcon* destination,
+    std::uint32_t destinationSize)
+{
+    try
+    {
+        if (auto* bridge = static_cast<Win32InteropBridge*>(handle))
+            return bridge->poll_application_icon(appUserModelId, destination, destinationSize);
+    }
+    catch (...)
+    {
+    }
+    return VibranceWin32ApplicationIconStatus::eUnavailable;
 }
 
 #endif

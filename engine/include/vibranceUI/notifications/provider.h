@@ -63,6 +63,11 @@ struct SystemApplicationIcon
     std::uint64_t revision = 0u;
 };
 
+#if defined(_WIN32)
+class SystemNotificationProvider;
+extern "C" VIBRANCE_ENGINE_API bool vibrance_poll_notification_application_icon(
+    SystemNotificationProvider& provider, std::string_view activationTarget, SystemApplicationIcon& icon);
+#endif
 
 
 class VIBRANCE_ENGINE_API SystemNotificationProvider
@@ -105,6 +110,10 @@ public:
     const SystemNotificationSnapshot& snapshot() const;
 
 private:
+#if defined(_WIN32)
+    friend VIBRANCE_ENGINE_API bool vibrance_poll_notification_application_icon(
+        SystemNotificationProvider& provider, std::string_view activationTarget, SystemApplicationIcon& icon);
+#endif
     struct Impl;
     std::unique_ptr<Impl> impl;
 };
