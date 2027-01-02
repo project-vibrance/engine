@@ -763,6 +763,7 @@ bool CompositionPresenter::set_regions(
             (capByte(region.capColour[0]) << 8u) | (capByte(region.capColour[1]) << 16u) |
             (capByte(region.capColour[2]) << 24u)) : 0u;
         if (region.liquidPreserveBackdropColour) native.paintCapGradient |= 2u;
+        if (region.contentCapGradient) native.paintCapGradient |= 4u;
         native.flags = (region.clipRawBackdropToShape ? 1u : 0u) |
             (region.liquidRimAnimated ? 0u : 2u);
         std::copy(region.capGradient.begin(), region.capGradient.end(), native.capGradient);

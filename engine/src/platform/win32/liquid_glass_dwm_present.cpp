@@ -583,6 +583,7 @@ bool translate_region(const LiquidDwmRegion& published,
     region.cornerRadius = published.cornerRadius;
     region.edgeThickness = published.edgeThickness;
     region.refractionStrength = published.refractionStrength;
+    region.lensScale = published.lensScale;
     region.dispersionStrength = published.dispersionStrength;
     region.blurRadius = published.blurRadius;
     region.rimStrength = published.rimStrength;
@@ -1330,7 +1331,7 @@ bool start_windows10_hooks(const std::uint8_t* base, std::uint32_t imageSize)
     GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
         reinterpret_cast<LPCWSTR>(&windows10_common_emit_hook), &pinned);
     detail(253, 19045);
-    detail(liquidDwmRuntimeCapabilities, liquidDwmPreserveBackdropColour);
+    detail(liquidDwmRuntimeCapabilities, liquidDwmPreserveBackdropColour | liquidDwmArcLens);
     stage(5);
     windows10Lifecycle.sample();
     stage(11);
@@ -1598,7 +1599,7 @@ bool start_extension()
         GET_MODULE_HANDLE_EX_FLAG_PIN,
         reinterpret_cast<LPCWSTR>(&content_draw_hook), &pinned);
     stage(5);
-    detail(liquidDwmRuntimeCapabilities, liquidDwmPreserveBackdropColour);
+    detail(liquidDwmRuntimeCapabilities, liquidDwmPreserveBackdropColour | liquidDwmArcLens);
     if (!SetEvent(readyEvent)) return false;
     stage(11);
     return true;

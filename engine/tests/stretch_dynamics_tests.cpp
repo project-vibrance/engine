@@ -388,13 +388,41 @@ int main()
         }
     }
     {
-        const glm::vec2 capsule { 72.0f, 32.0f };
-        const auto stretched = ui_stretch_liquid_thumb(capsule, 1.0f, 1.0f);
-        passed &= expect(stretched.x > capsule.x * 1.25f && stretched.y < capsule.y &&
-            close(ui_capsule_area(stretched), ui_capsule_area(capsule), 0.01f),
-            "A moving glass thumb must widen without inflating its projected area");
-        passed &= expect(ui_stretch_liquid_thumb(capsule, 0.0f, 1.0f) == capsule,
-            "A stationary glass thumb must retain its authored lifted size");
+        Renderer2DScene joinedScene;
+        auto& registry = joinedScene.registry();
+        const auto window = joinedScene.create_shape({}, { 300.0f, 200.0f },
+            make_solid_style("#FFFFFFFF"), Renderer2DPrimitive::eRoundedRectangle);
+        registry.get<ShapeComponent>(window).cornerRadius = 24.0f;
+        registry.emplace<Mask2DComponent>(window);
+        const auto joined = joinedScene.create_shape({ 20.0f, 20.0f }, { 200.0f, 160.0f },
+            make_solid_style("#FFFFFFCC"), Renderer2DPrimitive::eLiquidUnion);
+        registry.emplace<Parent2DComponent>(joined, Parent2DComponent { window });
+        registry.emplace<LiquidGlassComponent>(joined).material = GlassMaterial::eLiquid;
+        registry.emplace<LiquidGlassContact2DComponent>(joined, LiquidGlassContact2DComponent { { 0.4f, 0.2f }, 60.0f, 0.5f });
+        LiquidUnion2DComponent shapes { { 0.1f, 0.1f, 0.5f, 0.2f } };
+        shapes.set_second({ 0.2f, 0.3f, 0.6f, 0.5f }, 0.25f);
+        registry.emplace<LiquidUnion2DComponent>(joined, shapes);
+        registry.emplace_or_replace<Renderer2DCacheComponent>(joined).mode = Renderer2DCacheMode::eDynamic;
+        passed &= expect(shapes.second == glm::vec4(0.2f, 0.3f, 0.6f + 4.0f * 32.0f, 0.5f),
+            "A joined outline must carry its taper without changing the component layout");
+        const auto plan = joinedScene.build_render_plan(1.0, 0u);
+        unsigned bodies = 0u, highlights = 0u;
+        for (const auto& batch : plan.shapes)
+        {
+            if (batch.entity != joined) continue;
+            passed &= expect((batch.flags & eRenderer2DStyleShapeMask) != 0u &&
+                batch.uvRect == shapes.first && batch.color2 == shapes.second && batch.effect1 != shapes.second,
+                "A masked joined outline must keep both of its shapes beside the inherited mask");
+            if ((batch.flags & eRenderer2DStyleLiquidContact) == 0u) ++bodies;
+            else
+            {
+                ++highlights;
+                passed &= expect(batch.color1 == glm::vec4(0.4f, 0.2f, 60.0f, 0.0f),
+                    "Contact lighting must not replace the joined outline");
+            }
+        }
+        passed &= expect(bodies == 1u && highlights == 1u,
+            "A joined outline must emit one body and one contact light");
     }
     for (bool legacy : { false, true })
     {
@@ -422,7 +450,7 @@ int main()
         ui_update_stretch_dynamics_settling(liquidScene, input, 1.0);
         for (unsigned frame = 1u; frame <= 30u; ++frame)
             ui_update_stretch_dynamics_settling(liquidScene, input, 1.0 + frame / 120.0);
-        const float pressHeight = legacy ? 1.04f : 1.06f;
+        const float pressHeight = legacy ? 1.04f : 1.0f + 3.0f / 180.0f;
         passed &= expect(dynamics.scale.x > 1.01f && close(dynamics.scale.y, pressHeight, 0.005f) &&
             registry.all_of<LiquidGlassContact2DComponent>(lens),
             "Pressing a lens must lift its cap and form a feathered contact light");

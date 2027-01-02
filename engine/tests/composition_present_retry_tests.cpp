@@ -36,6 +36,18 @@ int main()
         !transientDisplay.may_prepare(false, 256u),
         "An ordinary latency signal must reset the transient deferral interval");
 
+    CompositionFramePacing pacing;
+    check(pacing.may_prepare(0), "The first atomic frame must not wait for an earlier one");
+    pacing.committed(1000, 6000, 1000000, 200u, 1u);
+    check(!pacing.may_prepare(5999) && pacing.may_prepare(6000),
+        "An atomic frame must wait for the compositor to take the previous one");
+    pacing.committed(7000, 6000, 1000000, 200u, 1u);
+    check(!pacing.may_prepare(11999) && pacing.may_prepare(12000),
+        "A stale frame estimate must fall back to the display's refresh period");
+    pacing.committed(20000, 900000000, 1000000, 0u, 0u);
+    check(pacing.may_prepare(20000 + 1000000 / 60),
+        "An implausible frame estimate must never stall a window");
+
     CompositionPresentStall transition;
     check(!transition.needs_recovery(VIBRANCE_COMPOSITION_PRESENT_DEFERRED, true, 0u) &&
         !transition.needs_recovery(VIBRANCE_COMPOSITION_PRESENT_DEFERRED, true, 999u) &&

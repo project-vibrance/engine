@@ -341,7 +341,7 @@ float primitive_sdf(
         return sd_liquid_bridge(p, halfSize, pc.uvRect.x);
     }
     if (primitive == PRIMITIVE_LIQUID_UNION) {
-        return sd_liquid_union(pixel, rect, pc.uvRect, pc.effect1);
+        return sd_liquid_union(pixel, rect, pc.uvRect, pc.color2);
     }
     if (primitive != PRIMITIVE_RECTANGLE && useCornerRadii) {
         return sd_rounded_box_corners(p, halfSize, cornerRadii);
@@ -404,18 +404,18 @@ float shape_mask_alpha(float2 pixel, float softness) {
 
 float4 fill_color(float2 uv) {
     if ((pc.data.y & STYLE_LIQUID_CONTACT) != 0u) {
-        float2 delta = (uv - pc.uvRect.xy) * pc.rect.zw;
-        float r = length(delta) / max(pc.uvRect.z, 0.5);
+        float2 delta = (uv - pc.color1.xy) * pc.rect.zw;
+        float r = length(delta) / max(pc.color1.z, 0.5);
 
         float feather = exp(-2.0 * r * r);
-        return float4(pc.color0.rgb, pc.color0.a * feather);
+        return float4(pc.color0.rgb, pc.color1.w + pc.color0.a * feather * (1.0 - pc.color1.w));
     }
     if ((pc.data.y & STYLE_GRADIENT) == 0u) {
         return pc.color0;
     }
 
     if (primitive_type() == PRIMITIVE_LIQUID_UNION) {
-        return lerp(pc.color0, pc.color1, liquid_union_gradient(uv.y, pc.uvRect, pc.effect1));
+        return lerp(pc.color0, pc.color1, liquid_union_gradient(uv.y, pc.uvRect, pc.color2));
     }
     if (primitive_type() == PRIMITIVE_LIQUID_BRIDGE) {
 
@@ -454,14 +454,14 @@ float4 compose_shape_layers(float4 body, float bodyCoverage, float4 outline, flo
 }
 
 float4 desktop_liquid_rim(float4 body, float2 pixel, float distance) {
-    float width = glass_rim_width(min(pc.rect.z, pc.rect.w));
-    if (distance < -5.0 * width) {
+    uint settings = uint(-pc.effect0.y);
+    float width = max(float(settings >> 17u) / 8.0, 0.5);
+    if (distance < -8.0 * width) {
         return body;
     }
 
-    uint settings = uint(-pc.effect0.y);
     float strength = float(settings & 255u) / 255.0;
-    uint phase = settings >> 8u;
+    uint phase = (settings >> 8u) & 511u;
     const float2 dx = float2(0.5, 0.0);
     const float2 dy = float2(0.0, 0.5);
     float2 normal = float2(shape_sdf(pixel + dx) - shape_sdf(pixel - dx),
@@ -471,7 +471,7 @@ float4 desktop_liquid_rim(float4 body, float2 pixel, float distance) {
         float(phase - 1u) * TWO_PI / 255.0 + (pixel.x - pc.rect.x) / pc.rect.z * 3.14159265 + normal.y * 0.8);
     float highlight, shade;
     glass_rim_response(distance, width, normal.x, normal.y, strength, light, false, highlight, shade);
-    highlight *= 2.2;
+    highlight *= 0.24;
     float base = body.a * (1.0 - highlight - shade);
     float alpha = base + highlight + shade;
     return float4((body.rgb * base + highlight) / max(alpha, 0.0001), alpha);

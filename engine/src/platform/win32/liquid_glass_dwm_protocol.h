@@ -34,6 +34,7 @@ inline constexpr std::uint32_t liquidDwmRenderFailureResult = 249;
 
 inline constexpr std::uint32_t liquidDwmRuntimeCapabilities = 250;
 inline constexpr std::uint32_t liquidDwmPreserveBackdropColour = 1u;
+inline constexpr std::uint32_t liquidDwmArcLens = 2u;
 inline constexpr wchar_t liquidDwmDrawDiagnosticsName[] =
     L"Local\\VibranceLiquidGlassDwmDrawDiagnosticsV1";
 
@@ -179,7 +180,7 @@ struct alignas(8) LiquidDwmRegion
     std::uint32_t hasExclusion = 0u;
 
     std::uint32_t paintCapGradient = 0u;
-    std::uint32_t maskReserved = 0u;
+    float lensScale = 0.0f;
     float capGradient[4] { 0.98f, 0.015f, 0.0f, 1.0f };
     LiquidDwmContour contours[3] {};
     LiquidDwmContour exclusion {};

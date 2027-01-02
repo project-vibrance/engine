@@ -545,7 +545,7 @@ inline void ui_apply_stretch_dynamics_visual(
     visual.scaleOrigin = dynamics.scaleOrigin;
     visual.blurRadius = std::max(dynamics.blurRadius, 0.0f);
     visual.opacity = 1.0f;
-    if (liquidMotion && dynamics.contact > 0.0001f)
+    if (liquidMotion && (dynamics.contact > 0.0001f || dynamics.flash > 0.001f))
     {
         const auto rect = ui_entity_visual_framebuffer_rect(registry, entity);
         const glm::vec2 size = glm::max(glm::vec2(rect.z, rect.w), glm::vec2(1.0f));
@@ -553,9 +553,18 @@ inline void ui_apply_stretch_dynamics_visual(
         const glm::vec2 nearest = glm::clamp(point, glm::vec2(rect), glm::vec2(rect) + size);
         const float diameter = std::min(size.x, size.y);
         const float proximity = std::exp(-glm::length(point - nearest) / (diameter * 0.65f));
-        registry.emplace_or_replace<LiquidGlassContact2DComponent>(entity,
-            LiquidGlassContact2DComponent { (point - glm::vec2(rect)) / size,
-                diameter * 2.4f, std::clamp(dynamics.contact, 0.0f, 1.0f) * proximity * 0.16f });
+        LiquidGlassContact2DComponent light { (point - glm::vec2(rect)) / size,
+            diameter * 2.4f, std::clamp(dynamics.contact, 0.0f, 1.0f) * proximity * 0.16f };
+        if (registry.any_of<ButtonInputComponent>(entity))
+        {
+            const auto* style = registry.try_get<ShapeStyleComponent>(entity);
+            const bool lightFace = style && style->color0.a > 0.4f &&
+                std::min({ style->color0.r, style->color0.g, style->color0.b }) > 0.8f;
+            light.radius = 45.0f * scene.display_scale();
+            light.opacity *= lightFace ? 0.0f : 0.45f;
+            light.flash = dynamics.flash * (lightFace ? -0.075f : 0.16f);
+        }
+        registry.emplace_or_replace<LiquidGlassContact2DComponent>(entity, light);
     }
     else registry.remove<LiquidGlassContact2DComponent>(entity);
     ui_mark_direct_manipulation_dirty(scene, entity, 0.08f);
@@ -628,8 +637,9 @@ inline bool ui_begin_stretch_dynamics(
         if ((dynamics->options.axes & eStretchDynamicsVertical) != 0u)
             dynamics->targetScaleOrigin.y = dynamics->baseRect.y +
                 (dynamics->grabSide.y < 0.0f ? dynamics->baseRect.w : 0.0f);
+        ui_target_cross_compression(*dynamics);
     }
-    if (liquidMotion) ui_target_liquid_stretch(*dynamics, ui_uses_legacy_liquid_elasticity(registry, entity));
+    if (liquidMotion) ui_target_liquid_stretch(*dynamics, ui_uses_legacy_liquid_elasticity(registry, entity), scene.display_scale());
     if (!retainMotion)
     {
         dynamics->scaleOrigin = dynamics->targetScaleOrigin;
@@ -639,10 +649,12 @@ inline bool ui_begin_stretch_dynamics(
     {
         dynamics->offset = dynamics->offsetVelocity = {};
         dynamics->contact = dynamics->contactVelocity = 0.0f;
+        dynamics->flash = 0.0f;
         dynamics->blurRadius = dynamics->blurVelocity = 0.0f;
     }
     dynamics->inwardProgress = 0.0f;
     dynamics->lastUpdateSeconds = 0.0;
+    if (liquidMotion && registry.any_of<ButtonInputComponent>(entity)) dynamics->flash = 1.0f;
     state.activeStretchDynamics = entity;
     ui_apply_stretch_dynamics_visual(scene, entity, *dynamics);
     return true;
@@ -709,6 +721,7 @@ inline bool ui_release_stretch_dynamics(
     }
     dynamics->dragging = false;
     dynamics->settling = true;
+    dynamics->flash *= 0.6f;
     const StretchDynamicsEvent event = ui_stretch_dynamics_event(
         entity,
         hasPoint ? point : dynamics->pressPoint + dynamics->displacement,
@@ -841,9 +854,11 @@ inline bool ui_update_stretch_dynamics_drag(
             dynamics->displacement.y,
             dynamics->grabSide.y,
             dynamics->baseRect.w,
-            options.dragResistance,
-            options.maximumStretch,
-            options.maximumCompression,
+            options.compressionResistance > 0.0f &&
+                    dynamics->displacement.y * dynamics->grabSide.y < 0.0f ?
+                options.compressionResistance : options.dragResistance,
+            options.verticalLimits.x > 0.0f ? options.verticalLimits.x : options.maximumStretch,
+            options.verticalLimits.y > 0.0f ? options.verticalLimits.y : options.maximumCompression,
             options.dragDeadZone,
             options.elasticEdges);
     }
@@ -860,7 +875,8 @@ inline bool ui_update_stretch_dynamics_drag(
             dynamics->baseRect.y + dynamics->baseRect.w * 0.5f
     };
     const bool liquidMotion = ui_stretch_uses_liquid_motion(registry, entity, options);
-    if (liquidMotion) ui_target_liquid_stretch(*dynamics, ui_uses_legacy_liquid_elasticity(registry, entity));
+    if (!liquidMotion) ui_target_cross_compression(*dynamics);
+    if (liquidMotion) ui_target_liquid_stretch(*dynamics, ui_uses_legacy_liquid_elasticity(registry, entity), scene.display_scale());
 
     dynamics->inwardProgress = 0.0f;
     const float inwardDirectionLength = glm::length(options.inwardDirection);
@@ -958,31 +974,44 @@ inline void ui_update_stretch_dynamics_settling(
                 const auto previousOffset = dynamics.offset;
                 const float previousContact = dynamics.contact;
                 const float previousBlur = dynamics.blurRadius;
-                const float response = dynamics.options.dragResponse > 0.0f ? dynamics.options.dragResponse : 0.18f;
+                const float previousFlash = dynamics.flash;
+                const bool pressing = elastic && !dynamics.dragMoved && dynamics.options.grabScale <= 1.0f;
+                const float response = pressing ? 0.09f :
+                    dynamics.options.dragResponse > 0.0f ? dynamics.options.dragResponse : 0.18f;
                 for (int axis = 0; axis < 2; ++axis)
                 {
                     dynamics.scale[axis] = ui_stretch_dynamics_spring_step(
                         dynamics.scale[axis], dynamics.scaleVelocity[axis], dynamics.targetScale[axis],
-                        delta, response, elastic ? 0.68f : 0.78f);
+                        delta, response, pressing ? 1.0f : elastic ? 0.68f : 0.78f);
                     dynamics.scaleOrigin[axis] = ui_stretch_dynamics_spring_step(
                         dynamics.scaleOrigin[axis], dynamics.scaleOriginVelocity[axis], dynamics.targetScaleOrigin[axis],
                         delta, response, 1.0f);
                     dynamics.offset[axis] = ui_stretch_dynamics_spring_step(
                         dynamics.offset[axis], dynamics.offsetVelocity[axis], dynamics.targetOffset[axis],
-                        delta, response, 0.82f);
+                        delta, response, liquidMotion ? 0.82f : 0.78f);
                 }
                 if (liquidMotion)
                 {
-                    ui_damped_spring_step(dynamics.contact, dynamics.contactVelocity, 1.0f, delta, 38.0f, 1.0f);
+                    ui_damped_spring_step(dynamics.contact, dynamics.contactVelocity, 1.0f, delta, 26.0f, 1.0f);
+                    if (dynamics.flash > 0.0f)
+                    {
+                        const auto held = ui_entity_visual_framebuffer_rect(registry, entity);
+                        const auto point = dynamics.pressPoint + dynamics.displacement;
+                        const bool inside = point.x >= held.x && point.y >= held.y &&
+                            point.x <= held.x + held.z && point.y <= held.y + held.w;
+                        dynamics.flash = inside ? 1.0f :
+                            std::max(dynamics.flash * std::exp(-14.0f * static_cast<float>(delta)), 0.01f);
+                    }
                     const float shortSide = std::min(dynamics.baseRect.z, dynamics.baseRect.w);
                     const float aspect = shortSide / std::max({ dynamics.baseRect.z, dynamics.baseRect.w, 1.0f });
-                    const float contactBlur = std::min(shortSide * 0.035f, 3.0f) * aspect * aspect * dynamics.contact;
+                    const float contactBlur = elastic ? 0.0f : std::min(shortSide * 0.035f, 3.0f) * aspect * aspect * dynamics.contact;
                     const float progress = dynamics.inwardProgress;
                     const float targetBlur = std::max(contactBlur, dynamics.options.inwardBlurRadius * progress * progress * (3.0f - 2.0f * progress));
                     ui_damped_spring_step(dynamics.blurRadius, dynamics.blurVelocity, targetBlur, delta, 38.0f, 1.0f);
                 }
                 if (previousScale != dynamics.scale || previousOrigin != dynamics.scaleOrigin ||
-                    previousOffset != dynamics.offset || previousContact != dynamics.contact || previousBlur != dynamics.blurRadius)
+                    previousOffset != dynamics.offset || previousContact != dynamics.contact || previousBlur != dynamics.blurRadius ||
+                    previousFlash != dynamics.flash)
                     ui_apply_stretch_dynamics_visual(scene, entity, dynamics);
             }
             return;
@@ -1003,7 +1032,9 @@ inline void ui_update_stretch_dynamics_settling(
         dynamics.lastUpdateSeconds = currentTimeSeconds;
         const bool elastic = ui_stretch_uses_liquid_motion(registry, entity, dynamics.options) &&
             !ui_uses_legacy_liquid_elasticity(registry, entity);
-        const float damping = elastic && dynamics.options.returnDampingFraction == 0.82f ?
+        const bool lifted = elastic && !dynamics.dragMoved && dynamics.options.grabScale <= 1.0f;
+        const float returnResponse = lifted ? 0.12f : dynamics.options.returnResponse;
+        const float damping = lifted ? 1.0f : elastic && dynamics.options.returnDampingFraction == 0.82f ?
             0.68f : dynamics.options.returnDampingFraction;
         for (int axis = 0; axis < 2; ++axis)
         {
@@ -1012,13 +1043,15 @@ inline void ui_update_stretch_dynamics_settling(
                 dynamics.scaleVelocity[axis],
                 1.0f,
                 deltaSeconds,
-                dynamics.options.returnResponse,
+                returnResponse,
                 damping);
             dynamics.offset[axis] = ui_stretch_dynamics_spring_step(
                 dynamics.offset[axis], dynamics.offsetVelocity[axis], 0.0f,
-                deltaSeconds, dynamics.options.returnResponse, damping);
+                deltaSeconds, returnResponse, damping);
         }
-        ui_damped_spring_step(dynamics.contact, dynamics.contactVelocity, 0.0f, deltaSeconds, 42.0f, 1.0f);
+        ui_damped_spring_step(dynamics.contact, dynamics.contactVelocity, 0.0f, deltaSeconds, 24.0f, 1.0f);
+        dynamics.flash *= std::exp(-14.0f * static_cast<float>(std::min(deltaSeconds, 1.0)));
+        if (dynamics.flash < 0.005f) dynamics.flash = 0.0f;
         dynamics.blurRadius = ui_stretch_dynamics_spring_step(
             dynamics.blurRadius,
             dynamics.blurVelocity,
@@ -1032,7 +1065,7 @@ inline void ui_update_stretch_dynamics_settling(
             glm::length(dynamics.scale - glm::vec2(1.0f)) < 0.0008f &&
             glm::length(dynamics.scaleVelocity) < 0.0008f &&
             glm::length(dynamics.offset) < 0.001f && glm::length(dynamics.offsetVelocity) < 0.001f &&
-            dynamics.contact == 0.0f && dynamics.contactVelocity == 0.0f &&
+            dynamics.contact == 0.0f && dynamics.contactVelocity == 0.0f && dynamics.flash == 0.0f &&
             std::abs(dynamics.blurRadius) < 0.0008f &&
             std::abs(dynamics.blurVelocity) < 0.0008f;
         if (settled)
@@ -1287,9 +1320,6 @@ inline void ui_handle_pointer_button(
             {
                 slider->dragging = true;
                 slider->liquidInteraction.point = input.point;
-                slider->liquidPressPoint = input.point;
-                slider->liquidDragMoved = false;
-                slider->liquidDrag.tracking = false;
                 state.activeSlider = sliderOwner;
                 state.pointerInputCapture = sliderOwner;
                 const bool changed = ui_set_slider_value_from_point(scene, sliderOwner, input.point);
@@ -2090,7 +2120,6 @@ inline bool ui_update_slider_drag(
     }
 
     slider->liquidInteraction.point = point;
-    slider->liquidDragMoved = slider->liquidDragMoved || glm::length(point - slider->liquidPressPoint) > 2.0f;
     const bool changed = ui_set_slider_value_from_point(scene, state.activeSlider, point);
     if (!changed)
     {

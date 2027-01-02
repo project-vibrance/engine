@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <optional>
 #include <utility>
 
 namespace
@@ -126,6 +127,66 @@ namespace
             layout->pivot = { 0.5f, 0.5f };
             scene.mark_dirty(view.characters[index]);
         }
+    }
+
+    void roll_character(
+        Engine& engine,
+        entt::entity character,
+        std::string value,
+        double currentTimeSeconds,
+        float direction,
+        float delaySeconds)
+    {
+        constexpr float durationSeconds = 0.7f;
+        Renderer2DScene& scene = engine.renderer2d_scene();
+        auto& registry = scene.registry();
+        const auto play = [&](entt::entity entity, bool outgoing) {
+            DisplayTransition2DComponent transition = {};
+            transition.delaySeconds = delaySeconds;
+            transition.durationSeconds = durationSeconds;
+            transition.fromOpacity = 1.0f;
+            transition.destroyEntityTreeOnComplete = outgoing;
+            scene.play_display_transition(entity, transition, currentTimeSeconds);
+            registry.emplace_or_replace<GlyphRoll2DComponent>(entity, GlyphRoll2DComponent {
+                registry.get<TextComponent>(entity).fontSize, direction, outgoing });
+        };
+        const auto* layer = registry.try_get<RenderLayer2DComponent>(character);
+        const auto* parent = registry.try_get<Parent2DComponent>(character);
+        const auto* text = registry.try_get<TextComponent>(character);
+        const auto* style = registry.try_get<TextStyleComponent>(character);
+        const auto* layout = registry.try_get<Layout2DComponent>(character);
+        if (layer && layer->visible && parent && text && style && layout && !text->text.empty())
+        {
+            const auto parentCopy = *parent;
+            const auto layerCopy = *layer;
+            const auto layoutCopy = *layout;
+            const auto textCopy = *text;
+            const auto styleCopy = *style;
+            const auto* options = registry.try_get<TextLayout2DComponent>(character);
+            const auto optionsCopy = options ? std::optional<TextLayout2DComponent>(*options) : std::nullopt;
+            const auto* atlas = registry.try_get<MSDFGlyphAtlasComponent>(character);
+            const auto atlasCopy = atlas ? std::optional<MSDFGlyphAtlasComponent>(*atlas) : std::nullopt;
+            const entt::entity leaving = scene.create_text(
+                textCopy.text, glm::vec2(0.0f), textCopy.fontSize, styleCopy);
+            registry.emplace_or_replace<TextComponent>(leaving, textCopy);
+            registry.emplace_or_replace<RenderLayer2DComponent>(leaving, layerCopy);
+            registry.emplace_or_replace<Parent2DComponent>(leaving, parentCopy);
+            registry.emplace_or_replace<Layout2DComponent>(leaving, layoutCopy);
+            if (optionsCopy) registry.emplace_or_replace<TextLayout2DComponent>(leaving, *optionsCopy);
+            if (atlasCopy) registry.emplace_or_replace<MSDFGlyphAtlasComponent>(leaving, *atlasCopy);
+            play(leaving, true);
+        }
+        set_text_entity(scene, engine.renderer2d_font_atlas(), character, value);
+        play(character, false);
+    }
+
+    std::string fitted_value(std::string value, std::size_t characterCount)
+    {
+        if (value.size() < characterCount)
+            value.insert(value.begin(), characterCount - value.size(), ' ');
+        else if (value.size() > characterCount)
+            value = value.substr(value.size() - characterCount);
+        return value;
     }
 }
 
@@ -365,4 +426,49 @@ void ui_update_animated_character_text(
         scene,
         engine.renderer2d_font_atlas(),
         view);
+}
+
+void ui_roll_animated_character_text(
+    Engine& engine,
+    UiAnimatedCharacterTextView& view,
+    std::string value,
+    double currentTimeSeconds,
+    bool animated,
+    const UiNumericTextTransition& transition)
+{
+    const std::size_t characterCount = view.characters.size();
+    if (characterCount == 0u)
+    {
+        return;
+    }
+    value = fitted_value(std::move(value), characterCount);
+    view.value.resize(characterCount, ' ');
+    Renderer2DScene& scene = engine.renderer2d_scene();
+    std::size_t rolled = 0u;
+    for (std::size_t index = 0u; index < characterCount; ++index)
+    {
+        if (view.value[index] == value[index])
+        {
+            continue;
+        }
+        const entt::entity character = view.characters[index];
+        const bool visible = value[index] != ' ';
+        const std::string text = visible ? std::string(1u, value[index]) : std::string();
+        const bool digits = std::isdigit(static_cast<unsigned char>(value[index])) != 0 &&
+            std::isdigit(static_cast<unsigned char>(view.value[index])) != 0;
+        if (animated && digits)
+        {
+            roll_character(engine, character, text, currentTimeSeconds,
+                transition.countsDown ? 1.0f : -1.0f,
+                std::max(transition.characterStaggerSeconds, 0.0f) * static_cast<float>(rolled++));
+        }
+        else
+        {
+            scene.clear_display_transition(character);
+            set_visible(scene, character, visible);
+            if (visible) set_text_entity(scene, engine.renderer2d_font_atlas(), character, text);
+        }
+    }
+    view.value = std::move(value);
+    layout_animated_characters(scene, engine.renderer2d_font_atlas(), view);
 }

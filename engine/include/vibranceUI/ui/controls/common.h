@@ -30,6 +30,17 @@
 #include <vibranceUI/ui/surfaces.h>
 #include <vibranceUI/ui/visuals.h>
 
+enum class UiLiquidControlAppearance { eAutomatic, eLight, eDark };
+
+struct UiLiquidControlSurface {
+    bool desktopBackdrop = false;
+    bool cutoutParentPaint = false;
+    bool preserveColour = false;
+    bool alwaysEnabled = false;
+    UiLiquidControlAppearance appearance = UiLiquidControlAppearance::eAutomatic;
+    bool menu = false;
+};
+
 struct UiControlAppearance
 {
     static constexpr Renderer2DPrimitive buttonPrimitive = Renderer2DPrimitive::eSquircle;
@@ -42,9 +53,12 @@ struct UiControlAppearance
     static constexpr float buttonSquirclePower = 4.7f;
     static constexpr float buttonFontSize = 13.5f;
     static constexpr float buttonFontWeight = 460.0f;
-    static constexpr float menuRowHeight = 28.0f;
+    static constexpr float menuRowHeight = 24.0f;
     static constexpr float menuRowCornerRadius = 8.0f;
-    static constexpr glm::vec2 sliderThumbSize { 24.0f, 18.0f };
+    static constexpr float menuPadding = 5.0f;
+    static constexpr float menuCornerRadius = 13.0f;
+    static constexpr float menuFadeSeconds = 0.19f;
+    static constexpr glm::vec2 sliderThumbSize { 24.0f, 20.0f };
 };
 
 struct UiControlHandle

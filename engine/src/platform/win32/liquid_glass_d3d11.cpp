@@ -881,9 +881,22 @@ bool LiquidGlassD3D11::render(ID3D11DeviceContext* context,
         packed.kind[0] = static_cast<float>(contour.shape);
         packed.kind[1] = std::max(contour.cornerRadius, 0.0f);
     };
+    std::array<vibrance::glass::NativeLens, 3> lenses {};
+    vibrance::glass::NativeLens principal {};
     for (std::uint32_t index = 0u; index < region.contourCount; ++index)
+    {
         packContour(region.contours[index], optical.contours[index]);
+        lenses[index] = vibrance::glass::contour_native_lens(region.contours[index], 0.70f, region.blurRadius,
+            region.lensScale > 0.0f ? region.lensScale : 1.0f);
+        if (vibrance::glass::deeper_lens(lenses[index], principal)) principal = lenses[index];
+    }
+    for (std::uint32_t index = 0u; index < region.contourCount; ++index)
+    {
+        optical.contours[index].kind[2] = optical.edgeThickness * lenses[index].edge / std::max(principal.edge, 0.001f);
+        optical.contours[index].kind[3] = optical.refractionStrength * lenses[index].depth / std::max(principal.depth, 0.001f);
+    }
     if (region.hasExclusion) packContour(region.exclusion, optical.exclusion);
+    optical.exclusion.kind[2] = region.lensScale > 0.0f ? region.lensScale : 1.0f;
     context->UpdateSubresource(opticalParameters_.Get(), 0, nullptr,
                                &optical, 0, 0);
     context->PSSetConstantBuffers(0, 1, opticalParameters_.GetAddressOf());

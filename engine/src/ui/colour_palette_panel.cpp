@@ -309,6 +309,8 @@ struct UiColourPalettePanel::Impl
     {
         auto options = ui_panel_dropdown_options(appearanceTheme, chevron, check);
         options.menuWidth = 230.0f;
+        options.rowHoveredTextColor = options.rowTextColor;
+        options.rowHoveredCheckTint = options.rowCheckTint;
         return options;
     }
 
@@ -788,6 +790,7 @@ struct UiColourPalettePanel::Impl
         actions.chevronIcon = {};
         actions.menuWidth = 225.0f;
         actions.maxVisibleItems = 5u;
+        actions.pullDown = true;
         actions.onChanged = [this](int index, std::string_view, const PointerInputEvent&) {
             static constexpr std::array values { Action::eFile, Action::eRename, Action::eRemove, Action::eCopy, Action::eClipboard };
             if (index >= 0 && std::size_t(index) < values.size()) pendingAction = values[std::size_t(index)];
@@ -800,8 +803,6 @@ struct UiColourPalettePanel::Impl
               tr("colour_palette.new_clipboard", "New from Clipboard") }, 6, 0u, std::move(actions));
         actionLabel = menu.label;
         set_text_entity(ui.scene(), font, menu.label, "...");
-        auto& actionMenuLayout = ui.registry().get<Layout2DComponent>(menu.menu);
-        actionMenuLayout.offset.x = (38.0f - 225.0f) * ui.scale().factor.x;
         if (selectedImage == 0u)
         {
             auto& control = ui.registry().get<UiDropdownControlComponent>(menu.root);

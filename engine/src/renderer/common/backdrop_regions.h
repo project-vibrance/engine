@@ -53,6 +53,7 @@ inline bool same_backdrop_region(
             left.hasExclusion == right.hasExclusion &&
             left.clipRawBackdropToShape == right.clipRawBackdropToShape &&
             left.paintCapGradient == right.paintCapGradient &&
+            left.contentCapGradient == right.contentCapGradient &&
             left.capGradient == right.capGradient && left.capColour == right.capColour &&
             left.viewportRect == right.viewportRect && left.viewportFade == right.viewportFade &&
             std::memcmp(left.contours.data(), right.contours.data(),
@@ -68,6 +69,25 @@ inline bool same_backdrop_region(
             close(left.tint.blue, right.tint.blue) &&
             close(left.tint.alpha, right.tint.alpha);
     }
+
+inline void set_content_cap_gradient(SystemBackdropRegion& region, const ShapeStyleComponent* style)
+{
+    region.contentCapGradient = false;
+    if (!style || region.paintCapGradient || style->color0.a < 1.0f) return;
+    if (style->opaque_paint())
+    {
+        region.contentCapGradient = true;
+        region.capGradient = { 1.0f, 1.0f, 0.0f, 1.0f };
+    }
+    else if (style->fill == Renderer2DFill::eLinearGradient &&
+        style->gradientStart.x == style->gradientEnd.x &&
+        style->gradientEnd.y > style->gradientStart.y)
+    {
+        region.contentCapGradient = true;
+        region.capGradient = { style->color0.a, style->color1.a,
+            style->gradientStart.y, style->gradientEnd.y };
+    }
+}
 
 inline std::vector<SystemBackdropRegion> collect_backdrop_regions(
     Renderer2DScene& scene, double renderTimeSeconds, glm::uvec2 renderExtent, glm::uvec2 outputExtent)
@@ -138,6 +158,8 @@ inline std::vector<SystemBackdropRegion> collect_backdrop_regions(
         const float shapeScale = std::max(outputScaleX, outputScaleY);
         if (region.deriveShapeFromEntity)
         {
+            if (region.material == GlassMaterial::eLiquid)
+                set_content_cap_gradient(region, registry.try_get<ShapeStyleComponent>(entity));
             const glm::vec4 radii = ui_layout_corner_radii(registry, entity, shape, framebufferSize) * shapeScale;
 
 
@@ -309,6 +331,7 @@ inline std::vector<SystemBackdropRegion> collect_backdrop_regions(
         merged.hasExclusion = false;
         merged.contourCount = static_cast<std::uint32_t>(count);
         merged.paintCapGradient = group->paintCapGradient;
+        merged.contentCapGradient = false;
         merged.capGradient = group->capGradient;
         merged.capColour = group->capColour;
         for (std::size_t index = 0u; index < count; ++index)

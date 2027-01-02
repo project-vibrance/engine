@@ -10,29 +10,90 @@ independent refraction, blur, rim, dispersion and RGBA tint controls. Backdrop
 sampling is bounded by the surface geometry and the reserved source halo.
 
 At zero blur, glass samples the sharp backdrop at its refracted coordinates;
-refraction does not enable a Gaussian filter. Positive blur diffuses the backdrop.
+refraction does not enable a Gaussian filter. The compressed outer rim averages
+the backdrop across each pixel's refracted footprint to prevent aliasing.
+Positive blur adds the material's local contrast reduction and frosts larger
+panels more strongly than controls. Higher settings rise to a fully frosted face.
 Opaque caps bypass optical sampling. Foreground labels and icons retain their
 normal paint order above the material.
+
+On Windows a surface that paints its own fill keeps the glass behind it out of
+sight wherever that fill is solid. The glass and its rim start where a vertical
+gradient begins to clear, so no rim shows through the soft edge of a solid
+island, card or cap. Surfaces with any other translucent fill keep the whole rim.
+
+Windows with a backdrop region present through a composition drawing surface, so the
+paint and the glass geometry reach the desktop in the same commit. A swap chain is
+presented separately and can show the new paint over the previous glass for a frame.
+The bridge returns to the swap chain if the drawing surface fails.
+
+Glass inside a window samples the content beneath it. A change to that content also
+repaints every glass surface that samples it, not only the changed element.
 
 `LiquidGlassComponent::preserveBackdropColour` preserves source RGB independently
 of refraction, blur and rim. The native Windows equivalent is
 `SystemBackdropRegion::liquidPreserveBackdropColour`. Colour-preserving and
 painted surfaces retain their separate material policies.
 
+The optics are measured from `NSGlassEffectView` on macOS 27.0 at 2x, in a focused
+window with the system Liquid Glass slider at its clearest setting. At 70%
+refraction and 60% rim, zero blur matches the clear style and 15% blur matches the
+regular style. Values between them interpolate. Lengths are in points and follow
+the display scale.
+
+The lens follows a circular arc, `depth * (1 - sqrt(1 - band * band))`, where
+`band` rises from zero at the inner end of the bevel to one at the edge. Its size
+depends only on the shorter side of the shape.
+
+| Style | Bevel width | Depth at the edge |
+| --- | --- | --- |
+| Clear | 36% of the shorter side, up to 20 | 65% of the shorter side, up to 60 |
+| Regular | 25% of the shorter side, up to 20 | 50% of the shorter side, up to 60 |
+
+Flat edges bend content straight inwards. Around a corner the bend turns through
+a square of 1.53 times the corner radius, limited to half the shorter side.
+Neither style separates colours, so matching macOS exactly needs zero dispersion.
+
+The rim lights the top and bottom edges and fades within 7.5 points. The sides
+carry a thin dark line. Regular glass also picks up colour from immediately outside
+its edge. The clear face lifts black slightly and keeps the backdrop's contrast.
+The regular face follows the dark appearance and compresses highlights.
+
+Regular glass changes with size. Controls up to 64 points keep a sharp image over a
+soft one. Between 60 and 108 points the face darkens bright content, and by 165
+points the backdrop is almost fully frosted. Clear glass stays sharp at every size.
+Colour-preserving surfaces bypass the face tone. The material does not draw the
+soft shadow that macOS places around large regular panels.
+
 The portable renderer and Windows optical shader share the refraction profile.
 Generated Metal shaders are checked against the shared HLSL source. Source, replay and
 scratch bounds include the complete optical sampling footprint; viewport and
 shape exclusions constrain output without changing the optical contour.
 
+Joined surfaces size the lens, rim and surround from the nearest member shape,
+blending where two shapes meet. The bounds of the joined region do not affect
+the optics. `LiquidUnion2DComponent::set_second` accepts a taper that narrows
+the second shape towards the first while the two separate.
+
 ## Control response
 
-Slider and switch thumbs begin lifting on pointer press. The existing spring
-expands the thumb, reveals a single live refracted view of the track and fades
-the authored fill and outline. A directional rim, local pointer light and a
-softer, lower shadow convey lift. The clear lens preserves track colour and
-detail without panel tint, blur or dispersion. Release and cancellation return
-the thumb to its resting paint through the same spring. Re-pressing during
-release preserves the spring's momentum.
+Control timing and proportions follow measurements from macOS. Slider and
+switch thumbs begin lifting on pointer press and follow a timed curve in each
+direction: 0.20 seconds for a switch, 0.15 seconds to lift and 0.18 seconds to
+settle for a slider. A held switch thumb grows by 0.91 of its height across and
+0.55 of its height down. A held slider thumb grows to 1.3 times its size. The
+authored fill and outline fade as the thumb becomes clear glass over the track.
+Colour separation follows the edge of the lens, and the shadow drops lower.
+Release and cancellation reverse from the current shape. A dragged switch
+changes state as its thumb crosses the middle of the track.
+
+Glass buttons brighten evenly and grow by three points along their longer side
+while pressed. Both effects ease out on release without a bounce.
+
+A dropdown opens at once with its selected row over the control, stays inside
+the visible bounds, highlights the row under the pointer with the accent colour
+and fades out in 0.19 seconds. Set `UiDropdownOptions::pullDown` for a menu of
+actions, which opens beneath its button without a tick.
 
 The thumb uses the engine shader on DirectX 12, Vulkan and Metal so that its
 displacement and source follow the current track. Authored glass surfaces can
@@ -40,9 +101,13 @@ select native material. Input values, commit callbacks and authored
 gestures keep their existing ownership. A stationary held thumb and a settled
 thumb stop invalidating retained frames once their visual state has settled.
 
-Interactive glass stretches along a pull and compresses across it. Moving
-slider and switch lenses preserve their projected area as they widen. A scene
-or subtree marked with `UiLegacyLiquidElasticity` keeps its authored response.
+Interactive glass stretches along a pull and compresses across it. A scene or
+subtree marked with `UiLegacyLiquidElasticity` keeps its authored response.
+A surface with `liquidMotion` disabled can set `crossCompression` and
+`crossDistance` to narrow around its centre as its free edge is pulled away,
+and `verticalLimits` to give its height separate stretch and compression limits.
+`compressionResistance` sets how readily it squashes when pushed towards its
+anchored edge, and `compressionLift` moves that edge along with the push.
 
 ## Linux desktop backdrop
 
@@ -91,6 +156,12 @@ The [Linux GLFW build](building.md#linux) supplies per-pixel transparency
 on XWayland.
 
 ## Runtime and validation
+
+The client chooses lens values for the running service. A service that reports
+`liquidDwmArcLens` receives the circular-arc lens and sizes joined shapes
+individually. Older services use an earlier profile that is close to linear and
+bends the sides over a wider band than the top and bottom. They receive the closest
+available approximation. The measured lens needs the updated service.
 
 Windows reports optional native controls through its runtime capability word.
 Unsupported controls are withheld from pinned older runtimes while a verified

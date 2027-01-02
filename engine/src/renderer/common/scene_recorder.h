@@ -796,6 +796,28 @@ public:
                 [&](entt::entity entity) {
                     return scene.damage_pending(entity, currentTimeSeconds);
                 });
+
+            std::vector<vibrance::renderer::BackdropDependency> backdropDependencies;
+            const auto include_dependency = [&](const Renderer2DBatch& batch) {
+                const auto reads = make_blur_source_dispatch_bounds(surface, batch);
+                const auto writes = (batch.flags & eRenderer2DStyleLiquidGlass) != 0u ?
+                    make_liquid_output_dispatch_bounds(surface, batch) : make_blur_dispatch_bounds(surface, batch);
+                backdropDependencies.push_back({
+                    { reads.x, reads.y, reads.width, reads.height },
+                    { writes.x, writes.y, writes.width, writes.height } });
+            };
+            const auto include_dependencies = [&](const std::vector<Renderer2DBatch>& batches) {
+                for (const Renderer2DBatch& batch : batches) include_dependency(batch);
+            };
+            include_dependencies(renderPlanCache.panelBlurs);
+            include_dependencies(renderPlanCache.blurs);
+            include_dependencies(cachedLayerPlanCache.cachedPanelBlurs);
+            include_dependencies(cachedLayerPlanCache.cachedBlurs);
+            if (!foregroundBlurContentBounds.empty()) include_dependency(foregroundBlurBatch);
+            const auto dependentDamage = vibrance::renderer::include_backdrop_damage(
+                { trackedDamage.x, trackedDamage.y, trackedDamage.width, trackedDamage.height },
+                backdropDependencies);
+            trackedDamage = { dependentDamage.x, dependentDamage.y, dependentDamage.z, dependentDamage.w };
         }
 
         const DispatchBounds alignedDamage = align_dispatch_bounds_to_workgroups(

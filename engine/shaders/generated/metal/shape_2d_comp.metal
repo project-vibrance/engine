@@ -33,6 +33,17 @@ struct SurfacePoint
     float2 uv;
 };
 
+struct LiquidUnionFields
+{
+    float2 firstSize;
+    float2 secondSize;
+    float firstRadius;
+    float secondRadius;
+    float first;
+    float second;
+    float gap;
+};
+
 static inline __attribute__((always_inline))
 int2 dispatch_origin(constant type_ConstantBuffer_Renderer2DConstants& pc)
 {
@@ -596,6 +607,18 @@ float sd_liquid_bridge(thread const float2& p, thread const float2& halfSize, th
 }
 
 static inline __attribute__((always_inline))
+float liquid_union_taper(thread const float& encoded)
+{
+    return floor(encoded * 0.25) / 128.0;
+}
+
+static inline __attribute__((always_inline))
+float liquid_union_width(thread const float& encoded)
+{
+    return encoded - (4.0 * floor(encoded * 0.25));
+}
+
+static inline __attribute__((always_inline))
 float sd_rounded_box(thread const float2& p, thread const float2& halfSize, thread const float& radius)
 {
     float2 q = abs(p) - precise::max(halfSize - float2(radius), float2(0.0));
@@ -603,38 +626,69 @@ float sd_rounded_box(thread const float2& p, thread const float2& halfSize, thre
 }
 
 static inline __attribute__((always_inline))
-float sd_liquid_union(thread const float2& pixel, thread const float4& bounds, thread const float4& first, thread const float4& second)
+LiquidUnionFields liquid_union_fields(thread const float2& pixel, thread const float4& bounds, thread const float4& first, thread float4& second)
 {
-    float2 firstSize = first.zw * bounds.zw;
-    float2 secondSize = second.zw * bounds.zw;
+    float param_var_encoded = second.z;
+    float taper = liquid_union_taper(param_var_encoded);
+    float param_var_encoded_1 = second.z;
+    second.z = liquid_union_width(param_var_encoded_1);
+    LiquidUnionFields fields;
+    fields.firstSize = first.zw * bounds.zw;
+    fields.secondSize = second.zw * bounds.zw;
     float2 firstCentre = bounds.xy + ((first.xy + (first.zw * 0.5)) * bounds.zw);
     float2 secondCentre = bounds.xy + ((second.xy + (second.zw * 0.5)) * bounds.zw);
-    float firstRadius = precise::min(firstSize.x, firstSize.y) * 0.5;
-    float secondRadius = precise::min(secondSize.x, secondSize.y) * 0.5;
-    float panelCorner = precise::min(secondRadius, bounds.z * 0.119999997317790985107421875);
-    secondRadius = mix(secondRadius, panelCorner, smoothstep(0.37000000476837158203125, 0.89999997615814208984375, second.z));
+    fields.firstRadius = precise::min(fields.firstSize.x, fields.firstSize.y) * 0.5;
+    float full = precise::min(fields.secondSize.x, fields.secondSize.y) * 0.5;
+    fields.secondRadius = mix(full, precise::min(full, bounds.z * 0.119999997317790985107421875), smoothstep(0.4799999892711639404296875, 0.819999992847442626953125, second.z));
     float2 param_var_p = pixel - firstCentre;
-    float2 param_var_halfSize = firstSize * 0.5;
-    float param_var_radius = firstRadius;
-    float a = sd_rounded_box(param_var_p, param_var_halfSize, param_var_radius);
-    float2 param_var_p_1 = pixel - secondCentre;
-    float2 param_var_halfSize_1 = secondSize * 0.5;
-    float param_var_radius_1 = secondRadius;
-    float b = sd_rounded_box(param_var_p_1, param_var_halfSize_1, param_var_radius_1);
-    if (firstRadius < 0.25)
+    float2 param_var_halfSize = fields.firstSize * 0.5;
+    float param_var_radius = fields.firstRadius;
+    fields.first = sd_rounded_box(param_var_p, param_var_halfSize, param_var_radius);
+    float2 local = pixel - secondCentre;
+    float temp_var_ternary;
+    if (firstCentre.y > secondCentre.y)
     {
-        return b;
+        temp_var_ternary = 1.0;
     }
-    if (secondRadius < 0.25)
+    else
     {
-        return a;
+        temp_var_ternary = -1.0;
     }
-    float2 separation = abs(firstCentre - secondCentre) - ((firstSize + secondSize) * 0.5);
-    float radius = precise::min(firstRadius, secondRadius);
-    float proximity = 1.0 - smoothstep(0.0, radius * 0.319999992847442626953125, precise::max(separation.x, separation.y));
+    float facing = temp_var_ternary;
+    float along = fast::clamp(((local.y * facing) / precise::max(fields.secondSize.y, 0.001000000047497451305389404296875)) + 0.5, 0.0, 1.0);
+    float narrow = 1.0 - ((taper * along) * along);
+    local.x /= narrow;
+    float2 param_var_p_1 = local;
+    float2 param_var_halfSize_1 = fields.secondSize * 0.5;
+    float param_var_radius_1 = fields.secondRadius;
+    fields.second = sd_rounded_box(param_var_p_1, param_var_halfSize_1, param_var_radius_1) * narrow;
+    float2 separation = abs(firstCentre - secondCentre) - ((fields.firstSize + fields.secondSize) * 0.5);
+    fields.gap = precise::max(separation.x, separation.y);
+    return fields;
+}
+
+static inline __attribute__((always_inline))
+float sd_liquid_union(thread const float2& pixel, thread const float4& bounds, thread const float4& first, thread const float4& second)
+{
+    float2 param_var_pixel = pixel;
+    float4 param_var_bounds = bounds;
+    float4 param_var_first = first;
+    float4 param_var_second = second;
+    LiquidUnionFields _3475 = liquid_union_fields(param_var_pixel, param_var_bounds, param_var_first, param_var_second);
+    LiquidUnionFields fields = _3475;
+    if (fields.firstRadius < 0.25)
+    {
+        return fields.second;
+    }
+    if (fields.secondRadius < 0.25)
+    {
+        return fields.first;
+    }
+    float radius = precise::min(fields.firstRadius, fields.secondRadius);
+    float proximity = 1.0 - smoothstep(0.0, radius * 0.319999992847442626953125, fields.gap);
     float reach = precise::max(0.00999999977648258209228515625, (radius * 2.0) * proximity);
-    float blend = precise::max(reach - abs(a - b), 0.0) / reach;
-    return precise::min(a, b) - (((reach * blend) * blend) * 0.25);
+    float blend = precise::max(reach - abs(fields.first - fields.second), 0.0) / reach;
+    return precise::min(fields.first, fields.second) - (((reach * blend) * blend) * 0.25);
 }
 
 static inline __attribute__((always_inline))
@@ -727,7 +781,7 @@ float primitive_sdf(thread const float2& pixel, thread const float4& rect, threa
         float2 param_var_pixel_1 = pixel;
         float4 param_var_bounds = rect;
         float4 param_var_first = pc.uvRect;
-        float4 param_var_second = pc.effect1;
+        float4 param_var_second = pc.color2;
         return sd_liquid_union(param_var_pixel_1, param_var_bounds, param_var_first, param_var_second);
     }
     bool temp_var_logical = false;
@@ -958,10 +1012,10 @@ float4 fill_color(thread const float2& uv, constant type_ConstantBuffer_Renderer
 {
     if ((pc.data.y & 33554432u) != 0u)
     {
-        float2 delta = (uv - pc.uvRect.xy) * pc.rect.zw;
-        float r = length(delta) / precise::max(pc.uvRect.z, 0.5);
+        float2 delta = (uv - pc.color1.xy) * pc.rect.zw;
+        float r = length(delta) / precise::max(pc.color1.z, 0.5);
         float feather = exp(((-2.0) * r) * r);
-        return float4(pc.color0.xyz, pc.color0.w * feather);
+        return float4(pc.color0.xyz, pc.color1.w + ((pc.color0.w * feather) * (1.0 - pc.color1.w)));
     }
     if ((pc.data.y & 1u) == 0u)
     {
@@ -971,7 +1025,7 @@ float4 fill_color(thread const float2& uv, constant type_ConstantBuffer_Renderer
     {
         float param_var_y = uv.y;
         float4 param_var_first = pc.uvRect;
-        float4 param_var_second = pc.effect1;
+        float4 param_var_second = pc.color2;
         return mix(pc.color0, pc.color1, float4(liquid_union_gradient(param_var_y, param_var_first, param_var_second)));
     }
     if (vibrance_primitive_type(pc) == 9u)
@@ -1006,88 +1060,60 @@ float glass_clamp(thread const float& value, thread const float& low, thread con
 }
 
 static inline __attribute__((always_inline))
-float glass_rim_width(thread const float& shortSide)
-{
-    float param_var_value = 0.7599999904632568359375 + (shortSide * 0.01200000010430812835693359375);
-    float param_var_low = 0.89999997615814208984375;
-    float param_var_high = 1.89999997615814208984375;
-    return glass_clamp(param_var_value, param_var_low, param_var_high);
-}
-
-static inline __attribute__((always_inline))
 void glass_rim_response(thread const float& _distance, thread const float& width, thread const float& normalX, thread const float& normalY, thread const float& strength, thread const float& light, thread const bool& painted, thread float& highlight, thread float& shade)
 {
     float depth = (-_distance) / width;
-    float facing = (-normalY) - (0.119999997317790985107421875 * normalX);
-    float param_var_value = facing;
-    float param_var_low = 0.0;
-    float param_var_high = 1.0;
-    float key = glass_clamp(param_var_value, param_var_low, param_var_high);
-    float param_var_value_1 = -facing;
-    float param_var_low_1 = 0.0;
-    float param_var_high_1 = 1.0;
-    float counter = glass_clamp(param_var_value_1, param_var_low_1, param_var_high_1);
-    float focus = (key * key) + ((0.87999999523162841796875 * counter) * counter);
-    float direction = focus * (0.7200000286102294921875 + ((0.2800000011920928955078125 * focus) * focus));
-    float temp_var_ternary;
-    if (painted)
-    {
-        temp_var_ternary = 0.949999988079071044921875;
-    }
-    else
-    {
-        temp_var_ternary = 0.319999992847442626953125;
-    }
-    float coreDistance = depth - temp_var_ternary;
-    float temp_var_ternary_1;
-    if (painted)
-    {
-        temp_var_ternary_1 = 0.689999997615814208984375;
-    }
-    else
-    {
-        temp_var_ternary_1 = 0.550000011920928955078125;
-    }
-    float core = exp(((-coreDistance) * coreDistance) / temp_var_ternary_1);
-    float shoulder = depth - 1.64999997615814208984375;
-    float soft = exp(((-shoulder) * shoulder) / 2.650000095367431640625);
-    float edgeDistance = depth - 0.20000000298023223876953125;
-    float contour = exp(((-edgeDistance) * edgeDistance) / 0.5099999904632568359375);
     float side = normalX * normalX;
-    float temp_var_ternary_2;
     if (painted)
     {
-        temp_var_ternary_2 = ((0.550000011920928955078125 * direction) * core) + ((0.026000000536441802978515625 + (0.090999998152256011962890625 * direction)) * soft);
+        float facing = (-normalY) - (0.119999997317790985107421875 * normalX);
+        float param_var_value = facing;
+        float param_var_low = 0.0;
+        float param_var_high = 1.0;
+        float key = glass_clamp(param_var_value, param_var_low, param_var_high);
+        float param_var_value_1 = -facing;
+        float param_var_low_1 = 0.0;
+        float param_var_high_1 = 1.0;
+        float counter = glass_clamp(param_var_value_1, param_var_low_1, param_var_high_1);
+        float focus = (key * key) + ((0.87999999523162841796875 * counter) * counter);
+        float direction = focus * (0.7200000286102294921875 + ((0.2800000011920928955078125 * focus) * focus));
+        float coreDistance = depth - 0.949999988079071044921875;
+        float core = exp(((-coreDistance) * coreDistance) / 0.689999997615814208984375);
+        float shoulder = depth - 1.64999997615814208984375;
+        float soft = exp(((-shoulder) * shoulder) / 2.650000095367431640625);
+        float edgeDistance = depth - 0.20000000298023223876953125;
+        float contour = exp(((-edgeDistance) * edgeDistance) / 0.5099999904632568359375);
+        highlight = (strength * light) * (((0.550000011920928955078125 * direction) * core) + ((0.026000000536441802978515625 + (0.090999998152256011962890625 * direction)) * soft));
+        shade = strength * (((0.2700000107288360595703125 + (0.12999999523162841796875 * side)) * contour) + ((0.064999997615814208984375 * side) * soft));
+        return;
     }
-    else
-    {
-        temp_var_ternary_2 = ((0.185000002384185791015625 * core) + (0.02300000004470348358154296875 * soft)) * direction;
-    }
-    highlight = (strength * light) * temp_var_ternary_2;
-    float temp_var_ternary_3;
-    if (painted)
-    {
-        temp_var_ternary_3 = ((0.2700000107288360595703125 + (0.12999999523162841796875 * side)) * contour) + ((0.064999997615814208984375 * side) * soft);
-    }
-    else
-    {
-        temp_var_ternary_3 = ((0.319999992847442626953125 * side) * side) * contour;
-    }
-    shade = strength * temp_var_ternary_3;
+    float inside = precise::max(depth, 0.0);
+    float upright = normalY * normalY;
+    float param_var_value_2 = (inside - 0.20000000298023223876953125) / 1.10000002384185791015625;
+    float param_var_low_2 = 0.0;
+    float param_var_high_2 = 1.0;
+    float falloff = glass_clamp(param_var_value_2, param_var_low_2, param_var_high_2);
+    float param_var_value_3 = 1.0 - (inside / 7.5);
+    float param_var_low_3 = 0.0;
+    float param_var_high_3 = 1.0;
+    float fade = glass_clamp(param_var_value_3, param_var_low_3, param_var_high_3);
+    float core_1 = ((0.790000021457672119140625 * upright) * sqrt(upright)) * (1.0 - ((falloff * falloff) * (3.0 - (2.0 * falloff))));
+    float tail = (((((0.22300000488758087158203125 * upright) * upright) * upright) * upright) * fade) * fade;
+    highlight = ((strength * light) * (core_1 + tail)) / 0.60000002384185791015625;
+    shade = (((strength * 0.64999997615814208984375) * side) * side) * exp(((-inside) * inside) / 0.36000001430511474609375);
 }
 
 static inline __attribute__((always_inline))
 float4 desktop_liquid_rim(thread const float4& body, thread const float2& pixel, thread const float& _distance, constant type_ConstantBuffer_Renderer2DConstants& pc)
 {
-    float param_var_shortSide = precise::min(pc.rect.z, pc.rect.w);
-    float width = glass_rim_width(param_var_shortSide);
-    if (_distance < ((-5.0) * width))
+    uint settings = uint(-pc.effect0.y);
+    float width = precise::max(float(settings >> (17u & 31u)) / 8.0, 0.5);
+    if (_distance < ((-8.0) * width))
     {
         return body;
     }
-    uint settings = uint(-pc.effect0.y);
     float strength = float(settings & 255u) / 255.0;
-    uint phase = settings >> (8u & 31u);
+    uint phase = (settings >> (8u & 31u)) & 511u;
     float2 dx = float2(0.5, 0.0);
     float2 dy = float2(0.0, 0.5);
     float2 param_var_pixel = pixel + dx;
@@ -1116,7 +1142,7 @@ float4 desktop_liquid_rim(thread const float4& body, thread const float2& pixel,
     float highlight;
     float shade;
     glass_rim_response(param_var_distance, param_var_width, param_var_normalX, param_var_normalY, param_var_strength, param_var_light, param_var_painted, highlight, shade);
-    highlight *= 2.2000000476837158203125;
+    highlight *= 0.23999999463558197021484375;
     float base = body.w * ((1.0 - highlight) - shade);
     float alpha = (base + highlight) + shade;
     return float4(((body.xyz * base) + float3(highlight)) / float3(precise::max(alpha, 9.9999997473787516355514526367188e-05)), alpha);
@@ -1315,8 +1341,8 @@ float4 resolve_filtered_shape(thread const float2& pixelCenter, constant type_Co
     float3 param_var_premultiplied = premultiplied;
     float param_var_alpha = alpha;
     float param_var_weightSum = weightSum;
-    float4 _652 = resolve_accumulated_shape(param_var_premultiplied, param_var_alpha, param_var_weightSum);
-    return _652;
+    float4 _656 = resolve_accumulated_shape(param_var_premultiplied, param_var_alpha, param_var_weightSum);
+    return _656;
 }
 
 static inline __attribute__((always_inline))
@@ -1383,8 +1409,8 @@ float4 resolve_blurred_shape(thread const float2& pixelCenter, constant type_Con
     float3 param_var_premultiplied = premultiplied;
     float param_var_alpha = alpha;
     float param_var_weightSum = weightSum;
-    float4 _610 = resolve_accumulated_shape(param_var_premultiplied, param_var_alpha, param_var_weightSum);
-    return _610;
+    float4 _614 = resolve_accumulated_shape(param_var_premultiplied, param_var_alpha, param_var_weightSum);
+    return _614;
 }
 
 static inline __attribute__((always_inline))
@@ -1409,10 +1435,10 @@ void src_main(thread const uint3& dispatchThread, thread uint3& gl_NumWorkGroups
         return;
     }
     int2 pixel = dispatch_origin(pc) + int2(dispatchThread.xy);
-    uint2 _231 = uint2(colorBuffer.get_width(), colorBuffer.get_height());
+    uint2 _235 = uint2(colorBuffer.get_width(), colorBuffer.get_height());
     uint2 screenSizeDimensions;
-    screenSizeDimensions.x = _231.x;
-    screenSizeDimensions.y = _231.y;
+    screenSizeDimensions.x = _235.x;
+    screenSizeDimensions.y = _235.y;
     int2 screenSize = int2(screenSizeDimensions);
     bool temp_var_logical = true;
     if (!(pixel.x < 0))

@@ -64,6 +64,19 @@ int main()
             ++envelopes;
         },
         [&](entt::entity) { ++damageQueries; return false; });
+    using vibrance::renderer::BackdropDependency;
+    using vibrance::renderer::include_backdrop_damage;
+    const std::vector<BackdropDependency> glass {
+        { { 180u, 0u, 80u, 60u }, { 200u, 10u, 40u, 40u } },
+        { { 90u, 0u, 100u, 60u }, { 100u, 10u, 85u, 40u } },
+        { { 400u, 400u, 50u, 50u }, { 410u, 410u, 30u, 30u } } };
+    passed &= expect(include_backdrop_damage({ 80u, 20u, 15u, 10u }, glass) ==
+        glm::uvec4(80u, 10u, 160u, 40u),
+        "glass that samples changed content must repaint, including glass that samples that glass");
+    passed &= expect(include_backdrop_damage({ 0u, 100u, 20u, 20u }, glass) ==
+        glm::uvec4(0u, 100u, 20u, 20u) &&
+        include_backdrop_damage(glm::uvec4(0u), glass) == glm::uvec4(0u),
+        "glass away from a change must not widen its repaint");
     passed &= expect(damage == glm::uvec4(10u, 10u, 98u, 85u) &&
         envelopes == 4u && damageQueries == 1u,
         "motion, insertion and deletion must damage old and new envelopes with one query for the unchanged entity");

@@ -669,20 +669,8 @@ inline void ui_update_slider_visual_impl(
         expansion);
     if (slider->liquidThumbEnabled)
     {
-        const float formation = std::clamp((slider->liquidThumbScale - 1.0f) * 4.0f, 0.0f, 1.12f);
-        const float stretch = std::clamp(slider->liquidDrag.stretch, 0.0f, 1.0f);
-        if (ui_uses_legacy_liquid_elasticity(registry, entity))
-        {
-            const float width = glm::mix(slider->liquidThumbScale, 1.32f, stretch * std::min(formation, 1.0f));
-            const float height = 1.0f + formation * (0.45f - 0.06f * stretch);
-            desiredThumbSize = ui_expanded_capsule_size(slider->thumbSize, slider->liquidThumbScale, height);
-            desiredThumbSize.x += slider->thumbSize.x * (width - slider->liquidThumbScale);
-        }
-        else
-        {
-            desiredThumbSize = ui_expanded_capsule_size(slider->thumbSize, slider->liquidThumbScale, 1.0f + 0.45f * formation);
-            desiredThumbSize = ui_stretch_liquid_thumb(desiredThumbSize, stretch, formation);
-        }
+        desiredThumbSize = ui_slider_thumb_lift(slider->thumbSize,
+            std::clamp((slider->liquidThumbScale - 1.0f) * 4.0f, 0.0f, 1.0f));
     }
 
     const auto resize_shape = [&](entt::entity target, glm::vec2 desiredSize)
@@ -887,19 +875,12 @@ inline void ui_update_slider_smoothing(
 
         const float previousExpansion = slider.hoverExpansion;
         const float previousThumbScale = slider.liquidThumbScale;
-        const float previousStretch = slider.liquidDrag.stretch;
         if (slider.liquidThumbEnabled)
         {
-
-
             ui_update_liquid_interaction(slider.liquidInteraction, slider.enabled && slider.dragging,
-                slider.liquidDragMoved, deltaSeconds);
+                ui_slider_thumb_motion, deltaSeconds);
             slider.liquidThumbScale = 1.0f + 0.25f * slider.liquidInteraction.formation;
             slider.liquidThumbVelocity = 0.25f * slider.liquidInteraction.velocity;
-            const auto* shape = registry.try_get<ShapeComponent>(entity);
-            const float travel = shape ? shape->size.x / std::max(slider.thumbSize.y, 1.0f) : 0.0f;
-            const float position = ui_slider_normalized_value(slider) * travel;
-            ui_update_liquid_drag(slider.liquidDrag, slider.enabled && slider.dragging, position, deltaSeconds);
         }
         const float expansionTarget = slider.liquidThumbEnabled && (slider.hovered || slider.dragging) ? 1.0f : 0.0f;
         const float expansionRate = std::max(slider.hoverExpansionRate, 0.0f);
@@ -915,8 +896,7 @@ inline void ui_update_slider_smoothing(
         if (slider.endFillProgress != previousEndFill ||
             std::abs(slider.visualValue - previous) > 0.00001f ||
             std::abs(slider.hoverExpansion - previousExpansion) > 0.0001f ||
-            std::abs(slider.liquidThumbScale - previousThumbScale) > 0.00001f ||
-            std::abs(slider.liquidDrag.stretch - previousStretch) > 0.00001f)
+            std::abs(slider.liquidThumbScale - previousThumbScale) > 0.00001f)
         {
             ui_mark_moving_entity_dirty(scene, entity, 1.0f / 30.0f);
             if (slider.fillEntity != entt::null && registry.valid(slider.fillEntity))

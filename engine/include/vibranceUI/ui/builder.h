@@ -24,12 +24,19 @@ class UiPlacement;
 class UiBuilder
 {
 public:
-    UiBuilder(Renderer2DScene& scene, const LayoutScale& scale = {}, bool activateTimedAnimations = true)
+    explicit UiBuilder(Renderer2DScene& scene)
+        : scene_(scene),
+        registry_(scene.registry())
+    {
+    }
+
+    UiBuilder(Renderer2DScene& scene, const LayoutScale& scale, bool activateTimedAnimations = true)
         : scene_(scene),
         registry_(scene.registry()),
         scale_(scale),
         activateTimedAnimations_(activateTimedAnimations)
     {
+        scene_.set_display_scale(std::min(scale.contentScale.x, scale.contentScale.y));
     }
 
     Renderer2DScene& scene()

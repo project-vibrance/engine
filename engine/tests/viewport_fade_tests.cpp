@@ -6,6 +6,9 @@
 #include <vibranceUI/ui/surfaces.h>
 #include <cmath>
 #include <iostream>
+#include <limits>
+#include <unordered_set>
+#include "../src/renderer/common/backdrop_regions.h"
 
 int main()
 {
@@ -28,6 +31,38 @@ int main()
     expect(clipped.size() == 1 && clipped.front().viewportFade[3] == 1.0f &&
         clipped.front().viewportFade[0] == 0.0f && clipped.front().viewportFade[1] == 0.0f,
         "Horizontal backdrop clipping must retain the mask without adding a vertical fade");
+    {
+        Renderer2DScene scene;
+        auto& registry = scene.registry();
+        const auto surface = scene.create_shape({ 100.0f, 60.0f }, { 160.0f, 80.0f },
+            make_solid_style("#000000FF"), Renderer2DPrimitive::eSquircle);
+        auto& backdrop = registry.emplace<SystemBackdropComponent>(surface).region;
+        backdrop.material = GlassMaterial::eLiquid;
+        const auto collect = [&] {
+            return vibrance::renderer::collect_backdrop_regions(scene, 1.0, { 320u, 200u }, { 320u, 200u });
+        };
+        auto regions = collect();
+        expect(regions.size() == 1 && regions.front().contentCapGradient &&
+            regions.front().capGradient[1] == 1.0f,
+            "A solid surface must report that it covers its glass");
+        auto& style = registry.get<ShapeStyleComponent>(surface);
+        style.fill = Renderer2DFill::eLinearGradient;
+        style.color1.a = 0.0f;
+        style.gradientStart = { 0.0f, 0.5f };
+        style.gradientEnd = { 0.0f, 1.0f };
+        regions = collect();
+        expect(regions.size() == 1 && regions.front().contentCapGradient &&
+            regions.front().capGradient == std::array<float, 4> { 1.0f, 0.0f, 0.5f, 1.0f },
+            "A vertical gradient must report where its solid part ends");
+        style.gradientEnd.x = 1.0f;
+        regions = collect();
+        expect(regions.size() == 1 && !regions.front().contentCapGradient,
+            "A slanted gradient must keep its whole glass rim");
+        style.set_color({ 0.0f, 0.0f, 0.0f, 0.9f });
+        regions = collect();
+        expect(regions.size() == 1 && !regions.front().contentCapGradient,
+            "Tinted glass must keep its whole rim");
+    }
     for (const float dpi : { 1.0f, 1.5f, 2.0f })
     {
         Renderer2DScene scene;

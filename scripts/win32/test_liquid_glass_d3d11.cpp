@@ -410,11 +410,11 @@ try
     region.squircleAmount = std::stof(argv[12]);
     region.cornerExponent = std::stof(argv[13]);
     region.shape = region.squircleAmount > 0.0f ? 3u : 1u;
-    region.edgeThickness = vibrance::glass::edge_thickness(float(region.width), float(region.height),
-        region.cornerRadius);
-    region.refractionStrength = vibrance::glass::glass_refraction_strength(
-        float(region.width), float(region.height), std::stof(argv[14]), region.cornerRadius);
     region.blurRadius = vibrance::glass::blur_radius(std::stof(argv[15]));
+    const auto profile = vibrance::glass::native_lens(float(region.width), float(region.height),
+        std::stof(argv[14]), region.blurRadius, 1.0f);
+    region.edgeThickness = profile.edge;
+    region.refractionStrength = profile.depth;
     region.rimStrength = std::stof(argv[16]);
     region.dispersionStrength = vibrance::glass::glass_dispersion_strength(std::stof(argv[17]));
     region.paintCapGradient = std::stoi(argv[18]) != 0;

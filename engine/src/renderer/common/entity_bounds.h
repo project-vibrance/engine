@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -47,6 +48,32 @@ namespace vibrance::renderer
     }
 
 
+
+    struct BackdropDependency
+    {
+        glm::uvec4 reads { 0u };
+        glm::uvec4 writes { 0u };
+    };
+
+    inline bool entity_rects_overlap(glm::uvec4 left, glm::uvec4 right)
+    {
+        return left.z != 0u && left.w != 0u && right.z != 0u && right.w != 0u &&
+            left.x < right.x + right.z && right.x < left.x + left.z &&
+            left.y < right.y + right.w && right.y < left.y + left.w;
+    }
+
+    inline glm::uvec4 include_backdrop_damage(glm::uvec4 damage,
+        std::span<const BackdropDependency> dependencies)
+    {
+        for (glm::uvec4 before { 0u }; damage != before;)
+        {
+            before = damage;
+            for (const auto& dependency : dependencies)
+                if (entity_rects_overlap(damage, dependency.reads))
+                    damage = union_entity_rect(damage, dependency.writes);
+        }
+        return damage;
+    }
 
     template <typename IncludeBounds, typename DamagePending>
     void collect_entity_damage(const std::vector<EntityBounds>& current,

@@ -17,7 +17,7 @@ try
         Case lens;
         lens.name = "static coloured rim";
         lens.constants.rect = {32.0f*scale,32.0f*scale,160.0f*scale,48.0f*scale};
-        lens.constants.effect0 = {0.0f,14.0f*scale,1.0f,1.0f};
+        lens.constants.effect0 = {11.62f,14.0f*scale,float(scale),1.0f};
         lens.constants.effect1[1] = 0.75f;
         lens.constants.data[0] = 2u;
         lens.constants.data[1] = liquidFlag | (1u << 13u);
@@ -46,12 +46,14 @@ try
             {
                 const auto edge=pixel(still,112u*scale,y);
                 for (unsigned c=0;c<3;++c)
-                    if ((colour[c] && edge[c]<20u) || (!colour[c] && edge[c]>12u))
+                    if (edge[c] < 60u || (colour[c] && *std::min_element(edge.begin(), edge.end()) + 20u > edge[c] &&
+                        *std::min_element(colour.begin(), colour.end()) == 0u))
                         throw std::runtime_error("A top/bottom rim failed to reflect the nearby colour");
                 ++checks;
             }
             const auto side=pixel(still,32u*scale,56u*scale);
-            if (*std::max_element(side.begin(), side.end()) > 12u)
+            const auto face=pixel(still,112u*scale,56u*scale);
+            if (*std::max_element(side.begin(), side.end()) + 3u > *std::max_element(face.begin(), face.end()))
                 throw std::runtime_error("The vertical contour must retain a soft dark rim");
             lens.constants.data[2] |= 255u << 21u;
             const auto later=gpu.run(lens,true);
@@ -70,13 +72,14 @@ try
     }
 
 
+    for (const bool distant : { false, true })
     for (const bool splitColour : { false, true })
     {
         constexpr unsigned width = 256, height = 256;
         Harness gpu(width, height, shader, shader);
         Case lens;
         lens.constants.rect = {48.0f,96.0f,160.0f,48.0f};
-        lens.constants.effect0 = {0.0f,14.0f,1.0f,1.0f};
+        lens.constants.effect0 = {11.62f,14.0f,1.0f,1.0f};
         lens.constants.effect1[1] = 0.75f;
         lens.constants.data[0] = 2u;
         lens.constants.data[1] = liquidFlag | (1u << 13u);
@@ -88,7 +91,7 @@ try
             {
                 const auto i=(y*width+x)*4u;
                 input[i+3]=255u;
-                if ((y>=24 && y<56) || (y>=190 && y<224))
+                if (distant ? (y>=24 && y<56) || (y>=190 && y<224) : (y>=72 && y<88) || (y>=152 && y<168))
                     input[i+(splitColour ? (x<128 ? 0 : 2) : 1)]=255u;
             }
         for (unsigned image=0;image<5;++image) gpu.set_input_pixels(image,input);
@@ -96,10 +99,15 @@ try
         for (const auto y : {96u,143u})
         {
             const auto i=(y*width+128u)*4u;
-            if (splitColour ? (result.bytes[i]<15 || result.bytes[i+2]<15 || result.bytes[i+1]>12) :
-                (result.bytes[i+1]<20 || result.bytes[i]>12 || result.bytes[i+2]>12))
+            if (distant)
+            {
+                if (result.bytes[i]!=result.bytes[i+1] || result.bytes[i]!=result.bytes[i+2])
+                    throw std::runtime_error("Content beyond the native 16-point reach must not colour the rim");
+            }
+            else if (splitColour ? (result.bytes[i]<result.bytes[i+1]+12 || result.bytes[i+2]<result.bytes[i+1]+12) :
+                (result.bytes[i+1]<result.bytes[i]+20 || result.bytes[i+1]<result.bytes[i+2]+20))
                 throw std::runtime_error(splitColour ? "Rim reflections must blur adjacent source colours" :
-                    "Rim reflections must reach distant content outside the former halo");
+                    "Rim reflections must pick up content beside the glass");
             ++checks;
         }
     }

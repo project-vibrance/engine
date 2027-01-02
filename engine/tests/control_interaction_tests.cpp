@@ -355,12 +355,26 @@ namespace
         passed &= expect(!open(first.root) && open(second.root),
             "Clicking another dropdown must switch menus in one click");
         click(centre(second.root));
-        passed &= expect(!open(second.root), "Clicking an open dropdown button must close its own menu");
+        passed &= expect(!open(second.root), "Clicking the selected row over an open dropdown must close its own menu");
         click(centre(first.root));
+        const auto fading = registry.get<UiDropdownControlComponent>(second.root).menuRoot;
+        passed &= expect(registry.get<UiDropdownControlComponent>(second.root).closing &&
+            registry.get<RenderLayer2DComponent>(fading).visible && registry.any_of<InputTransparent2DComponent>(fading),
+            "A closing menu must stay visible while it fades and must not receive input");
+        scene.build_render_plan(0.05, 0u);
+        ui_update_dropdown_animations(scene);
+        passed &= expect(registry.get<RenderLayer2DComponent>(fading).visible,
+            "A menu must not disappear before its fade finishes");
+        scene.build_render_plan(1.25, 0u);
+        ui_update_dropdown_animations(scene);
+        passed &= expect(!registry.get<RenderLayer2DComponent>(fading).visible &&
+            !registry.any_of<DisplayTransition2DComponent>(fading),
+            "A finished menu fade must hide the menu and release its transition");
         const auto disabled = registry.get<UiDropdownControlComponent>(first.root).itemRows[1];
         registry.get<ButtonInputComponent>(disabled).enabled = false;
+        const unsigned settledSelections = selections;
         click(centre(disabled));
-        passed &= expect(open(first.root) && selections == 0u,
+        passed &= expect(open(first.root) && selections == settledSelections,
             "A disabled dropdown row is inside its menu and must not select or dismiss it");
         const auto selected = registry.get<UiDropdownControlComponent>(first.root).itemRows[0];
         scene.build_render_plan(0.0, 0u);
@@ -372,7 +386,7 @@ namespace
             registry.get<ButtonInputComponent>(selected).hovered,
             "A dropdown option must hover at a blank corner when entered without touching the label");
         click(blankCorner);
-        passed &= expect(!open(first.root) && selections == 1u,
+        passed &= expect(!open(first.root) && selections == settledSelections + 1u,
             "A menu row must still select normally and end its outside subscription");
         click(centre(first.root));
         click({ 580.0f, 380.0f }, PointerButton::eRight);
@@ -487,14 +501,14 @@ int main()
                 "Explicit control geometry, text and hover overrides must remain available");
             const auto slider = ui_create_slider(ui, ui.root(), UiAlignment::eTopLeft,
                 { 20, 90 }, { 300, 7 }, 2, 0);
-            passed &= expect(registry.get<SliderInputComponent>(slider.root).thumbSize == glm::vec2(24, 18) * dpi,
+            passed &= expect(registry.get<SliderInputComponent>(slider.root).thumbSize == glm::vec2(24, 20) * dpi,
                 "Sliders must use the compact panel thumb without a preset helper");
             const auto dropdown = ui_create_dropdown(ui, font, ui.root(), UiAlignment::eTopLeft,
                 { 20, 150 }, { 160, 36 }, { "First", "Second" }, 2, 0, ui_dropdown_options_from_theme(theme));
             const auto& menu = registry.get<UiDropdownControlComponent>(dropdown.root);
-            passed &= expect(registry.get<ShapeComponent>(menu.itemRows.front()).size.y == 28 * dpi &&
+            passed &= expect(registry.get<ShapeComponent>(menu.itemRows.front()).size.y == 24 * dpi &&
                 registry.get<ButtonVisualComponent>(menu.itemRows.front()).hovered.color0 ==
-                    renderer2d_hex_color(theme.accentHover),
+                    renderer2d_hex_color(theme.accent),
                 "Dropdown rows must use the panel spacing and the selected accent");
             UiThemePreviewOptions previewOptions;
             previewOptions.theme = theme;
@@ -544,12 +558,12 @@ int main()
             ui_update_liquid_controls(scene, true, optics, desktop);
             const auto& forming = registry.get<LiquidGlassComponent>(slider.thumbEntity);
             const auto& formingPaint = registry.get<ShapeStyleComponent>(slider.thumbEntity);
-            passed &= expect(forming.lensPresence == 0.5f && forming.refraction == 0.2f * optics.liquidRefraction &&
+            passed &= expect(forming.lensPresence == 0.5f && forming.refraction == optics.liquidRefraction &&
                 formingPaint.color0 == glm::vec4(glm::vec3(authored.color0), 0.5f) &&
                 formingPaint.outlineWidth == 1.0f &&
                 registry.get<ShadowComponent>(slider.thumbEntity).offset.y > originalShadow.offset.y &&
-                registry.get<LiquidGlassContact2DComponent>(slider.thumbEntity).opacity > 0.0f,
-                "Optical lift must retain the resting RGB while revealing the lens and adding local light and depth");
+                !registry.any_of<LiquidGlassContact2DComponent>(slider.thumbEntity),
+                "Optical lift must retain the resting RGB while revealing the lens and adding depth without a pointer glow");
             const auto liftGeneration = scene.frame_generation();
             ui_refresh_liquid_thumbs(scene);
             ui_update_liquid_controls(scene, true, optics, desktop);
@@ -557,7 +571,6 @@ int main()
                 "An unchanged lens must keep its retained frame even partway through formation");
             slider.liquidInteraction.formation = 1.0f;
             slider.liquidThumbScale = 1.25f;
-            slider.liquidDrag.stretch = 1.0f;
             for (const float value : { 0.0f, 1.0f })
             {
                 slider.value = slider.visualValue = value;
@@ -579,7 +592,7 @@ int main()
                 const float gap = value == 0.0f ? thumb.x - track.x : track.x + track.z - thumb.x - thumb.z;
                 passed &= expect(std::abs(gap) < 0.01f &&
                     std::abs(fill.x + fill.z - thumb.x - thumb.z * 0.5f) < 0.01f,
-                    "A clear, stretched thumb must sit flush at either endpoint and retain the fill beneath its centre");
+                    "A clear, lifted thumb must sit flush at either endpoint and retain the fill beneath its centre");
             }
             auto resting = make_solid_style("#22CC88FF", "#FFFFFFFF", 2.0f);
             ui_set_liquid_thumb_resting_style(scene, slider.thumbEntity, resting);
@@ -609,24 +622,16 @@ int main()
             passed &= expect(scene.frame_generation() == idleGeneration,
                 "The resting thumb must stop invalidating the retained scene");
         }
-        float reference = 0.0f;
-        for (const unsigned rate : { 60u, 120u, 240u })
-        {
-            UiLiquidDragState drag;
-            ui_update_liquid_drag(drag, true, 0.0f, 1.0 / rate);
-            for (unsigned frame = 1u; frame <= rate / 5u; ++frame)
-                ui_update_liquid_drag(drag, true, 36.0f * frame / rate, 1.0 / rate);
-            if (rate == 60u) reference = drag.stretch;
-            passed &= expect(drag.stretch > 0.8f && drag.stretch < 1.0f && std::abs(drag.stretch - reference) < 0.0001f,
-                "Velocity-sensitive thumb stretch must remain bounded and consistent across display rates");
-            ui_update_liquid_drag(drag, false, drag.position, 1.0 / rate);
-            passed &= expect(drag.stretch > 0.70f,
-                "Releasing a moving thumb must retain its deformation through the initial return frame");
-            for (unsigned frame = 0u; frame < rate; ++frame)
-                ui_update_liquid_drag(drag, false, drag.position, 1.0 / rate);
-            passed &= expect(drag.stretch == 0.0f && drag.velocity == 0.0f,
-                "A settled thumb must stop its directional stretch completely");
-        }
+        const auto near_size = [](glm::vec2 value, glm::vec2 expected) {
+            return glm::length(value - expected) < 0.6f;
+        };
+        passed &= expect(near_size(ui_switch_thumb_lift({ 47.0f, 30.0f }, 1.0f), { 74.3f, 46.5f }) &&
+            near_size(ui_switch_thumb_lift({ 32.0f, 20.0f }, 1.0f), { 50.2f, 31.0f }) &&
+            ui_switch_thumb_lift({ 47.0f, 30.0f }, 0.0f) == glm::vec2(47.0f, 30.0f),
+            "A pressed switch thumb must reach the measured macOS lens size at each control size");
+        passed &= expect(near_size(ui_slider_thumb_lift({ 24.0f, 20.0f }, 1.0f), { 31.2f, 26.0f }) &&
+            near_size(ui_slider_thumb_lift({ 20.0f, 16.0f }, 1.0f), { 26.0f, 20.8f }),
+            "A pressed slider thumb must grow uniformly to the measured macOS lens size");
     }
     {
         const auto dark = make_solid_style("rgba(255, 255, 255, 0.13)");
@@ -659,40 +664,46 @@ int main()
         }
     }
     {
-        UiLiquidInteractionState quick;
-        ui_update_liquid_interaction(quick, true, false, 1.0 / 120.0);
-        passed &= expect(quick.formation > 0.0f && quick.formation < 0.1f,
-            "A stationary press must begin a small optical lift on its first animation frame");
-        for (unsigned frame = 0u; frame < 60u; ++frame)
-            ui_update_liquid_interaction(quick, false, false, 0.01);
-        passed &= expect(quick.formation == 0.0f && quick.velocity == 0.0f,
-            "A brief lift must settle completely after a quick click");
-        float reference = 0.0f;
-        for (const unsigned rate : { 60u, 120u, 240u })
+        for (const auto& motion : { ui_switch_thumb_motion, ui_slider_thumb_motion })
         {
-            UiLiquidInteractionState held;
-            for (unsigned frame = 0u; frame < rate / 2u; ++frame)
-                ui_update_liquid_interaction(held, true, true, 1.0 / rate);
-            if (rate == 60u) reference = held.formation;
-            passed &= expect(held.formation > 0.99f && std::abs(held.formation - reference) < 0.0001f,
-                "A held or dragged lens must form consistently at different display rates");
-            ui_update_liquid_interaction(held, false, false, 1.0 / rate);
-            passed &= expect(held.formation > 0.8f,
-                "Releasing a lens must retain its material through the spring return");
-            for (unsigned frame = 0u; frame < rate; ++frame)
-                ui_update_liquid_interaction(held, false, false, 1.0 / rate);
-            passed &= expect(held.formation == 0.0f && held.velocity == 0.0f,
-                "A settled lens must stop its animation completely");
+            UiLiquidInteractionState quick;
+            ui_update_liquid_interaction(quick, true, motion, 1.0 / 120.0);
+            passed &= expect(quick.formation > 0.0f && quick.formation < 0.1f,
+                "A stationary press must begin a small optical lift on its first animation frame");
+            const float pressed = quick.formation;
+            ui_update_liquid_interaction(quick, false, motion, 1.0 / 120.0);
+            passed &= expect(quick.formation < pressed && quick.formation > pressed * 0.8f,
+                "A quick click must reverse from the size it had reached");
+            for (unsigned frame = 0u; frame < 60u; ++frame)
+                ui_update_liquid_interaction(quick, false, motion, 0.01);
+            passed &= expect(quick.formation == 0.0f && quick.velocity == 0.0f,
+                "A brief lift must settle completely after a quick click");
+            float reference = 0.0f;
+            for (const unsigned rate : { 60u, 120u, 240u })
+            {
+                UiLiquidInteractionState held;
+                for (unsigned frame = 0u; frame < rate / 10u; ++frame)
+                    ui_update_liquid_interaction(held, true, motion, 1.0 / rate);
+                if (rate == 60u) reference = held.formation;
+                passed &= expect(std::abs(held.formation - reference) < 0.0001f && held.formation < 1.0f,
+                    "A lens must form consistently at different display rates");
+                float previous = held.formation;
+                for (unsigned frame = 0u; frame < rate; ++frame)
+                {
+                    ui_update_liquid_interaction(held, true, motion, 1.0 / rate);
+                    passed &= expect(held.formation >= previous && held.formation <= 1.0f,
+                        "A lifting lens must approach its size without overshooting");
+                    previous = held.formation;
+                }
+                passed &= expect(held.formation == 1.0f && held.velocity == 0.0f,
+                    "A held lens must stop its animation completely");
+            }
         }
-        UiLiquidInteractionState reversed { 1.0f, 0.0f };
-        ui_update_liquid_interaction(reversed, false, false, 0.04);
-        const auto releasing = reversed;
-        ui_update_liquid_interaction(reversed, true, false, 0.0);
-        passed &= expect(reversed.formation == releasing.formation && reversed.velocity == releasing.velocity,
-            "Re-pressing the lens must preserve its position and velocity when retargeting the spring");
-        ui_update_liquid_interaction(reversed, true, false, 0.001);
-        passed &= expect(reversed.formation < releasing.formation && reversed.formation > releasing.formation - 0.02f,
-            "The spring must carry its release momentum into a rapid re-press");
+        UiLiquidInteractionState half;
+        for (unsigned frame = 0u; frame < 12u; ++frame)
+            ui_update_liquid_interaction(half, true, ui_switch_thumb_motion, 1.0 / 120.0);
+        passed &= expect(std::abs(half.formation - 0.5f) < 0.001f,
+            "A switch lens must follow a 0.2 second ease-in-ease-out curve");
         Renderer2DScene scene;
         UiBuilder ui(scene);
         const auto button = scene.create_shape({ 20.0f, 30.0f }, { 80.0f, 32.0f }, make_solid_style("#3399FFFF"));
@@ -1530,8 +1541,8 @@ int main()
             ui_update_slider_smoothing(glassScene, fontAtlas, 1.0 + frame / 120.0);
             peakScale = std::max(peakScale, slider.liquidThumbScale);
         }
-        passed &= expect(peakScale > 1.25f && peakScale < 1.32f && slider.value == 74.5f,
-            "the grab spring must overshoot slightly without changing the input value");
+        passed &= expect(peakScale == 1.25f && slider.value == 74.5f,
+            "the grab animation must finish at its measured size without changing the input value");
         for (float value : { 0.0f, 100.0f })
         {
             slider.value = value;
@@ -1543,7 +1554,7 @@ int main()
             const auto thumb = ui_entity_framebuffer_rect(glassRegistry, slider.thumbEntity);
             const float gap = value == 0.0f ? thumb.x - track.x : track.x + track.z - thumb.x - thumb.z;
             passed &= expect(std::abs(gap) < 0.01f,
-                "a bouncing glass thumb must remain flush with the selected endpoint");
+                "a lifted glass thumb must remain flush with the selected endpoint");
             const auto fill = ui_entity_framebuffer_rect(glassRegistry, slider.fillEntity);
             passed &= expect(std::abs(fill.x + fill.z - (thumb.x + thumb.z * 0.5f)) < 0.01f,
                 "A clear thumb must preserve the slider fill's inset travel");
@@ -1559,7 +1570,7 @@ int main()
             ui_update_liquid_controls(glassScene, true, optics);
         }
         passed &= expect(std::abs(slider.liquidThumbScale - 1.0f) < 0.0001f,
-            "the release spring must settle to normal size");
+            "the released thumb must settle to normal size");
         passed &= expect(!glassRegistry.any_of<LiquidGlassComponent>(slider.thumbEntity) &&
             glassRegistry.get<ShapeStyleComponent>(slider.thumbEntity).color0 == glm::vec4(1.0f),
             "A settled thumb must restore its resting paint and release its optical material");
@@ -1950,7 +1961,8 @@ int main()
             gestureState.activeStretchDynamics = entt::null;
             switchRegistry.get<StretchDynamicsComponent>(toggle.root).dragging = false;
             ui_update_liquid_controls(switchScene, true, optics);
-            ui_update_switch_animations(switchScene, time + 0.1);
+            for (int frame = 1; frame <= 19; ++frame)
+                ui_update_switch_animations(switchScene, time + frame * 0.01);
             ui_update_stretch_dynamics_settling(switchScene, gestureState, time + 0.1);
             ui_update_switch_drag(switchScene, gestureState, true, true, point);
             ui_update_switch_animations(switchScene, time + 0.2);
@@ -1964,18 +1976,18 @@ int main()
                 switchRegistry.any_of<LiquidGlassComponent>(toggle.knob) &&
                 !switchRegistry.any_of<LiquidGlassComponent>(toggle.root),
                 "a grabbed switch knob inside a scroll view must expand with glass while its track stays normal");
-            passed &= expect(expandedKnobSize.y >= control.knobBaseSize.y * 1.8f &&
-                expandedKnobRect.w >= control.knobBaseSize.y * 1.8f &&
-                expandedKnobRect.w <= control.knobBaseSize.y * 1.91f,
-                "A dragged switch thumb must lift to roughly 185% height with bounded spring overshoot");
-            passed &= expect(expandedKnobSize.x - expandedKnobSize.y >=
-                control.knobBaseSize.x - control.knobBaseSize.y &&
+            const glm::vec2 lifted = ui_switch_thumb_lift(control.knobBaseSize, 1.0f);
+            passed &= expect(glm::length(expandedKnobSize - lifted) < 0.01f &&
+                std::abs(expandedKnobRect.w - lifted.y) < 0.01f &&
+                std::abs(lifted.y - control.knobBaseSize.y * 1.55f) < 0.01f,
+                "A held switch thumb must lift to 155% of its resting height without overshoot");
+            passed &= expect(
                 glm::length(glm::vec2(expandedKnobRect) + glm::vec2(expandedKnobRect.z, expandedKnobRect.w) * 0.5f - point) < 0.01f,
-                "A stationary held switch must retain its capsule centre section and expand about its resting centre");
+                "A stationary held switch must expand about its resting centre");
             const auto& glass = switchRegistry.get<LiquidGlassComponent>(toggle.knob);
             const auto& paint = switchRegistry.get<ShapeStyleComponent>(toggle.knob);
             passed &= expect(glass.preserveBackdropColour && glass.blur == 0.0f &&
-                glass.refraction > 0.0f && glass.refraction < 0.25f &&
+                glass.refraction == optics.liquidRefraction && !glass.sliderLens &&
                 paint.color0.a == 0.0f && paint.color1.a == 0.0f,
                 "Switch thumbs must stay clear without panel tint, diffusion or backdrop darkening");
             passed &= expect(std::abs(switchRegistry.get<ShapeComponent>(toggle.knob).cornerRadius * 2.0f -
@@ -1990,12 +2002,37 @@ int main()
             passed &= expect(switchScene.frame_generation() == heldGeneration,
                 "An unchanged switch grab must retain its current frame");
             const bool checked = control.checked;
-            const float halfway = (control.onOffset.x - control.offOffset.x) * (checked ? -0.5f : 0.5f);
-            ui_update_switch_drag(switchScene, gestureState, true, true, point + glm::vec2(halfway, 0.0f));
+            const float direction = checked ? -1.0f : 1.0f;
+            const float centreDistance = (control.onOffset.x - control.offOffset.x) * 0.5f;
+            const float restingOffset = control.currentOffset.x;
+            ui_update_switch_drag(switchScene, gestureState, true, true,
+                point + glm::vec2((centreDistance - 2.0f) * direction, 0.0f));
+            ui_update_switch_animations(switchScene, time + 0.21);
+            passed &= expect(control.checked == checked && !control.animating && control.currentOffset.x == restingOffset,
+                "A switch thumb must stay in place until the pointer crosses the track centre");
+            ui_update_switch_drag(switchScene, gestureState, true, true,
+                point + glm::vec2((centreDistance + 2.0f) * direction, 0.0f));
+            float furthest = 0.0f;
+            for (int frame = 1; frame <= 12; ++frame)
+                ui_update_switch_animations(switchScene, time + 0.21 + frame / 120.0);
             const auto& trackPaint = switchRegistry.get<ShapeStyleComponent>(toggle.root);
-            passed &= expect(control.checked == checked &&
-                glm::length(trackPaint.color0 - glm::mix(control.offIdle.color0, control.onIdle.color0, 0.5f)) < 0.001f,
-                "Dragging in either direction must fade the track with the thumb before committing the value");
+            passed &= expect(control.checked == checked && control.trackProgress > 0.01f && control.trackProgress < 0.99f &&
+                glm::length(trackPaint.color0 - glm::mix(control.offPressed.color0, control.onPressed.color0,
+                    control.trackProgress)) < 0.001f,
+                "Crossing the centre must fade the track before committing the value");
+            for (int frame = 13; frame <= 120; ++frame)
+            {
+                ui_update_switch_animations(switchScene, time + 0.21 + frame / 120.0);
+                furthest = std::max(furthest, (control.currentOffset.x - restingOffset) * direction);
+            }
+            const float travel = control.onOffset.x - control.offOffset.x;
+            passed &= expect(control.checked == checked && !control.animating && furthest > travel * 1.02f && furthest < travel * 1.06f,
+                "The thumb must spring to the other side with a slight overshoot while held");
+            ui_update_switch_drag(switchScene, gestureState, true, true, point);
+            for (int frame = 1; frame <= 120; ++frame)
+                ui_update_switch_animations(switchScene, time + 1.21 + frame / 120.0);
+            passed &= expect(control.currentOffset.x == restingOffset && control.checked == checked,
+                "Returning across the centre must restore the original side without committing it");
             const glm::vec2 end = point + glm::vec2(displacement, 0.0f);
             ui_update_switch_drag(switchScene, gestureState, true, true, end);
             ui_update_stretch_dynamics_drag(switchScene, gestureState, true, true, end);
@@ -2004,7 +2041,7 @@ int main()
             ui_update_liquid_controls(switchScene, true, optics);
             for (int frame = 1; frame <= 120; ++frame)
             {
-                ui_update_switch_animations(switchScene, time + 0.2 + frame / 120.0);
+                ui_update_switch_animations(switchScene, time + 2.3 + frame / 120.0);
                 ui_update_liquid_controls(switchScene, true, optics);
             }
             passed &= expect(!control.dragging && control.liquidThumbScale == 1.0f &&
@@ -2016,10 +2053,10 @@ int main()
         drag(80.0f, 1.0);
         passed &= expect(control.checked && changes == 1,
             "dragging right beyond the track must commit On exactly once");
-        drag(-80.0f, 3.0);
+        drag(-80.0f, 5.0);
         passed &= expect(!control.checked && changes == 2,
             "dragging left beyond the track must commit Off exactly once");
-        switchScene.build_render_plan(5.0, 0u);
+        switchScene.build_render_plan(9.0, 0u);
         const auto track = ui_entity_framebuffer_rect(switchRegistry, toggle.root);
         const glm::vec2 point { track.x + track.z * 0.5f, track.y + track.w * 0.5f };
         UiPointerButtonInput press { true, point, PointerButton::eLeft, 0, UiInputAction::ePress };
@@ -2029,6 +2066,16 @@ int main()
         ui_handle_pointer_button(switchScene, fontAtlas, gestureState, release);
         passed &= expect(control.checked && changes == 3,
             "switch clicks must retain their existing single-toggle behaviour");
+        const auto farThumb = ui_entity_framebuffer_rect(switchRegistry, toggle.root);
+        press.point = release.point = { farThumb.x + 5.0f, farThumb.y + farThumb.w * 0.5f };
+        ui_handle_pointer_button(switchScene, fontAtlas, gestureState, press);
+        ui_update_switch_drag(switchScene, gestureState, true, true, press.point + glm::vec2(4.0f, 0.0f));
+        ui_update_switch_animations(switchScene, 9.1);
+        passed &= expect(control.checked && changes == 3,
+            "Holding the far side of a switch must not change it before release");
+        ui_handle_pointer_button(switchScene, fontAtlas, gestureState, release);
+        passed &= expect(!control.checked && changes == 4,
+            "Releasing on the far side of a switch must toggle it once");
     }
 
     {

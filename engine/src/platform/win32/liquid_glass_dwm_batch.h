@@ -462,6 +462,7 @@ bool liquid_native_batch_region(const LiquidNativeBatchMarker& marker,
     region.cornerRadius = published.cornerRadius * scale;
     region.edgeThickness = published.edgeThickness * scale;
     region.refractionStrength = published.refractionStrength * scale;
+    region.lensScale = published.lensScale * scale;
     region.dispersionStrength = published.dispersionStrength * scale;
     region.blurRadius = published.blurRadius * scale;
     region.rimStrength = published.rimStrength;
@@ -520,7 +521,9 @@ bool liquid_native_batch_region(const LiquidNativeBatchMarker& marker,
 void refresh_liquid_native_marker_controls(LiquidDwmRegion& shape,
     const LiquidDwmRegion& published) noexcept
 {
+    shape.edgeThickness = published.edgeThickness;
     shape.refractionStrength = published.refractionStrength;
+    shape.lensScale = published.lensScale;
     shape.dispersionStrength = published.dispersionStrength;
     shape.blurRadius = published.blurRadius;
     shape.rimStrength = published.rimStrength;

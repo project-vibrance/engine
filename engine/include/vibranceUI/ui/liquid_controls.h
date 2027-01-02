@@ -10,15 +10,6 @@
 
 
 
-enum class UiLiquidControlAppearance { eAutomatic, eLight, eDark };
-
-struct UiLiquidControlSurface {
-    bool desktopBackdrop = false;
-    bool cutoutParentPaint = false;
-    bool preserveColour = false;
-    bool alwaysEnabled = false;
-    UiLiquidControlAppearance appearance = UiLiquidControlAppearance::eAutomatic;
-};
 struct UiLiquidControlParentContour {
     ShapeComponent original;
     ShapeComponent glass;
@@ -32,6 +23,11 @@ struct UiLiquidControlPaint {
     entt::entity cutoutParent = entt::null;
     std::optional<ShapeCutout2DComponent> parentCutout;
 };
+
+inline float ui_liquid_surface_blur(const UiLiquidControlSurface* surface, float blur)
+{
+    return !surface ? blur : surface->preserveColour ? 0.0f : surface->menu ? std::max(blur, 1.0f) : blur;
+}
 
 inline bool ui_liquid_control_light_surface(const ShapeStyleComponent& paint,
     UiLiquidControlAppearance appearance = UiLiquidControlAppearance::eAutomatic)
@@ -108,7 +104,7 @@ inline void ui_restore_liquid_thumb(Renderer2DScene& scene, entt::entity entity)
     }
     if (saved->shadow)
         registry.emplace_or_replace<ShadowComponent>(entity, *saved->shadow);
-    registry.remove<LiquidGlassComponent, LiquidGlassContact2DComponent, UiLiquidThumbPaint>(entity);
+    registry.remove<LiquidGlassComponent, UiLiquidThumbPaint>(entity);
     scene.mark_dirty(entity);
 }
 
@@ -173,31 +169,17 @@ inline void ui_update_liquid_thumb(Renderer2DScene& scene, entt::entity entity,
 
     if (saved->shadow)
     {
-        const float elevation = restingHeight * 0.16f * presence;
         auto shadow = *saved->shadow;
-        shadow.offset.y += elevation;
-        shadow.blurRadius += elevation * 0.6f;
+        shadow.offset.y += restingHeight * (sliderLens ? 0.27f : 0.24f) * presence;
+        shadow.opacity *= 1.0f - 0.2f * presence;
         const auto* current = registry.try_get<ShadowComponent>(entity);
-        if (!current || current->offset != shadow.offset || current->blurRadius != shadow.blurRadius)
+        if (!current || current->offset != shadow.offset || current->opacity != shadow.opacity)
         {
             registry.emplace_or_replace<ShadowComponent>(entity, shadow);
             changed = true;
         }
     }
 
-    const auto rect = ui_entity_visual_framebuffer_rect(registry, entity);
-    const auto size = glm::max(glm::vec2(rect.z, rect.w), glm::vec2(1.0f));
-    const auto point = interaction.point ?
-        glm::clamp((*interaction.point - glm::vec2(rect)) / size, glm::vec2(0.0f), glm::vec2(1.0f)) :
-        glm::vec2(0.5f);
-    const LiquidGlassContact2DComponent light { point, restingHeight * 0.75f, 0.09f * std::sqrt(presence) };
-    const auto* currentLight = registry.try_get<LiquidGlassContact2DComponent>(entity);
-    if (!currentLight || currentLight->point != light.point || currentLight->radius != light.radius ||
-        currentLight->opacity != light.opacity)
-    {
-        registry.emplace_or_replace<LiquidGlassContact2DComponent>(entity, light);
-        changed = true;
-    }
     if (changed) scene.mark_dirty(entity);
 }
 
@@ -304,7 +286,7 @@ inline void ui_update_liquid_glass_optics(Renderer2DScene& scene, const UiGlassO
         if (glass.material != GlassMaterial::eLiquid || registry.any_of<UiLiquidThumbPaint>(entity)) continue;
         const auto* surface = registry.try_get<UiLiquidControlSurface>(entity);
         const float refraction = options.liquidRefraction;
-        const float blur = surface && surface->preserveColour ? 0.0f : options.liquidBlur;
+        const float blur = ui_liquid_surface_blur(surface, options.liquidBlur);
         if (glass.refraction == refraction && glass.blur == blur &&
             glass.rim == options.liquidRim && glass.dispersion == options.liquidDispersion &&
             glass.rimAnimated == options.liquidRimAnimated) continue;
@@ -321,7 +303,7 @@ inline void ui_update_liquid_glass_optics(Renderer2DScene& scene, const UiGlassO
         if (region.material != GlassMaterial::eLiquid) continue;
         const auto* surface = registry.try_get<UiLiquidControlSurface>(entity);
         const float refraction = options.liquidRefraction;
-        const float blur = surface && surface->preserveColour ? 0.0f : options.liquidBlur;
+        const float blur = ui_liquid_surface_blur(surface, options.liquidBlur);
         if (region.liquidRefraction == refraction && region.liquidBlur == blur &&
             region.liquidRim == options.liquidRim && region.liquidDispersion == options.liquidDispersion &&
             region.liquidRimAnimated == options.liquidRimAnimated) continue;
@@ -348,7 +330,6 @@ inline void ui_update_liquid_controls(Renderer2DScene& scene, bool enabled,
         slider.liquidThumbScale = 1.0f;
         slider.liquidThumbVelocity = 0.0f;
         slider.liquidInteraction = {};
-        slider.liquidDrag = {};
         slider.hoverExpansion = 0.0f;
         if (changed) ui_update_slider_geometry(scene, entity);
     };
@@ -438,7 +419,6 @@ inline void ui_update_liquid_controls(Renderer2DScene& scene, bool enabled,
             toggle.liquidThumbScale = 1.0f;
             toggle.liquidThumbVelocity = 0.0f;
             toggle.liquidInteraction = {};
-            toggle.liquidDrag = {};
             if (changed)
             {
                 ui_update_switch_geometry(scene, entity);
@@ -454,7 +434,7 @@ inline void ui_update_liquid_controls(Renderer2DScene& scene, bool enabled,
         const auto* surface = registry.try_get<UiLiquidControlSurface>(entity);
         const float refraction = options.liquidRefraction;
         const auto appearance = surface ? surface->appearance : UiLiquidControlAppearance::eAutomatic;
-        const float blur = surface && surface->preserveColour ? 0.0f : options.liquidBlur;
+        const float blur = ui_liquid_surface_blur(surface, options.liquidBlur);
         if (!saved)
         {
             UiLiquidControlPaint original {};
@@ -476,7 +456,7 @@ inline void ui_update_liquid_controls(Renderer2DScene& scene, bool enabled,
             scene.mark_dirty(entity);
         }
 #if !defined(__APPLE__)
-        if (surface && !registry.any_of<ShadowComponent>(entity))
+        if (surface && !surface->menu && !registry.any_of<ShadowComponent>(entity))
         {
             ShadowComponent shadow {};
             shadow.set_color("#000000FF");
@@ -506,7 +486,13 @@ inline void ui_update_liquid_controls(Renderer2DScene& scene, bool enabled,
             if (!button || !saved->buttonVisual || button->enabled || !saved->buttonVisual->hasDisabled)
                 desired = ui_liquid_control_paint(desired, surface->preserveColour, options.liquidRim, appearance, options.liquidBackend);
         }
-        else
+        if (surface && surface->menu && !ui_liquid_control_light_surface(saved->shape, appearance))
+        {
+            desired.color0 = saved->shape.color0;
+            desired.color1 = saved->shape.color1;
+            desired.color0.a = desired.color1.a = 0.5f;
+        }
+        if (!surface)
         {
             desired.color0.a = desired.color1.a = 0.04f;
             desired.outlineWidth = 0.0f;
@@ -672,7 +658,7 @@ inline void ui_update_liquid_controls(Renderer2DScene& scene, bool enabled,
                 scene.mark_dirty(entity);
             region.liquidTint = tint;
         }
-        if (surface && registry.any_of<ButtonInputComponent>(entity) &&
+        if (surface && !surface->menu && registry.any_of<ButtonInputComponent>(entity) &&
             !registry.any_of<StretchDynamicsComponent>(entity))
         {
             UiLiquidAutomaticStretch automatic;
@@ -698,7 +684,7 @@ inline void ui_update_liquid_controls(Renderer2DScene& scene, bool enabled,
     ui_reset_non_liquid_stretch_dynamics(scene);
     if (!enabled) return;
     registry.ctx().insert_or_assign(UiLiquidThumbOptics {
-        0.2f * std::clamp(options.liquidRefraction, 0.0f, 1.0f),
+        std::clamp(options.liquidRefraction, 0.0f, 1.0f),
         std::clamp(options.liquidRim, 0.0f, 1.0f) });
     for (auto entity : registry.view<SliderInputComponent>())
     {

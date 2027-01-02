@@ -793,6 +793,12 @@ struct LiquidUnion2DComponent
 {
     glm::vec4 first { 0.0f };
     glm::vec4 second { 0.0f };
+
+    void set_second(glm::vec4 rect, float taper = 0.0f)
+    {
+        rect.z += 4.0f * std::round(std::clamp(taper, 0.0f, 0.5f) * 128.0f);
+        second = rect;
+    }
 };
 
 struct LiquidGlassComponent
@@ -822,6 +828,7 @@ struct LiquidGlassContact2DComponent
     glm::vec2 point { 0.5f };
     float radius = 0.0f;
     float opacity = 0.0f;
+    float flash = 0.0f;
 };
 
 
@@ -864,6 +871,11 @@ struct ShapeStyleComponent
 
 
     bool backdropBlurClampToClip = false;
+
+    bool opaque_paint() const
+    {
+        return color0.a >= 1.0f && (fill == Renderer2DFill::eSolid || color1.a >= 1.0f);
+    }
 
     void set_color(glm::vec4 color)
     {
@@ -1399,6 +1411,13 @@ struct DisplayTransition2DComponent
     }
 };
 
+struct GlyphRoll2DComponent
+{
+    float fontSize = 0.0f;
+    float direction = 1.0f;
+    bool outgoing = false;
+};
+
 struct MSDFGlyph
 {
     uint32_t codepoint = 0;
@@ -1695,6 +1714,8 @@ public:
 
     entt::registry& registry();
     const entt::registry& registry() const;
+    void set_display_scale(float scale) { displayScale_ = std::clamp(scale, 0.5f, 7.0f); }
+    float display_scale() const { return displayScale_; }
 
     entt::entity create_entity();
     entt::entity create_shape(
@@ -1825,6 +1846,7 @@ private:
         bool visibleLayoutsOnly);
 
     entt::registry registry_;
+    float displayScale_ = 1.0f;
     uint64_t cacheGeneration_ = 1;
     uint64_t frameGeneration_ = 1;
     double lastResolvedTimeSeconds_ = 0.0;

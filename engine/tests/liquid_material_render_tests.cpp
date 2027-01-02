@@ -154,7 +154,7 @@ try
         thumb.constants.rect = { 320.0f, 220.0f, 48.0f, 32.0f };
         thumb.constants.effect0 = { 0.0f, 16.0f, 1.0f, 1.0f };
         thumb.constants.data = { 2u, liquidFlag | (1u << 13u) | (1u << 27u) | (1u << 28u),
-            18u | (44u << 7u) | (76u << 14u) | (255u << 21u), 0u };
+            89u | (44u << 7u) | (76u << 14u) | (255u << 21u), 0u };
         thumb.dispatchWidth = width;
         thumb.dispatchHeight = height;
         const auto result = gpu.run(thumb, true, 1u, false, false, false, false, nullptr, true, 0u,
@@ -164,14 +164,14 @@ try
         const auto flatSwitch = gpu.run(flat, true, 1u, false, false, false, false, nullptr, true, 0u,
             nullptr, nullptr, &track);
         const auto shoulder = (225u * width + 344u) * 4u;
-        const auto end = (236u * width + 364u) * 4u;
+        const auto end = (236u * width + 361u) * 4u;
         const auto centre = (236u * width + 344u) * 4u;
         if (result.bytes[shoulder] < flatSwitch.bytes[shoulder] + 64u ||
-            result.bytes[end] + 24u > flatSwitch.bytes[end] ||
+            result.bytes[end] < flatSwitch.bytes[end] + 64u ||
             result.bytes[centre] > 1u || std::abs(int(result.bytes[centre + 1u]) - 122) > 1)
-            throw std::runtime_error("A compact glass switch must shrink the track across its face, curl it at the cap and preserve its centre colour");
+            throw std::runtime_error("A compact glass switch must shrink the track across its face and cap and preserve its centre colour");
         auto lifting = thumb;
-        lifting.constants.data[2] = 18u | (127u << 21u);
+        lifting.constants.data[2] = 89u | (127u << 21u);
         const auto partialSwitch = gpu.run(lifting, true, 1u, false, false, false, false, nullptr, true, 0u,
             nullptr, nullptr, &track);
         unsigned blendedTexels = 0u;
@@ -180,50 +180,47 @@ try
             const auto red = partialSwitch.bytes[(y * width + 344u) * 4u];
             if (red > 3u && red < 239u) ++blendedTexels;
         }
-        if (blendedTexels > 4u || partialSwitch.bytes[shoulder] < flatSwitch.bytes[shoulder] + 24u ||
+        if (blendedTexels > 8u || partialSwitch.bytes[shoulder] < flatSwitch.bytes[shoulder] + 24u ||
             partialSwitch.bytes[centre] > 1u)
             throw std::runtime_error("A partially lifted switch must displace one sharp track without ghost edges (" +
                 std::to_string(blendedTexels) + " feathered texels, shoulder red " +
                 std::to_string(partialSwitch.bytes[shoulder]) + " vs " + std::to_string(flatSwitch.bytes[shoulder]) + ")");
-        const auto hasChromaticFringe = [&](const auto& withDispersion) {
-            Case neutral = thumb;
-            neutral.constants.data[2] &= ~(127u << 7u);
-            const auto withoutDispersion = gpu.run(neutral, true, 1u, false, false, false, false, nullptr, true, 0u,
-                nullptr, nullptr, &track);
+        const auto chromaticFringe = [&](const Case& lens) {
+            Case greyTrack = track;
+            greyTrack.constants.color0 = greyTrack.constants.color1 = { 0.1f, 0.1f, 0.1f, 1.0f };
+            const auto grey = gpu.run(lens, true, 1u, false, false, false, false, nullptr, true, 0u,
+                nullptr, nullptr, &greyTrack);
+            int fringe = 0;
             for (unsigned y = 222u; y < 250u; ++y)
                 for (unsigned x = 322u; x < 366u; ++x)
                 {
                     const auto index = (y * width + x) * 4u;
-                    const int red = int(withDispersion.bytes[index]) - int(withoutDispersion.bytes[index]);
-                    const int blue = int(withDispersion.bytes[index + 2u]) - int(withoutDispersion.bytes[index + 2u]);
-                    if (std::abs(red) + std::abs(blue) >= 18) return true;
+                    fringe = std::max(fringe, std::abs(int(grey.bytes[index]) - int(grey.bytes[index + 2u])));
                 }
-            return false;
+            return fringe;
         };
-        if (!hasChromaticFringe(result))
-            throw std::runtime_error("A compact glass switch must separate colour along the refracted track");
+        if (chromaticFringe(thumb) < 18)
+            throw std::runtime_error("A glass switch must separate colour along the refracted track");
         ++checks;
 
-        track.constants.rect = { 298.0f, 231.0f, 46.0f, 10.0f };
-        track.constants.effect0[0] = 5.0f;
+        track.constants.rect = { 298.0f, 225.0f, 46.0f, 22.0f };
+        track.constants.effect0[0] = 11.0f;
         thumb.constants.data[1] |= 1u << 10u;
         flat.constants.data[1] |= 1u << 10u;
         const auto slider = gpu.run(thumb, true, 1u, false, false, false, false, nullptr, true, 0u,
             nullptr, nullptr, &track);
         const auto flatSlider = gpu.run(flat, true, 1u, false, false, false, false, nullptr, true, 0u,
             nullptr, nullptr, &track);
-        const auto fillShoulder = (231u * width + 334u) * 4u;
-        const auto fillCap = (230u * width + 324u) * 4u;
+        const auto fold = (220u * width + 336u) * 4u;
         const auto fill = (236u * width + 334u) * 4u;
         const auto clear = (236u * width + 354u) * 4u;
-        if (slider.bytes[fillShoulder] < flatSlider.bytes[fillShoulder] + 36u ||
-            slider.bytes[fillCap] + 40u > flatSlider.bytes[fillCap])
-            throw std::runtime_error("A glass slider must narrow the track at the centre and visibly bend it out at the cap");
-        if (slider.bytes[fill] > 1u || std::abs(int(slider.bytes[fill + 1u]) - 122) > 1 ||
-            slider.bytes[clear] < 238u || slider.bytes[clear + 1u] < 238u)
-            throw std::runtime_error("The clear slider lens must preserve the fill and the clear space past its endpoint");
-        if (!hasChromaticFringe(slider))
-            throw std::runtime_error("A compact glass slider must split colour where its lens crosses the track");
+        if (slider.bytes[fold] + 40u > flatSlider.bytes[fold])
+            throw std::runtime_error("A glass slider must fold its track into the rim");
+        if (slider.bytes[fill] != flatSlider.bytes[fill] || std::abs(int(slider.bytes[fill]) - 24) > 1 ||
+            std::abs(int(slider.bytes[fill + 1u]) - 135) > 1 || slider.bytes[clear] < 241u)
+            throw std::runtime_error("The slider lens must keep its centre undistorted beneath a light face tone");
+        if (chromaticFringe(thumb) > 2)
+            throw std::runtime_error("A glass slider must not split colour");
         ++checks;
     }
     for (const float scale : { 1.0f, 2.0f })
@@ -245,7 +242,7 @@ try
         const auto centre = (unsigned(224.0f + 12.0f * scale) * width + unsigned(320.0f + 20.0f * scale)) * 4u;
         for (unsigned channel = 0u; channel < 3u; ++channel)
             if (std::abs(int(result.bytes[centre + channel]) - int(colour[channel])) > 1)
-                throw std::runtime_error("A clear slider thumb must preserve backdrop brightness and RGB without material toning");
+                throw std::runtime_error("A clear switch thumb must preserve backdrop brightness and RGB without material toning");
         if (colour[0] == 128u)
         {
             const auto top = (224u * width + unsigned(320.0f + 20.0f * scale)) * 4u;
@@ -310,14 +307,34 @@ try
         lens.constants.data = { 2u, liquidFlag | (1u << 13u) | (1u << 28u), 127u, 0u };
         lens.dispatchWidth = width;
         lens.dispatchHeight = height;
+        Case capsule = lens;
+        capsule.constants.rect = { 260.0f, 120.0f, 144.0f, 42.0f };
+        capsule.constants.effect0[1] = 21.0f;
+        Case joined = lens;
+        joined.constants.rect = { 200.0f, 100.0f, 400.0f, 300.0f };
+        joined.constants.effect0[1] = 0.0f;
+        joined.constants.uvRect = { 60.0f / 400.0f, 20.0f / 300.0f, 144.0f / 400.0f, 42.0f / 300.0f };
+        joined.constants.data[0] = 11u;
+        const auto single = gpu.run(capsule, true, 1u, false, false, false, false, nullptr, true, 0u);
+        const auto shared = gpu.run(joined, true, 1u, false, false, false, false, nullptr, true, 0u);
+        for (unsigned x = 290u; x < 374u; ++x)
+            for (unsigned y = 122u; y < 160u; ++y)
+                for (unsigned channel = 0u; channel < 2u; ++channel)
+                {
+                    const auto index = (y * width + x) * 4u + channel;
+                    if (std::abs(int(single.bytes[index]) - int(shared.bytes[index])) > 1)
+                        throw std::runtime_error("A joined surface must size its lens from the local shape rather than its canvas");
+                }
+        ++checks;
         const auto curved = gpu.run(lens, true, 1u, false, false, false, false, nullptr, true, 0u);
         const auto displacement = [&](unsigned x, unsigned y, unsigned channel) {
             const auto index = (y * width + x) * 4u + channel;
             return int(curved.bytes[index]) - int(pixels[index]);
         };
-        if (displacement(224u, 356u, 0u) < 1 || displacement(544u, 356u, 0u) > -1 ||
-            displacement(384u, 356u, 1u) >= displacement(224u, 356u, 1u))
-            throw std::runtime_error("The lower shoulder must magnify horizontally and vary its vertical bend across the face");
+        if (std::abs(displacement(224u, 356u, 0u)) > 1 || std::abs(displacement(544u, 356u, 0u)) > 1 ||
+            std::abs(displacement(384u, 356u, 1u) - displacement(224u, 356u, 1u)) > 1 ||
+            std::abs(displacement(384u, 356u, 1u) + 8) > 2)
+            throw std::runtime_error("A flat edge must bend straight inwards without shifting content along the contour");
         const auto green = [&](unsigned y) { return int(curved.bytes[(y * width + 384u) * 4u + 1u]); };
         if (green(348u) - green(362u) < 10)
             throw std::runtime_error("The outer bevel must invert and compress backdrop detail vertically: " +
@@ -376,7 +393,8 @@ try
     }
     {
         const std::array<uint8_t, 9> greys { 0, 32, 64, 96, 128, 160, 192, 224, 255 };
-        const std::array<uint8_t, 9> nativeLevels { 32, 62, 89, 113, 134, 152, 166, 177, 185 };
+        const std::array<std::array<uint8_t, 9>, 3> nativeLevels {{ { 32, 62, 93, 123, 154, 184, 215, 246, 255 },
+            { 32, 62, 89, 113, 134, 152, 166, 177, 185 }, { 32, 57, 82, 104, 122, 135, 143, 147, 146 } }};
         std::vector<uint8_t> ramp(width * height * 4u, 255u);
         for (unsigned y = 0u; y < height; ++y)
             for (unsigned x = 0u; x < width; ++x)
@@ -389,12 +407,16 @@ try
         lens.constants.data = { 2u, liquidFlag | (1u << 13u), 89u | (76u << 14u), 0u };
         lens.dispatchWidth = width;
         lens.dispatchHeight = height;
-        const auto result = gpu.run(lens, true, 1u, false, false, false, false, nullptr, true, 0u);
+        for (const unsigned style : { 0u, 1u, 2u })
         for (unsigned step = 0u; step < greys.size(); ++step)
         {
             const auto x = step * 85u + 42u;
             const auto index = (208u * width + x) * 4u;
-            if (std::abs(int(result.bytes[index]) - int(nativeLevels[step])) > 3 ||
+            lens.constants.effect0[0] = style == 0u ? 0.0f : 11.62f;
+            lens.constants.rect[1] = style == 2u ? 108.0f : 176.0f;
+            lens.constants.rect[3] = style == 2u ? 200.0f : 64.0f;
+            const auto result = gpu.run(lens, true, 1u, false, false, false, false, nullptr, true, 0u);
+            if (std::abs(int(result.bytes[index]) - int(nativeLevels[style][step])) > 3 ||
                 result.bytes[index] != result.bytes[index + 1u] || result.bytes[index] != result.bytes[index + 2u])
                 throw std::runtime_error("Glass face tone deviated from the native greyscale landmarks");
             ++checks;
@@ -499,7 +521,7 @@ try
         for (unsigned image = 0u; image < 5u; ++image) contactGpu.set_input_pixels(image, input);
         Case contact;
         contact.constants.rect = { 40.0f, 40.0f, 280.0f * scale, 120.0f * scale };
-        contact.constants.uvRect = { 0.5f, 0.5f, 60.0f * scale, 0.0f };
+        contact.constants.color1 = { 0.5f, 0.5f, 60.0f * scale, 0.0f };
         contact.constants.color0 = { 1.0f, 1.0f, 1.0f, 0.16f };
         contact.constants.effect0 = { 24.0f * scale, 0.0f, 0.5f, 1.0f };
         contact.constants.effect1 = { 0.0f, 0.0f, 0.0f, 1.0f };
@@ -514,15 +536,15 @@ try
             sample(cx, cy) <= sample(cx + near, cy) || sample(cx + near, cy) <= sample(cx + far, cy) ||
             sample(cx + far, cy) <= 64)
             throw std::runtime_error("Contact light must have a circular, smoothly fading feather at every DPI");
-        contact.constants.uvRect[0] = 0.0f;
-        contact.constants.uvRect[1] = 0.0f;
+        contact.constants.color1[0] = 0.0f;
+        contact.constants.color1[1] = 0.0f;
         const auto edge = contactGpu.run(contact, true, 1u, false, false, true);
         if (edge.bytes[(40u * width + 40u) * 4u] != 64u ||
             edge.bytes[(39u * width + 39u) * 4u] != 64u)
             throw std::runtime_error("Contact light must stay inside the lens's rounded outline");
 
         contact.constants.rect = { 40.0f, 40.0f, 240.0f * scale, 24.0f * scale };
-        contact.constants.uvRect = { 0.5f, 0.5f, 24.0f * scale * 2.4f, 0.0f };
+        contact.constants.color1 = { 0.5f, 0.5f, 24.0f * scale * 2.4f, 0.0f };
         contact.constants.effect0[0] = 12.0f * scale;
         const auto small = contactGpu.run(contact, true, 1u, false, false, true);
         const unsigned sx = unsigned(40.0f + 120.0f * scale), sy = unsigned(40.0f + 12.0f * scale);

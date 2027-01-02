@@ -409,6 +409,7 @@ bool Renderer2DScene::play_display_transition(
     activeTransition.hasStarted = false;
     activeTransition.delayScheduled = false;
     activeTransition.durationSeconds = std::max(activeTransition.durationSeconds, 0.0f);
+    registry_.remove<GlyphRoll2DComponent>(entity);
     registry_.emplace_or_replace<DisplayTransition2DComponent>(entity, activeTransition);
 
     const float activeSeconds = std::max(
@@ -426,7 +427,7 @@ bool Renderer2DScene::clear_display_transition(entt::entity entity)
         return false;
     }
 
-    registry_.remove<DisplayTransition2DComponent>(entity);
+    registry_.remove<DisplayTransition2DComponent, GlyphRoll2DComponent>(entity);
     mark_dirty(entity);
     return true;
 }
@@ -1304,11 +1305,6 @@ void Renderer2DScene::build_render_plan_impl(
         batch.effect1 = transformFlags == 0u ? shape_sdf_parameters(shape) : transform2_5d_effect(transform);
         const auto* liquidUnion = shape.primitive == Renderer2DPrimitive::eLiquidUnion ?
             registry_.try_get<LiquidUnion2DComponent>(entity) : nullptr;
-        if (liquidUnion)
-        {
-            batch.uvRect = liquidUnion->first;
-            batch.effect1 = liquidUnion->second;
-        }
         batch.flags = shape_flags(shape, style) | transformFlags;
         if (const auto* liquid = registry_.try_get<LiquidGlassComponent>(entity);
             liquid && liquid->material == GlassMaterial::eLiquid && liquid->sampleOwnPaint)
@@ -1345,12 +1341,13 @@ void Renderer2DScene::build_render_plan_impl(
                 };
                 batch.color0 = paint(batch.color0);
                 batch.color1 = paint(batch.color1);
-                if (liquidSurface && region.liquidRim > 0.0f && transformFlags == 0u)
+                if (liquidSurface && region.liquidRim > 0.0f && transformFlags == 0u && !style.opaque_paint())
                 {
                     batch.flags |= eRenderer2DStyleDesktopLiquidRim;
                     const uint32_t phase = region.liquidRimAnimated
                         ? 1u + portable_liquid_rim_phase(currentTimeSeconds) : 0u;
-                    batch.effect0.y = -static_cast<float>((phase << 8u) | pack_unorm8(region.liquidRim));
+                    batch.effect0.y = -static_cast<float>((static_cast<uint32_t>(std::lround(displayScale_ * 8.0f)) << 17u) |
+                        (phase << 8u) | pack_unorm8(region.liquidRim));
                 }
             }
         }
@@ -1422,6 +1419,14 @@ void Renderer2DScene::build_render_plan_impl(
                     }
                 }
             }
+        }
+
+        if (liquidUnion)
+        {
+            batch.uvRect = liquidUnion->first;
+            batch.color2 = liquidUnion->second;
+            batch.effect0.y = 0.0f;
+            batch.flags &= ~(eRenderer2DStyleOutline | eRenderer2DStyleMaskedLiquidShapeParameters);
         }
 
         if (const ShadowComponent* shadow = registry_.try_get<ShadowComponent>(entity);
@@ -1589,7 +1594,7 @@ void Renderer2DScene::build_render_plan_impl(
                 blurBatch.flags &= ~(eRenderer2DStyleGradient | eRenderer2DStyleRadialGradient |
                     eRenderer2DStyleBlurFollowsFillAlpha);
                 blurBatch.effect0.y = blurCornerRadius;
-                blurBatch.effect0.z = 1.0f;
+                blurBatch.effect0.z = displayScale_;
                 blurBatch.effect0.w = style.opacity * visualOpacity;
                 blurBatch.uvRect = shape_sdf_parameters(shape);
                 if ((blurBatch.flags & eRenderer2DStyleBlurInheritedShapeMask) == 0u)
@@ -1598,7 +1603,7 @@ void Renderer2DScene::build_render_plan_impl(
                     liquid->rimAnimated ? portable_liquid_rim_phase(currentTimeSeconds) : 0u;
                 blurBatch.packedData = pack_unorm8(liquid->refraction) / 2u |
                     ((pack_unorm8(liquid->dispersion) / 2u) << 7u) |
-                    ((pack_unorm8(liquid->rim) / 2u) << 14u) |
+                    ((pack_unorm8(style.opaque_paint() ? 0.0f : liquid->rim) / 2u) << 14u) |
                     (lensPresenceOrRimPhase << 21u);
 
 
@@ -1658,7 +1663,7 @@ void Renderer2DScene::build_render_plan_impl(
         }
         if (const auto* contact = registry_.try_get<LiquidGlassContact2DComponent>(entity);
             liquidSurface && contact && contact->radius > 0.0f &&
-            alpha_visible(contact->opacity * style.opacity * visualOpacity) &&
+            alpha_visible((contact->opacity + std::abs(contact->flash)) * style.opacity * visualOpacity) &&
             shape.primitive != Renderer2DPrimitive::eLiquidBridge &&
             shape.primitive != Renderer2DPrimitive::eCircularProgress)
         {
@@ -1667,9 +1672,9 @@ void Renderer2DScene::build_render_plan_impl(
                 eRenderer2DStyleOutline | eRenderer2DStyleBlur | eRenderer2DStyleLiquidRim | eRenderer2DStyleDesktopLiquidRim |
                 eRenderer2DStyleLiquidOuterStroke | eRenderer2DStyleLiquidPaintedSurface);
             highlight.flags |= eRenderer2DStyleLiquidContact;
-            highlight.uvRect = { contact->point.x, contact->point.y, contact->radius, 0.0f };
-            highlight.color0 = { 1.0f, 1.0f, 1.0f, contact->opacity };
-            highlight.color1 = glm::vec4(0.0f);
+            const float light = contact->flash < 0.0f ? 0.0f : 1.0f;
+            highlight.color0 = { light, light, light, contact->opacity };
+            highlight.color1 = { contact->point.x, contact->point.y, contact->radius, std::abs(contact->flash) };
             highlight.effect0.y = 0.0f;
             highlight.effect0.z = std::max(style.edgeSoftness, 0.5f);
 

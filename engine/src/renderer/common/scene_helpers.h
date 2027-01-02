@@ -710,10 +710,12 @@ namespace
         const float feather = (batch.flags & eRenderer2DStyleBlurInheritedShapeMask) != 0u ?
             0.0f : std::max(batch.effect1.z, 0.0f);
         const float shortSide = std::min(batch.rect.z, batch.rect.w);
+        const float lensPadding = std::max(shortSide * 0.40f, vibrance::glass::glass_refraction_strength(
+            batch.rect.z, batch.rect.w, static_cast<float>(batch.packedData & 127u) / 127.0f,
+            1.0f, std::max(batch.effect0.z, 1.0f)) + 5.0f);
         const float opticalPadding = (batch.flags & eRenderer2DStyleLiquidCompactLens) != 0u ?
             std::max(batch.rect.z * 0.04f, batch.rect.w * 0.48f) + 6.0f :
-            includeReflections ? std::max(std::min(shortSide * 1.6f, 120.0f) + 2.0f, shortSide * 0.40f) :
-            shortSide * 0.40f;
+            includeReflections ? std::max(std::min(shortSide * 1.6f, 120.0f) + 2.0f, lensPadding) : lensPadding;
         return make_dispatch_bounds(
             swapchain,
             expand_and_clip_rect(
@@ -1429,7 +1431,29 @@ namespace
         glm::vec2 scale { 1.0f };
         glm::vec2 scaleOrigin { 0.0f };
         bool hasScale = false;
+        glm::vec2 offset { 0.0f };
     };
+
+    DisplayTransitionEffect2D glyph_roll_effect(const GlyphRoll2DComponent& roll, float seconds)
+    {
+        const auto spring = [seconds](float response, float damping) {
+            return spring_response_value(seconds, kRenderer2DTwoPi / response, damping);
+        };
+        const float travel = spring(0.43f, 0.48f);
+        const float size = std::clamp(spring(0.35f, 1.0f), 0.0f, 1.0f);
+        const float scale = roll.outgoing ? glm::mix(1.0f, 0.39f, size) : glm::mix(0.39f, 1.0f, size);
+        const float shift = roll.outgoing ? 0.45f * travel : -0.31f * (1.0f - travel);
+        const float reveal = std::clamp(seconds / 0.33f, 0.0f, 1.0f);
+        const float opacity = roll.outgoing ? 1.0f - spring(0.21f, 1.0f) :
+            reveal * reveal * (3.0f - 2.0f * reveal);
+        const float blur = roll.outgoing ? 0.42f * size : 0.38f * (1.0f - spring(0.395f, 1.0f));
+        DisplayTransitionEffect2D effect;
+        effect.opacity = std::clamp(opacity, 0.0f, 1.0f);
+        effect.blurRadius = std::max(blur * roll.fontSize, 0.0f);
+        effect.scale = glm::vec2(scale);
+        effect.offset = { 0.0f, shift * roll.direction * roll.fontSize };
+        return effect;
+    }
 
     glm::vec2 display_transition_origin(const entt::registry& registry, entt::entity entity)
     {
@@ -1497,7 +1521,12 @@ namespace
             if (const DisplayTransition2DComponent* transition = registry.try_get<DisplayTransition2DComponent>(current);
                 transition && transition->enabled && (current == entity || transition->inheritToChildren))
             {
-                const DisplayTransitionEffect2D currentEffect = display_transition_effect(*transition, currentTimeSeconds);
+                const auto* roll = registry.try_get<GlyphRoll2DComponent>(current);
+                const DisplayTransitionEffect2D currentEffect = roll ?
+                    glyph_roll_effect(*roll, static_cast<float>(
+                        display_transition_elapsed_seconds(*transition, currentTimeSeconds))) :
+                    display_transition_effect(*transition, currentTimeSeconds);
+                effect.offset += currentEffect.offset;
                 effect.opacity *= currentEffect.opacity;
                 effect.blurRadius = std::max(effect.blurRadius, currentEffect.blurRadius);
                 if (std::abs(currentEffect.scale.x - 1.0f) > 0.0001f ||
@@ -1526,10 +1555,10 @@ namespace
     {
         if (!transition.hasScale)
         {
-            return rect;
+            return { rect.x + transition.offset.x, rect.y + transition.offset.y, rect.z, rect.w };
         }
 
-        const glm::vec2 minPosition = transition.scaleOrigin +
+        const glm::vec2 minPosition = transition.scaleOrigin + transition.offset +
             (glm::vec2(rect.x, rect.y) - transition.scaleOrigin) * transition.scale;
         const glm::vec2 size = glm::vec2(rect.z, rect.w) * transition.scale;
         return { minPosition.x, minPosition.y, size.x, size.y };
@@ -1602,7 +1631,7 @@ namespace
         {
             if (registry.valid(entity) && registry.all_of<DisplayTransition2DComponent>(entity))
             {
-                registry.remove<DisplayTransition2DComponent>(entity);
+                registry.remove<DisplayTransition2DComponent, GlyphRoll2DComponent>(entity);
                 changed = true;
             }
         }

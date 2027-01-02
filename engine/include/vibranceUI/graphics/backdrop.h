@@ -128,6 +128,7 @@ struct SystemBackdropRegion
     Contour exclusion {};
     bool hasExclusion = false;
     bool paintCapGradient = false;
+    bool contentCapGradient = false;
     std::array<float, 3> capColour { 0.0f, 0.0f, 0.0f };
 
 

@@ -18,7 +18,30 @@ inline std::uint32_t composition_supported_material_flags(
 {
 
 
+    requested &= ~4u;
     return capabilities & liquidDwmPreserveBackdropColour ? requested : requested & ~2u;
+}
+
+inline float composition_hide_glass_under_content(const VibranceCompositionRegion& region,
+    float cropTop, float inset, float (&viewportRect)[4], float (&viewportFade)[4]) noexcept
+{
+    if ((region.paintCapGradient & 4u) == 0u || region.capGradient[0] < 1.0f) return 1.0f;
+    const bool solid = region.capGradient[1] >= 1.0f;
+    const float visibility = solid ? 0.0f : 1.0f - std::max(region.capGradient[1], 0.0f);
+    if (!solid && viewportFade[3] != 0.0f) return visibility;
+    constexpr float outside = 65536.0f;
+    const float height = region.height - cropTop;
+    const float start = solid ? outside :
+        std::clamp(region.capGradient[2] * region.height - cropTop, 0.0f, height);
+    viewportRect[0] = -inset;
+    viewportRect[1] = start;
+    viewportRect[2] = region.width + inset * 2.0f;
+    viewportRect[3] = solid ? 1.0f : std::max(height - start, 1.0f);
+    viewportFade[0] = solid ? 0.0f : std::min((region.capGradient[3] - region.capGradient[2]) *
+        region.height * 0.16f / visibility, 65536.0f);
+    viewportFade[1] = viewportFade[2] = 0.0f;
+    viewportFade[3] = 1.0f;
+    return visibility;
 }
 
 inline bool composition_liquid_rim_clock_required(
@@ -26,7 +49,7 @@ inline bool composition_liquid_rim_clock_required(
 {
     return region.liquidRim > 0.0f && (region.flags & 2u) == 0u &&
         region.opacity > 0.001f && !liquid_glass_cap_fully_opaque(
-            (region.paintCapGradient & 1u) != 0u,
+            (region.paintCapGradient & 5u) != 0u,
             region.capGradient[0], region.capGradient[1]);
 }
 

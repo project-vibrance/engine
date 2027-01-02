@@ -2058,6 +2058,7 @@ void glfw_update_ui_timed_controls(
     ui_update_scrollbar_fade(engine.renderer2d_scene(), currentTimeSeconds);
     ui_tick_button_paint_fades(engine.renderer2d_scene(), currentTimeSeconds);
     ui_update_switch_animations(engine.renderer2d_scene(), currentTimeSeconds);
+    ui_update_dropdown_animations(engine.renderer2d_scene());
     ui_update_slider_smoothing(engine.renderer2d_scene(), engine.renderer2d_font_atlas(), currentTimeSeconds);
     ui_update_stretch_dynamics_settling(
         engine.renderer2d_scene(),

@@ -5,6 +5,9 @@
 
 #include "composition_bridge_abi.h"
 
+#include <algorithm>
+#include <cstdint>
+
 namespace vibrance::win32
 {
 
@@ -33,6 +36,24 @@ private:
     bool blocked_ = false;
     bool unreliable_ = false;
     std::uint64_t blockedSince_ = 0u;
+};
+
+class CompositionFramePacing
+{
+public:
+    bool may_prepare(std::int64_t now) const noexcept { return now >= next_; }
+
+    void committed(std::int64_t now, std::int64_t estimatedFrame, std::int64_t frequency,
+        std::uint32_t rateNumerator, std::uint32_t rateDenominator) noexcept
+    {
+        const std::int64_t longest = frequency / 20;
+        const std::int64_t period = rateNumerator && rateDenominator ?
+            std::min(frequency * rateDenominator / rateNumerator, longest) : frequency / 60;
+        next_ = estimatedFrame > now && estimatedFrame - now <= longest ? estimatedFrame : now + period;
+    }
+
+private:
+    std::int64_t next_ = 0;
 };
 
 class CompositionPresentStall

@@ -33,6 +33,7 @@ struct LiquidGlassRenderRegion
     float cornerRadius = 28.0f;
     float edgeThickness = 22.0f;
     float refractionStrength = 20.0f;
+    float lensScale = 1.0f;
     float dispersionStrength = 2.0f;
     float blurRadius = 7.0f;
     float rimStrength = 0.25f;

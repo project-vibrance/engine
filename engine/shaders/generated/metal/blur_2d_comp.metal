@@ -66,6 +66,17 @@ struct type_ConstantBuffer_Renderer2DConstants
     uint4 data;
 };
 
+struct LiquidUnionFields
+{
+    float2 firstSize;
+    float2 secondSize;
+    float firstRadius;
+    float secondRadius;
+    float first;
+    float second;
+    float gap;
+};
+
 static inline __attribute__((always_inline))
 int2 dispatch_origin(constant type_ConstantBuffer_Renderer2DConstants& pc)
 {
@@ -88,6 +99,18 @@ float shape_feather(constant type_ConstantBuffer_Renderer2DConstants& pc)
 }
 
 static inline __attribute__((always_inline))
+float liquid_union_taper(thread const float& encoded)
+{
+    return floor(encoded * 0.25) / 128.0;
+}
+
+static inline __attribute__((always_inline))
+float liquid_union_width(thread const float& encoded)
+{
+    return encoded - (4.0 * floor(encoded * 0.25));
+}
+
+static inline __attribute__((always_inline))
 float sd_rounded_box(thread const float2& p, thread const float2& halfSize, thread const float& radius)
 {
     float2 q = abs(p) - precise::max(halfSize - float2(radius), float2(0.0));
@@ -95,38 +118,69 @@ float sd_rounded_box(thread const float2& p, thread const float2& halfSize, thre
 }
 
 static inline __attribute__((always_inline))
-float sd_liquid_union(thread const float2& pixel, thread const float4& bounds, thread const float4& first, thread const float4& second)
+LiquidUnionFields liquid_union_fields(thread const float2& pixel, thread const float4& bounds, thread const float4& first, thread float4& second)
 {
-    float2 firstSize = first.zw * bounds.zw;
-    float2 secondSize = second.zw * bounds.zw;
+    float param_var_encoded = second.z;
+    float taper = liquid_union_taper(param_var_encoded);
+    float param_var_encoded_1 = second.z;
+    second.z = liquid_union_width(param_var_encoded_1);
+    LiquidUnionFields fields;
+    fields.firstSize = first.zw * bounds.zw;
+    fields.secondSize = second.zw * bounds.zw;
     float2 firstCentre = bounds.xy + ((first.xy + (first.zw * 0.5)) * bounds.zw);
     float2 secondCentre = bounds.xy + ((second.xy + (second.zw * 0.5)) * bounds.zw);
-    float firstRadius = precise::min(firstSize.x, firstSize.y) * 0.5;
-    float secondRadius = precise::min(secondSize.x, secondSize.y) * 0.5;
-    float panelCorner = precise::min(secondRadius, bounds.z * 0.119999997317790985107421875);
-    secondRadius = mix(secondRadius, panelCorner, smoothstep(0.37000000476837158203125, 0.89999997615814208984375, second.z));
+    fields.firstRadius = precise::min(fields.firstSize.x, fields.firstSize.y) * 0.5;
+    float full = precise::min(fields.secondSize.x, fields.secondSize.y) * 0.5;
+    fields.secondRadius = mix(full, precise::min(full, bounds.z * 0.119999997317790985107421875), smoothstep(0.4799999892711639404296875, 0.819999992847442626953125, second.z));
     float2 param_var_p = pixel - firstCentre;
-    float2 param_var_halfSize = firstSize * 0.5;
-    float param_var_radius = firstRadius;
-    float a = sd_rounded_box(param_var_p, param_var_halfSize, param_var_radius);
-    float2 param_var_p_1 = pixel - secondCentre;
-    float2 param_var_halfSize_1 = secondSize * 0.5;
-    float param_var_radius_1 = secondRadius;
-    float b = sd_rounded_box(param_var_p_1, param_var_halfSize_1, param_var_radius_1);
-    if (firstRadius < 0.25)
+    float2 param_var_halfSize = fields.firstSize * 0.5;
+    float param_var_radius = fields.firstRadius;
+    fields.first = sd_rounded_box(param_var_p, param_var_halfSize, param_var_radius);
+    float2 local = pixel - secondCentre;
+    float temp_var_ternary;
+    if (firstCentre.y > secondCentre.y)
     {
-        return b;
+        temp_var_ternary = 1.0;
     }
-    if (secondRadius < 0.25)
+    else
     {
-        return a;
+        temp_var_ternary = -1.0;
     }
-    float2 separation = abs(firstCentre - secondCentre) - ((firstSize + secondSize) * 0.5);
-    float radius = precise::min(firstRadius, secondRadius);
-    float proximity = 1.0 - smoothstep(0.0, radius * 0.319999992847442626953125, precise::max(separation.x, separation.y));
+    float facing = temp_var_ternary;
+    float along = fast::clamp(((local.y * facing) / precise::max(fields.secondSize.y, 0.001000000047497451305389404296875)) + 0.5, 0.0, 1.0);
+    float narrow = 1.0 - ((taper * along) * along);
+    local.x /= narrow;
+    float2 param_var_p_1 = local;
+    float2 param_var_halfSize_1 = fields.secondSize * 0.5;
+    float param_var_radius_1 = fields.secondRadius;
+    fields.second = sd_rounded_box(param_var_p_1, param_var_halfSize_1, param_var_radius_1) * narrow;
+    float2 separation = abs(firstCentre - secondCentre) - ((fields.firstSize + fields.secondSize) * 0.5);
+    fields.gap = precise::max(separation.x, separation.y);
+    return fields;
+}
+
+static inline __attribute__((always_inline))
+float sd_liquid_union(thread const float2& pixel, thread const float4& bounds, thread const float4& first, thread const float4& second)
+{
+    float2 param_var_pixel = pixel;
+    float4 param_var_bounds = bounds;
+    float4 param_var_first = first;
+    float4 param_var_second = second;
+    LiquidUnionFields _4698 = liquid_union_fields(param_var_pixel, param_var_bounds, param_var_first, param_var_second);
+    LiquidUnionFields fields = _4698;
+    if (fields.firstRadius < 0.25)
+    {
+        return fields.second;
+    }
+    if (fields.secondRadius < 0.25)
+    {
+        return fields.first;
+    }
+    float radius = precise::min(fields.firstRadius, fields.secondRadius);
+    float proximity = 1.0 - smoothstep(0.0, radius * 0.319999992847442626953125, fields.gap);
     float reach = precise::max(0.00999999977648258209228515625, (radius * 2.0) * proximity);
-    float blend = precise::max(reach - abs(a - b), 0.0) / reach;
-    return precise::min(a, b) - (((reach * blend) * blend) * 0.25);
+    float blend = precise::max(reach - abs(fields.first - fields.second), 0.0) / reach;
+    return precise::min(fields.first, fields.second) - (((reach * blend) * blend) * 0.25);
 }
 
 static inline __attribute__((always_inline))
@@ -590,6 +644,17 @@ float4 blend_over(thread const float4& dst, thread const float4& src)
 }
 
 static inline __attribute__((always_inline))
+float liquid_short_side(constant type_ConstantBuffer_Renderer2DConstants& pc)
+{
+    if ((pc.data.x & 255u) != 11u)
+    {
+        return precise::min(pc.rect.z, pc.rect.w);
+    }
+    float param_var_encoded = pc.effect1.z;
+    return precise::max(precise::min(pc.uvRect.z * pc.rect.z, pc.uvRect.w * pc.rect.w), precise::min(liquid_union_width(param_var_encoded) * pc.rect.z, pc.effect1.w * pc.rect.w));
+}
+
+static inline __attribute__((always_inline))
 uint blur_pass_index(constant type_ConstantBuffer_Renderer2DConstants& pc)
 {
     uint temp_var_ternary;
@@ -600,38 +665,6 @@ uint blur_pass_index(constant type_ConstantBuffer_Renderer2DConstants& pc)
     else
     {
         temp_var_ternary = pc.data.z & 65535u;
-    }
-    return temp_var_ternary;
-}
-
-static inline __attribute__((always_inline))
-float2 blur_primary_axis(thread const uint& passIndex)
-{
-    uint mode = passIndex % 3u;
-    if (mode == 1u)
-    {
-        return fast::normalize(float2(1.0));
-    }
-    if (mode == 2u)
-    {
-        return fast::normalize(float2(1.0, -1.0));
-    }
-    return float2(1.0, 0.0);
-}
-
-static inline __attribute__((always_inline))
-float2 blur_axis(thread const uint& passIndex, thread const bool& perpendicular)
-{
-    uint param_var_passIndex = passIndex;
-    float2 axis = blur_primary_axis(param_var_passIndex);
-    float2 temp_var_ternary;
-    if (perpendicular)
-    {
-        temp_var_ternary = float2(-axis.y, axis.x);
-    }
-    else
-    {
-        temp_var_ternary = axis;
     }
     return temp_var_ternary;
 }
@@ -729,10 +762,10 @@ float4 blur_input_color(thread const int2& pixel, thread const bool& readScratch
 static inline __attribute__((always_inline))
 float4 blur_input_color_at(thread const float2& coord, thread const bool& readScratch, texture2d<float, access::read_write> sceneColorBuffer, texture2d<float, access::read_write> tempSurface, texture2d<float, access::read_write> uiBlurSurface, texture2d<float> uiStaticSurface, texture2d<float> uiExternalBackdropSurface, constant type_ConstantBuffer_Renderer2DConstants& pc)
 {
-    uint2 _3019 = uint2(uiBlurSurface.get_width(), uiBlurSurface.get_height());
+    uint2 _3542 = uint2(uiBlurSurface.get_width(), uiBlurSurface.get_height());
     uint2 screenSizeDimensions;
-    screenSizeDimensions.x = _3019.x;
-    screenSizeDimensions.y = _3019.y;
+    screenSizeDimensions.x = _3542.x;
+    screenSizeDimensions.y = _3542.y;
     int2 screenSize = int2(screenSizeDimensions);
     float2 clamped = fast::clamp(coord, float2(0.0), float2(screenSize - int2(1)));
     if ((pc.data.y & 16777216u) != 0u)
@@ -771,6 +804,66 @@ float4 blur_input_color_at(thread const float2& coord, thread const bool& readSc
     bool param_var_readScratch_4 = readScratch;
     float4 c11 = blur_input_color(param_var_pixel_4, param_var_readScratch_4, sceneColorBuffer, tempSurface, uiStaticSurface, uiExternalBackdropSurface, pc);
     return mix(mix(c00, c10, float4(f.x)), mix(c01, c11, float4(f.x)), float4(f.y));
+}
+
+static inline __attribute__((always_inline))
+float4 liquid_diffuse(thread const float2& samplePoint, thread const float& radius, thread const float2& axis, thread const bool& readScratch, texture2d<float, access::read_write> sceneColorBuffer, texture2d<float, access::read_write> tempSurface, texture2d<float, access::read_write> uiBlurSurface, texture2d<float> uiStaticSurface, texture2d<float> uiExternalBackdropSurface, constant type_ConstantBuffer_Renderer2DConstants& pc)
+{
+    int reach = int(ceil(radius * 0.4000000059604644775390625));
+    float falloff = (-3.125) / (radius * radius);
+    float2 param_var_coord = samplePoint;
+    bool param_var_readScratch = readScratch;
+    float4 centre = blur_input_color_at(param_var_coord, param_var_readScratch, sceneColorBuffer, tempSurface, uiBlurSurface, uiStaticSurface, uiExternalBackdropSurface, pc);
+    float3 colour = centre.xyz * centre.w;
+    float alpha = centre.w;
+    float total = 1.0;
+    for (int tap = 1; tap <= reach; tap++)
+    {
+        float offset = (float(tap) * 2.0) - 0.5;
+        float weight = 2.0 * exp((falloff * offset) * offset);
+        for (int direction = -1; direction <= 1; direction += 2)
+        {
+            float2 param_var_coord_1 = samplePoint + (axis * (offset * float(direction)));
+            bool param_var_readScratch_1 = readScratch;
+            float4 value = blur_input_color_at(param_var_coord_1, param_var_readScratch_1, sceneColorBuffer, tempSurface, uiBlurSurface, uiStaticSurface, uiExternalBackdropSurface, pc);
+            colour += (value.xyz * (value.w * weight));
+            alpha += (value.w * weight);
+            total += weight;
+        }
+    }
+    return float4(colour / float3(precise::max(alpha, 9.9999997473787516355514526367188e-05)), alpha / total);
+}
+
+static inline __attribute__((always_inline))
+float2 blur_primary_axis(thread const uint& passIndex)
+{
+    uint mode = passIndex % 3u;
+    if (mode == 1u)
+    {
+        return fast::normalize(float2(1.0));
+    }
+    if (mode == 2u)
+    {
+        return fast::normalize(float2(1.0, -1.0));
+    }
+    return float2(1.0, 0.0);
+}
+
+static inline __attribute__((always_inline))
+float2 blur_axis(thread const uint& passIndex, thread const bool& perpendicular)
+{
+    uint param_var_passIndex = passIndex;
+    float2 axis = blur_primary_axis(param_var_passIndex);
+    float2 temp_var_ternary;
+    if (perpendicular)
+    {
+        temp_var_ternary = float2(-axis.y, axis.x);
+    }
+    else
+    {
+        temp_var_ternary = axis;
+    }
+    return temp_var_ternary;
 }
 
 static inline __attribute__((always_inline))
@@ -873,54 +966,66 @@ float primitive_bounds_padding(constant type_ConstantBuffer_Renderer2DConstants&
 }
 
 static inline __attribute__((always_inline))
+float3 liquid_union_lens(thread const float2& pixel, thread const float4& bounds, thread const float4& first, thread const float4& second)
+{
+    float2 param_var_pixel = pixel;
+    float4 param_var_bounds = bounds;
+    float4 param_var_first = first;
+    float4 param_var_second = second;
+    LiquidUnionFields _4771 = liquid_union_fields(param_var_pixel, param_var_bounds, param_var_first, param_var_second);
+    LiquidUnionFields fields = _4771;
+    float3 firstLens = float3(fields.firstSize, fields.firstRadius);
+    float3 secondLens = float3(fields.secondSize, fields.secondRadius);
+    if (fields.firstRadius < 0.25)
+    {
+        return secondLens;
+    }
+    if (fields.secondRadius < 0.25)
+    {
+        return firstLens;
+    }
+    float reach = precise::max(precise::min(fields.firstRadius, fields.secondRadius), 0.5);
+    return mix(firstLens, secondLens, float3(smoothstep(-reach, reach, fields.first - fields.second)));
+}
+
+static inline __attribute__((always_inline))
+float3 liquid_lens_shape(thread const float2& pixel, constant type_ConstantBuffer_Renderer2DConstants& pc)
+{
+    float3 temp_var_ternary;
+    if ((pc.data.x & 255u) == 11u)
+    {
+        float2 param_var_pixel = pixel;
+        float4 param_var_bounds = pc.rect;
+        float4 param_var_first = pc.uvRect;
+        float4 param_var_second = pc.effect1;
+        temp_var_ternary = liquid_union_lens(param_var_pixel, param_var_bounds, param_var_first, param_var_second);
+    }
+    else
+    {
+        temp_var_ternary = float3(pc.rect.zw, pc.effect0.y);
+    }
+    return temp_var_ternary;
+}
+
+static inline __attribute__((always_inline))
 float glass_clamp(thread const float& value, thread const float& low, thread const float& high)
 {
     return precise::min(precise::max(value, low), high);
 }
 
 static inline __attribute__((always_inline))
-float glass_body_blend(thread const float& width, thread const float& height)
+float glass_clarity(thread const float& blurRadius)
 {
-    float param_var_value = (precise::min(width, height) - 48.0) / 92.0;
+    float param_var_value = blurRadius / 11.6000003814697265625;
     float param_var_low = 0.0;
     float param_var_high = 1.0;
-    float t = glass_clamp(param_var_value, param_var_low, param_var_high);
-    return (t * t) * (3.0 - (2.0 * t));
+    return 1.0 - glass_clamp(param_var_value, param_var_low, param_var_high);
 }
 
 static inline __attribute__((always_inline))
-float glass_optical_diameter(thread const float& width, thread const float& height, thread const float& radius)
+float glass_edge_thickness(thread const float& width, thread const float& height, thread const float& clarity, thread const float& scale)
 {
-    float shortSide = precise::min(width, height);
-    float temp_var_ternary;
-    if (radius < 0.0)
-    {
-        temp_var_ternary = shortSide;
-    }
-    else
-    {
-        temp_var_ternary = 2.0 * radius;
-    }
-    float diameter = temp_var_ternary;
-    float param_var_value = diameter;
-    float param_var_low = shortSide * 0.20000000298023223876953125;
-    float param_var_high = shortSide;
-    return glass_clamp(param_var_value, param_var_low, param_var_high);
-}
-
-static inline __attribute__((always_inline))
-float glass_edge_thickness(thread const float& width, thread const float& height, thread const float& radius)
-{
-    float param_var_width = width;
-    float param_var_height = height;
-    float body = glass_body_blend(param_var_width, param_var_height);
-    float shortSide = precise::min(width, height);
-    float param_var_width_1 = width;
-    float param_var_height_1 = height;
-    float param_var_radius = radius;
-    float diameter = glass_optical_diameter(param_var_width_1, param_var_height_1, param_var_radius);
-    float opticalSize = shortSide + ((diameter - shortSide) * body);
-    return precise::max(opticalSize * (0.2199999988079071044921875 - (0.100000001490116119384765625 * body)), 3.0);
+    return precise::max(precise::min(precise::min(width, height) * (0.25 + (0.10999999940395355224609375 * clarity)), 20.0 * scale), 1.0);
 }
 
 static inline __attribute__((always_inline))
@@ -935,36 +1040,95 @@ float glass_rim_width(thread const float& shortSide)
 static inline __attribute__((always_inline))
 float glass_lens_band(thread const float& _distance, thread const float& edge, thread const float& width, thread const float& height, thread const float& normalX)
 {
-    float param_var_width = width;
-    float param_var_height = height;
-    float bevelWidth = edge * (1.0 + (((3.0 * glass_body_blend(param_var_width, param_var_height)) * normalX) * normalX));
-    float param_var_value = 1.0 + (_distance / precise::max(bevelWidth, 1.0));
+    float param_var_value = 1.0 + (_distance / precise::max(edge, 1.0));
     float param_var_low = 0.0;
     float param_var_high = 1.0;
     return glass_clamp(param_var_value, param_var_low, param_var_high);
 }
 
 static inline __attribute__((always_inline))
-float glass_refraction_strength(thread const float& width, thread const float& height, thread float& amount, thread const float& radius)
+void glass_corner_normal(thread const float& localX, thread const float& localY, thread const float& width, thread const float& height, thread const float& radius, thread const float& contourX, thread const float& contourY, thread float& normalX, thread float& normalY)
 {
+    float turn = precise::min(radius * 1.52866494655609130859375, precise::min(width, height) * 0.5);
+    float param_var_value = localX;
+    float param_var_low = turn;
+    float param_var_high = width - turn;
+    float x = localX - glass_clamp(param_var_value, param_var_low, param_var_high);
+    float param_var_value_1 = localY;
+    float param_var_low_1 = turn;
+    float param_var_high_1 = height - turn;
+    float y = localY - glass_clamp(param_var_value_1, param_var_low_1, param_var_high_1);
+    float reach = sqrt((x * x) + (y * y));
+    float temp_var_ternary;
+    if (reach > 9.9999997473787516355514526367188e-05)
+    {
+        temp_var_ternary = x / reach;
+    }
+    else
+    {
+        temp_var_ternary = contourX;
+    }
+    normalX = temp_var_ternary;
+    float temp_var_ternary_1;
+    if (reach > 9.9999997473787516355514526367188e-05)
+    {
+        temp_var_ternary_1 = y / reach;
+    }
+    else
+    {
+        temp_var_ternary_1 = contourY;
+    }
+    normalY = temp_var_ternary_1;
+}
+
+static inline __attribute__((always_inline))
+float glass_refraction_strength(thread const float& width, thread const float& height, thread const float& amount, thread const float& clarity, thread const float& scale)
+{
+    float depth = precise::min(precise::min(width, height) * (0.5 + (0.1500000059604644775390625 * clarity)), 60.0 * scale);
     float param_var_value = amount;
     float param_var_low = 0.0;
     float param_var_high = 1.0;
-    amount = glass_clamp(param_var_value, param_var_low, param_var_high);
-    float shortSide = precise::min(width, height);
-    float param_var_value_1 = width / 500.0;
-    float param_var_low_1 = 0.3499999940395355224609375;
-    float param_var_high_1 = 2.0;
-    float size = glass_clamp(param_var_value_1, param_var_low_1, param_var_high_1);
-    float thin = precise::min((amount * 56.0) * size, shortSide * 0.4000000059604644775390625);
-    float remaining = 1.0 - amount;
-    float param_var_width = width;
-    float param_var_height = height;
-    float param_var_radius = radius;
-    float body = (glass_optical_diameter(param_var_width, param_var_height, param_var_radius) * 0.4000000059604644775390625) * (1.0 - ((remaining * remaining) * remaining));
-    float param_var_width_1 = width;
-    float param_var_height_1 = height;
-    return thin + ((body - thin) * glass_body_blend(param_var_width_1, param_var_height_1));
+    return (depth * glass_clamp(param_var_value, param_var_low, param_var_high)) / 0.699999988079071044921875;
+}
+
+static inline __attribute__((always_inline))
+float glass_knob_offset(thread const float& _distance, thread const float& shortSide)
+{
+    float param_var_value = 1.0 + (_distance / precise::max(shortSide * 0.17700000107288360595703125, 1.0));
+    float param_var_low = 0.0;
+    float param_var_high = 1.0;
+    float band = glass_clamp(param_var_value, param_var_low, param_var_high);
+    return ((-shortSide) * 0.3300000131130218505859375) * (1.0 - sqrt(precise::max(1.0 - (band * band), 0.0)));
+}
+
+static inline __attribute__((always_inline))
+float glass_ramp(thread const float& low, thread const float& high, thread const float& value)
+{
+    float param_var_value = (value - low) / (high - low);
+    float param_var_low = 0.0;
+    float param_var_high = 1.0;
+    float fraction = glass_clamp(param_var_value, param_var_low, param_var_high);
+    return (fraction * fraction) * (3.0 - (2.0 * fraction));
+}
+
+static inline __attribute__((always_inline))
+float glass_magnifier_offset(thread const float& _distance, thread const float& shortSide, thread const float& channel)
+{
+    float param_var_value = (-_distance) / precise::max(shortSide, 1.0);
+    float param_var_low = 0.0;
+    float param_var_high = 0.5;
+    float depth = glass_clamp(param_var_value, param_var_low, param_var_high);
+    float param_var_low_1 = 0.100000001490116119384765625;
+    float param_var_high_1 = 0.189999997615814208984375;
+    float param_var_value_1 = depth;
+    float split = channel * (1.0 - glass_ramp(param_var_low_1, param_var_high_1, param_var_value_1));
+    depth = precise::max(depth + (0.0089999996125698089599609375 * split), 0.0);
+    float param_var_value_2 = depth / 0.0949999988079071044921875;
+    float param_var_low_2 = 0.0;
+    float param_var_high_2 = 1.0;
+    float inner = 1.0 - glass_clamp(param_var_value_2, param_var_low_2, param_var_high_2);
+    float shoulder = 1.0 - ((inner * inner) * sqrt(inner));
+    return (((shortSide * 0.19869999587535858154296875) * exp((-3.480000019073486328125) * depth)) * shoulder) * (1.0 - (0.039999999105930328369140625 * split));
 }
 
 static inline __attribute__((always_inline))
@@ -976,60 +1140,9 @@ void glass_lens_offset(thread const float& _distance, thread const float& edge, 
     float param_var_height = height;
     float param_var_normalX = normalX;
     float band = glass_lens_band(param_var_distance, param_var_edge, param_var_width, param_var_height, param_var_normalX);
-    offsetY = 0.0;
-    offsetX = 0.0;
-    bool temp_var_logical = true;
-    if (!(band <= 0.0))
-    {
-        temp_var_logical = strength <= 0.0;
-    }
-    if (temp_var_logical)
-    {
-        return;
-    }
-    float curve = (band * sqrt(band)) / (1.0 + (0.800000011920928955078125 * sqrt(precise::max(1.0 - band, 9.9999997473787516355514526367188e-05))));
-    float thinX = (-normalX) * curve;
-    float thinY = (-normalY) * curve;
-    float param_var_width_1 = width;
-    float param_var_height_1 = height;
-    float body = glass_body_blend(param_var_width_1, param_var_height_1);
-    if (body <= 0.0)
-    {
-        offsetX = thinX * strength;
-        offsetY = thinY * strength;
-        return;
-    }
-    float param_var_value = ((localX * 2.0) / precise::max(width, 1.0)) - 1.0;
-    float param_var_low = -1.0;
-    float param_var_high = 1.0;
-    float u = glass_clamp(param_var_value, param_var_low, param_var_high);
-    float param_var_value_1 = ((localY * 2.0) / precise::max(height, 1.0)) - 1.0;
-    float param_var_low_1 = -1.0;
-    float param_var_high_1 = 1.0;
-    float v = glass_clamp(param_var_value_1, param_var_low_1, param_var_high_1);
-    float shoulder = band * (2.0 - band);
-    float bevel = band;
-    float nx = (normalX * bevel) + ((u * 0.23999999463558197021484375) * shoulder);
-    float ny = (normalY * bevel) + ((v * 0.23999999463558197021484375) * shoulder);
-    float nz = sqrt(precise::max(1.0 - (bevel * bevel), 9.9999997473787516355514526367188e-05));
-    float inverseNormal = 1.0 / sqrt(((nx * nx) + (ny * ny)) + (nz * nz));
-    nx *= inverseNormal;
-    ny *= inverseNormal;
-    nz *= inverseNormal;
-    float index = 1.4500000476837158203125;
-    float eta = 1.0 / index;
-    float transmission = (eta * nz) - sqrt(precise::max(1.0 - ((eta * eta) * (1.0 - (nz * nz))), 9.9999997473787516355514526367188e-05));
-    float rayX = (transmission * nx) * index;
-    float rayY = (transmission * ny) * index;
-    float rayLength = sqrt((rayX * rayX) + (rayY * rayY));
-    float exitCosine = sqrt(precise::max(1.0 - (rayLength * rayLength), 0.01439999975264072418212890625));
-    float projection = rayLength / exitCosine;
-    float foldCurve = (band * band) / (0.20000000298023223876953125 + (0.800000011920928955078125 * band));
-    float travel = foldCurve * (0.85000002384185791015625 + (0.1500000059604644775390625 * precise::min((1.07000005245208740234375 * projection) / (0.550000011920928955078125 + projection), 1.0)));
-    float thickness = (1.0 - ((0.14000000059604644775390625 * u) * u)) - ((0.039999999105930328369140625 * v) * v);
-    float rayScale = (travel * thickness) / precise::max(rayLength, 9.9999997473787516355514526367188e-05);
-    offsetX = (thinX + (((rayX * rayScale) - thinX) * body)) * strength;
-    offsetY = (thinY + (((rayY * rayScale) - thinY) * body)) * strength;
+    float travel = strength * (1.0 - sqrt(precise::max(1.0 - (band * band), 0.0)));
+    offsetX = (-normalX) * travel;
+    offsetY = (-normalY) * travel;
 }
 
 static inline __attribute__((always_inline))
@@ -1063,7 +1176,7 @@ float glass_lens_footprint(thread const float& _distance, thread const float& ed
     float dy = (normalY + forwardY) - backwardY;
     float param_var_value = sqrt((dx * dx) + (dy * dy));
     float param_var_low = 1.0;
-    float param_var_high = 4.0;
+    float param_var_high = 8.0;
     return glass_clamp(param_var_value, param_var_low, param_var_high);
 }
 
@@ -1074,39 +1187,57 @@ float glass_rim_diffusion(thread const float& blurRadius, thread const float& ba
     float param_var_low = 0.0;
     float param_var_high = 1.0;
     float spread = glass_clamp(param_var_value, param_var_low, param_var_high);
-    return ((spread * spread) * (3.0 - (2.0 * spread))) * (1.0 - ((0.819999992847442626953125 * band) * band));
+    float frost = ((spread * spread) * (3.0 - (2.0 * spread))) * (1.0 - ((0.819999992847442626953125 * band) * band));
+    return (frost * frost) * frost;
 }
 
 static inline __attribute__((always_inline))
-float4 liquid_backdrop(thread const float2& samplePoint, thread const float& radius, thread const float& diffusion, thread const bool& painted, thread const bool& preserveColour, thread const float2& normal, thread const float& footprint, thread spvUnsafeArray<float, 21>& glassBlurOffsets, thread spvUnsafeArray<float, 21>& glassBlurWeights, thread spvUnsafeArray<float, 41>& glassForegroundBlurOffsets, thread spvUnsafeArray<float, 41>& glassForegroundBlurWeights, texture2d<float, access::read_write> sceneColorBuffer, texture2d<float, access::read_write> tempSurface, texture2d<float, access::read_write> uiBlurSurface, texture2d<float> uiStaticSurface, texture2d<float> uiExternalBackdropSurface, constant type_ConstantBuffer_Renderer2DConstants& pc)
+float glass_panel_diffusion(thread const float& blurRadius, thread const float& band, thread const float& shortSide, thread const float& scale)
+{
+    float param_var_blurRadius = blurRadius;
+    float param_var_band = band;
+    float diffusion = glass_rim_diffusion(param_var_blurRadius, param_var_band);
+    float param_var_low = 60.0;
+    float param_var_high = 165.0;
+    float param_var_value = shortSide / scale;
+    float param_var_blurRadius_1 = blurRadius;
+    float frost = (0.829999983310699462890625 * glass_ramp(param_var_low, param_var_high, param_var_value)) * (1.0 - glass_clarity(param_var_blurRadius_1));
+    return diffusion + ((1.0 - diffusion) * frost);
+}
+
+static inline __attribute__((always_inline))
+float4 liquid_backdrop(thread const float2& samplePoint, thread const float& radius, thread const float& diffusion, thread const bool& painted, thread const bool& preserveColour, thread const float2& normal, thread const float& footprint, thread const float4& wide, thread spvUnsafeArray<float, 21>& glassBlurOffsets, thread spvUnsafeArray<float, 21>& glassBlurWeights, thread spvUnsafeArray<float, 41>& glassForegroundBlurOffsets, thread spvUnsafeArray<float, 41>& glassForegroundBlurWeights, texture2d<float, access::read_write> sceneColorBuffer, texture2d<float, access::read_write> tempSurface, texture2d<float, access::read_write> uiBlurSurface, texture2d<float> uiStaticSurface, texture2d<float> uiExternalBackdropSurface, constant type_ConstantBuffer_Renderer2DConstants& pc)
 {
     bool temp_var_logical = false;
     if (!painted)
     {
         temp_var_logical = diffusion <= 0.0;
     }
+    bool temp_var_logical_1 = false;
     if (temp_var_logical)
+    {
+        temp_var_logical_1 = footprint <= 1.0;
+    }
+    if (temp_var_logical_1)
     {
         float2 param_var_coord = samplePoint;
         bool param_var_readScratch = false;
         return blur_input_color_at(param_var_coord, param_var_readScratch, sceneColorBuffer, tempSurface, uiBlurSurface, uiStaticSurface, uiExternalBackdropSurface, pc);
     }
-    float2 param_var_pixelCoord = samplePoint;
-    float2 param_var_axis = float2(0.0, 1.0);
-    float param_var_radius = radius;
-    bool param_var_readScratch_1 = true;
-    float4 wide = sample_axis_blur_at(param_var_pixelCoord, param_var_axis, param_var_radius, param_var_readScratch_1, glassBlurOffsets, glassBlurWeights, glassForegroundBlurOffsets, glassForegroundBlurWeights, sceneColorBuffer, tempSurface, uiBlurSurface, uiStaticSurface, uiExternalBackdropSurface, pc);
-    bool temp_var_logical_1 = true;
-    if (!painted)
+    if (painted)
     {
-        temp_var_logical_1 = diffusion >= 0.999000012874603271484375;
+        float2 param_var_pixelCoord = samplePoint;
+        float2 param_var_axis = float2(0.0, 1.0);
+        float param_var_radius = radius;
+        bool param_var_readScratch_1 = true;
+        return sample_axis_blur_at(param_var_pixelCoord, param_var_axis, param_var_radius, param_var_readScratch_1, glassBlurOffsets, glassBlurWeights, glassForegroundBlurOffsets, glassForegroundBlurWeights, sceneColorBuffer, tempSurface, uiBlurSurface, uiStaticSurface, uiExternalBackdropSurface, pc);
     }
-    if (temp_var_logical_1)
+    if (diffusion >= 0.999000012874603271484375)
     {
         return wide;
     }
     float2 temp_var_ternary;
-    if (length(normal) > 0.100000001490116119384765625)
+    if (dot(normal, normal) > 0.00999999977648258209228515625)
     {
         temp_var_ternary = normal;
     }
@@ -1114,22 +1245,33 @@ float4 liquid_backdrop(thread const float2& samplePoint, thread const float& rad
     {
         temp_var_ternary = float2(0.0, 1.0);
     }
-    float2 n = temp_var_ternary;
-    float2 across = n * (0.5 * footprint);
-    float2 along = float2(-n.y, n.x) * 0.5;
-    float2 param_var_coord_1 = (samplePoint + across) + along;
-    bool param_var_readScratch_2 = false;
-    float2 param_var_coord_2 = (samplePoint + across) - along;
-    bool param_var_readScratch_3 = false;
-    float2 param_var_coord_3 = (samplePoint - across) + along;
-    bool param_var_readScratch_4 = false;
-    float2 param_var_coord_4 = (samplePoint - across) - along;
-    bool param_var_readScratch_5 = false;
-    float4 detail = (((blur_input_color_at(param_var_coord_1, param_var_readScratch_2, sceneColorBuffer, tempSurface, uiBlurSurface, uiStaticSurface, uiExternalBackdropSurface, pc) + blur_input_color_at(param_var_coord_2, param_var_readScratch_3, sceneColorBuffer, tempSurface, uiBlurSurface, uiStaticSurface, uiExternalBackdropSurface, pc)) + blur_input_color_at(param_var_coord_3, param_var_readScratch_4, sceneColorBuffer, tempSurface, uiBlurSurface, uiStaticSurface, uiExternalBackdropSurface, pc)) + blur_input_color_at(param_var_coord_4, param_var_readScratch_5, sceneColorBuffer, tempSurface, uiBlurSurface, uiStaticSurface, uiExternalBackdropSurface, pc)) * 0.25;
+    float2 across = temp_var_ternary;
+    float2 temp_var_ternary_1;
+    if (diffusion > 0.0)
+    {
+        temp_var_ternary_1 = float2(-across.y, across.x) * 0.5;
+    }
+    else
+    {
+        temp_var_ternary_1 = float2(0.0);
+    }
+    float2 along = temp_var_ternary_1;
+    float4 detail = float4(0.0);
+    for (int tap = 0; tap < 4; tap++)
+    {
+        float2 param_var_coord_1 = (samplePoint + (across * (((float(tap) - 1.5) * 0.25) * footprint))) + (along * float(((tap - 2 * (tap / 2)) * 2) - 1));
+        bool param_var_readScratch_2 = false;
+        detail += blur_input_color_at(param_var_coord_1, param_var_readScratch_2, sceneColorBuffer, tempSurface, uiBlurSurface, uiStaticSurface, uiExternalBackdropSurface, pc);
+    }
+    detail *= 0.25;
+    if (diffusion <= 0.0)
+    {
+        return detail;
+    }
     if (!preserveColour)
     {
-        float3 _3261 = mix(detail.xyz, precise::min(detail.xyz, wide.xyz), float3(mix(0.1599999964237213134765625, 0.699999988079071044921875, diffusion)));
-        detail = float4(_3261.x, _3261.y, _3261.z, detail.w);
+        float3 _3790 = mix(detail.xyz, precise::min(detail.xyz, wide.xyz), float3(0.699999988079071044921875));
+        detail = float4(_3790.x, _3790.y, _3790.z, detail.w);
     }
     return mix(detail, wide, float4(diffusion));
 }
@@ -1144,78 +1286,109 @@ float glass_dispersion_strength(thread const float& amount)
 }
 
 static inline __attribute__((always_inline))
-float3 liquid_tone(thread const float3& colour)
+float glass_magnifier_spread(thread const float& _distance, thread const float& shortSide)
+{
+    float param_var_value = (-_distance) / precise::max(shortSide, 1.0);
+    float param_var_low = 0.0;
+    float param_var_high = 0.5;
+    float depth = glass_clamp(param_var_value, param_var_low, param_var_high);
+    return (shortSide * 0.056000001728534698486328125) * precise::max(1.0 - (depth / 0.20000000298023223876953125), 0.0);
+}
+
+static inline __attribute__((always_inline))
+float liquid_surround(thread const float& _distance, thread const float& rim, thread const float& clarity)
+{
+    return ((0.60000002384185791015625 - (0.60000002384185791015625 * clarity)) * fast::clamp(1.0 + (_distance * 0.5), 0.0, 1.0)) * fast::clamp(rim / 0.60000002384185791015625, 0.0, 1.0);
+}
+
+static inline __attribute__((always_inline))
+float glass_panel_tone(thread const float& shortSide, thread const float& scale)
+{
+    float param_var_low = 60.0;
+    float param_var_high = 108.0;
+    float param_var_value = shortSide / scale;
+    return glass_ramp(param_var_low, param_var_high, param_var_value);
+}
+
+static inline __attribute__((always_inline))
+float glass_regular_tone(thread const float& luminance, thread const float& panel)
+{
+    float param_var_value = luminance;
+    float param_var_low = 0.0;
+    float param_var_high = 1.0;
+    float bounded = glass_clamp(param_var_value, param_var_low, param_var_high);
+    float control = bounded * (0.9900000095367431640625 - (0.38999998569488525390625 * bounded));
+    float large = bounded * (0.85000002384185791015625 - (bounded * (0.2060000002384185791015625 + (0.19900000095367431640625 * bounded))));
+    return ((0.125 + control) + ((large - control) * panel)) + (precise::max(luminance - 1.0, 0.0) * 0.20999999344348907470703125);
+}
+
+static inline __attribute__((always_inline))
+float3 liquid_tone(thread const float3& colour, thread const float& clarity, thread const float& panel)
 {
     float luminance = dot(colour, float3(0.2125999927520751953125, 0.715200006961822509765625, 0.072200000286102294921875));
     float bounded = fast::clamp(luminance, 0.0, 1.0);
-    float mapped = (0.125 + (bounded * (0.9900000095367431640625 - (0.38999998569488525390625 * bounded)))) + (precise::max(luminance - 1.0, 0.0) * 0.20999999344348907470703125);
-    if (mapped < luminance)
-    {
-        return colour * (mapped / precise::max(luminance, 9.9999997473787516355514526367188e-05));
-    }
-    return colour + (precise::max(float3(1.0) - colour, float3(0.0)) * ((mapped - luminance) / precise::max(1.0 - luminance, 9.9999997473787516355514526367188e-05)));
+    float param_var_luminance = luminance;
+    float param_var_panel = panel;
+    float mapped = mix(glass_regular_tone(param_var_luminance, param_var_panel), 0.125 + (luminance * 0.953999996185302734375), clarity);
+    float chroma = mix(mix(1.28999996185302734375 - (0.38999998569488525390625 * bounded), 1.269999980926513671875 - (0.5 * bounded), panel), 0.89999997615814208984375, clarity);
+    return precise::max(float3(mapped) + ((colour - float3(luminance)) * chroma), float3(0.0));
 }
 
 static inline __attribute__((always_inline))
 void glass_rim_response(thread const float& _distance, thread const float& width, thread const float& normalX, thread const float& normalY, thread const float& strength, thread const float& light, thread const bool& painted, thread float& highlight, thread float& shade)
 {
     float depth = (-_distance) / width;
-    float facing = (-normalY) - (0.119999997317790985107421875 * normalX);
-    float param_var_value = facing;
-    float param_var_low = 0.0;
-    float param_var_high = 1.0;
-    float key = glass_clamp(param_var_value, param_var_low, param_var_high);
-    float param_var_value_1 = -facing;
-    float param_var_low_1 = 0.0;
-    float param_var_high_1 = 1.0;
-    float counter = glass_clamp(param_var_value_1, param_var_low_1, param_var_high_1);
-    float focus = (key * key) + ((0.87999999523162841796875 * counter) * counter);
-    float direction = focus * (0.7200000286102294921875 + ((0.2800000011920928955078125 * focus) * focus));
-    float temp_var_ternary;
-    if (painted)
-    {
-        temp_var_ternary = 0.949999988079071044921875;
-    }
-    else
-    {
-        temp_var_ternary = 0.319999992847442626953125;
-    }
-    float coreDistance = depth - temp_var_ternary;
-    float temp_var_ternary_1;
-    if (painted)
-    {
-        temp_var_ternary_1 = 0.689999997615814208984375;
-    }
-    else
-    {
-        temp_var_ternary_1 = 0.550000011920928955078125;
-    }
-    float core = exp(((-coreDistance) * coreDistance) / temp_var_ternary_1);
-    float shoulder = depth - 1.64999997615814208984375;
-    float soft = exp(((-shoulder) * shoulder) / 2.650000095367431640625);
-    float edgeDistance = depth - 0.20000000298023223876953125;
-    float contour = exp(((-edgeDistance) * edgeDistance) / 0.5099999904632568359375);
     float side = normalX * normalX;
-    float temp_var_ternary_2;
     if (painted)
     {
-        temp_var_ternary_2 = ((0.550000011920928955078125 * direction) * core) + ((0.026000000536441802978515625 + (0.090999998152256011962890625 * direction)) * soft);
+        float facing = (-normalY) - (0.119999997317790985107421875 * normalX);
+        float param_var_value = facing;
+        float param_var_low = 0.0;
+        float param_var_high = 1.0;
+        float key = glass_clamp(param_var_value, param_var_low, param_var_high);
+        float param_var_value_1 = -facing;
+        float param_var_low_1 = 0.0;
+        float param_var_high_1 = 1.0;
+        float counter = glass_clamp(param_var_value_1, param_var_low_1, param_var_high_1);
+        float focus = (key * key) + ((0.87999999523162841796875 * counter) * counter);
+        float direction = focus * (0.7200000286102294921875 + ((0.2800000011920928955078125 * focus) * focus));
+        float coreDistance = depth - 0.949999988079071044921875;
+        float core = exp(((-coreDistance) * coreDistance) / 0.689999997615814208984375);
+        float shoulder = depth - 1.64999997615814208984375;
+        float soft = exp(((-shoulder) * shoulder) / 2.650000095367431640625);
+        float edgeDistance = depth - 0.20000000298023223876953125;
+        float contour = exp(((-edgeDistance) * edgeDistance) / 0.5099999904632568359375);
+        highlight = (strength * light) * (((0.550000011920928955078125 * direction) * core) + ((0.026000000536441802978515625 + (0.090999998152256011962890625 * direction)) * soft));
+        shade = strength * (((0.2700000107288360595703125 + (0.12999999523162841796875 * side)) * contour) + ((0.064999997615814208984375 * side) * soft));
+        return;
     }
-    else
-    {
-        temp_var_ternary_2 = ((0.185000002384185791015625 * core) + (0.02300000004470348358154296875 * soft)) * direction;
-    }
-    highlight = (strength * light) * temp_var_ternary_2;
-    float temp_var_ternary_3;
-    if (painted)
-    {
-        temp_var_ternary_3 = ((0.2700000107288360595703125 + (0.12999999523162841796875 * side)) * contour) + ((0.064999997615814208984375 * side) * soft);
-    }
-    else
-    {
-        temp_var_ternary_3 = ((0.319999992847442626953125 * side) * side) * contour;
-    }
-    shade = strength * temp_var_ternary_3;
+    float inside = precise::max(depth, 0.0);
+    float upright = normalY * normalY;
+    float param_var_value_2 = (inside - 0.20000000298023223876953125) / 1.10000002384185791015625;
+    float param_var_low_2 = 0.0;
+    float param_var_high_2 = 1.0;
+    float falloff = glass_clamp(param_var_value_2, param_var_low_2, param_var_high_2);
+    float param_var_value_3 = 1.0 - (inside / 7.5);
+    float param_var_low_3 = 0.0;
+    float param_var_high_3 = 1.0;
+    float fade = glass_clamp(param_var_value_3, param_var_low_3, param_var_high_3);
+    float core_1 = ((0.790000021457672119140625 * upright) * sqrt(upright)) * (1.0 - ((falloff * falloff) * (3.0 - (2.0 * falloff))));
+    float tail = (((((0.22300000488758087158203125 * upright) * upright) * upright) * upright) * fade) * fade;
+    highlight = ((strength * light) * (core_1 + tail)) / 0.60000002384185791015625;
+    shade = (((strength * 0.64999997615814208984375) * side) * side) * exp(((-inside) * inside) / 0.36000001430511474609375);
+}
+
+static inline __attribute__((always_inline))
+float glass_thumb_shade(thread const float& _distance, thread const float& width, thread const float& normalX, thread const float& strength)
+{
+    float offset = (((-_distance) / width) - 0.25) / 0.519999980926513671875;
+    return (((strength / 0.60000002384185791015625) * 0.36000001430511474609375) * sqrt(normalX * normalX)) * exp((-offset) * offset);
+}
+
+static inline __attribute__((always_inline))
+float3 liquid_highlight(thread const float3& colour, thread const float& amount, thread const float& clarity)
+{
+    return colour + (mix(float3(0.23999999463558197021484375), float3(0.3319999873638153076171875) + (colour * 0.573000013828277587890625), float3(clarity)) * amount);
 }
 
 static inline __attribute__((always_inline))
@@ -1228,10 +1401,10 @@ void src_main(thread const uint3& dispatchThread, thread uint3& gl_NumWorkGroups
         return;
     }
     int2 pixel = dispatch_origin(pc) + int2(dispatchThread.xy);
-    uint2 _547 = uint2(uiBlurSurface.get_width(), uiBlurSurface.get_height());
+    uint2 _670 = uint2(uiBlurSurface.get_width(), uiBlurSurface.get_height());
     uint2 screenSizeDimensions;
-    screenSizeDimensions.x = _547.x;
-    screenSizeDimensions.y = _547.y;
+    screenSizeDimensions.x = _670.x;
+    screenSizeDimensions.y = _670.y;
     int2 screenSize = int2(screenSizeDimensions);
     bool temp_var_logical = true;
     if (!(pixel.x < 0))
@@ -1370,19 +1543,41 @@ void src_main(thread const uint3& dispatchThread, thread uint3& gl_NumWorkGroups
     }
     if (temp_var_logical_7)
     {
-        radius = precise::max(radius, precise::min(precise::min(pc.rect.z, pc.rect.w) * 0.5, 28.5));
+        radius = precise::max(radius, precise::min(liquid_short_side(pc) * 0.5, 28.5));
     }
     uint passIndex = blur_pass_index(pc);
     if ((pc.data.y & 131072u) != 0u)
     {
-        int2 param_var_pixel_3 = pixel;
-        uint param_var_passIndex = passIndex;
-        bool param_var_perpendicular = false;
-        float2 param_var_axis = blur_axis(param_var_passIndex, param_var_perpendicular);
-        float param_var_radius = radius;
-        bool param_var_readScratch = false;
-        float4 blurred = sample_axis_blur(param_var_pixel_3, param_var_axis, param_var_radius, param_var_readScratch, glassBlurOffsets, glassBlurWeights, glassForegroundBlurOffsets, glassForegroundBlurWeights, sceneColorBuffer, tempSurface, uiBlurSurface, uiStaticSurface, uiExternalBackdropSurface, pc);
-        tempSurface.write(blurred, uint2(uint2(pixel)));
+        bool temp_var_logical_8 = false;
+        if (liquidMaterial)
+        {
+            temp_var_logical_8 = !paintedMaterial;
+        }
+        bool temp_var_logical_9 = false;
+        if (temp_var_logical_8)
+        {
+            temp_var_logical_9 = diffusionRadius > 0.5;
+        }
+        float4 temp_var_ternary_3;
+        if (temp_var_logical_9)
+        {
+            float2 param_var_samplePoint = float2(pixel);
+            float param_var_radius = radius;
+            float2 param_var_axis = float2(1.0, 0.0);
+            bool param_var_readScratch = false;
+            temp_var_ternary_3 = liquid_diffuse(param_var_samplePoint, param_var_radius, param_var_axis, param_var_readScratch, sceneColorBuffer, tempSurface, uiBlurSurface, uiStaticSurface, uiExternalBackdropSurface, pc);
+        }
+        else
+        {
+            int2 param_var_pixel_3 = pixel;
+            uint param_var_passIndex = passIndex;
+            bool param_var_perpendicular = false;
+            float2 param_var_axis_1 = blur_axis(param_var_passIndex, param_var_perpendicular);
+            float param_var_radius_1 = radius;
+            bool param_var_readScratch_1 = false;
+            temp_var_ternary_3 = sample_axis_blur(param_var_pixel_3, param_var_axis_1, param_var_radius_1, param_var_readScratch_1, glassBlurOffsets, glassBlurWeights, glassForegroundBlurOffsets, glassForegroundBlurWeights, sceneColorBuffer, tempSurface, uiBlurSurface, uiStaticSurface, uiExternalBackdropSurface, pc);
+        }
+        tempSurface.write(temp_var_ternary_3, uint2(uint2(pixel)));
         return;
     }
     if ((pc.data.y & 262144u) == 0u)
@@ -1394,40 +1589,40 @@ void src_main(thread const uint3& dispatchThread, thread uint3& gl_NumWorkGroups
         int2 param_var_pixel_4 = pixel;
         uint param_var_passIndex_1 = passIndex;
         bool param_var_perpendicular_1 = true;
-        float2 param_var_axis_1 = blur_axis(param_var_passIndex_1, param_var_perpendicular_1);
-        float param_var_radius_1 = radius;
-        bool param_var_readScratch_1 = true;
-        float4 blurred_1 = sample_axis_blur(param_var_pixel_4, param_var_axis_1, param_var_radius_1, param_var_readScratch_1, glassBlurOffsets, glassBlurWeights, glassForegroundBlurOffsets, glassForegroundBlurWeights, sceneColorBuffer, tempSurface, uiBlurSurface, uiStaticSurface, uiExternalBackdropSurface, pc);
+        float2 param_var_axis_2 = blur_axis(param_var_passIndex_1, param_var_perpendicular_1);
+        float param_var_radius_2 = radius;
+        bool param_var_readScratch_2 = true;
+        float4 blurred = sample_axis_blur(param_var_pixel_4, param_var_axis_2, param_var_radius_2, param_var_readScratch_2, glassBlurOffsets, glassBlurWeights, glassForegroundBlurOffsets, glassForegroundBlurWeights, sceneColorBuffer, tempSurface, uiBlurSurface, uiStaticSurface, uiExternalBackdropSurface, pc);
         float y = float(pixel.y) + 0.5;
         if (pc.color2.z > 0.0)
         {
-            blurred_1.w *= smoothstep(0.0, pc.color2.z, y - pc.color2.x);
+            blurred.w *= smoothstep(0.0, pc.color2.z, y - pc.color2.x);
         }
         if (pc.color2.w > 0.0)
         {
-            blurred_1.w *= smoothstep(0.0, pc.color2.w, pc.color2.y - y);
+            blurred.w *= smoothstep(0.0, pc.color2.w, pc.color2.y - y);
         }
-        uiBlurSurface.write(float4(blurred_1.xyz, fast::clamp(blurred_1.w * pc.effect0.w, 0.0, 1.0)), uint2(uint2(pixel)));
+        uiBlurSurface.write(float4(blurred.xyz, fast::clamp(blurred.w * pc.effect0.w, 0.0, 1.0)), uint2(uint2(pixel)));
         return;
     }
     float2 p_1 = float2(pixel) + float2(0.5);
     float boundsPad = precise::max(shape_feather(pc), shape_softness(pc)) + primitive_bounds_padding(pc);
-    bool temp_var_logical_8 = true;
+    bool temp_var_logical_10 = true;
     if (!(p_1.x < (pc.rect.x - boundsPad)))
     {
-        temp_var_logical_8 = p_1.y < (pc.rect.y - boundsPad);
+        temp_var_logical_10 = p_1.y < (pc.rect.y - boundsPad);
     }
-    bool temp_var_logical_9 = true;
-    if (!temp_var_logical_8)
+    bool temp_var_logical_11 = true;
+    if (!temp_var_logical_10)
     {
-        temp_var_logical_9 = p_1.x > ((pc.rect.x + pc.rect.z) + boundsPad);
+        temp_var_logical_11 = p_1.x > ((pc.rect.x + pc.rect.z) + boundsPad);
     }
-    bool temp_var_logical_10 = true;
-    if (!temp_var_logical_9)
+    bool temp_var_logical_12 = true;
+    if (!temp_var_logical_11)
     {
-        temp_var_logical_10 = p_1.y > ((pc.rect.y + pc.rect.w) + boundsPad);
+        temp_var_logical_12 = p_1.y > ((pc.rect.y + pc.rect.w) + boundsPad);
     }
-    if (temp_var_logical_10)
+    if (temp_var_logical_12)
     {
         return;
     }
@@ -1444,59 +1639,84 @@ void src_main(thread const uint3& dispatchThread, thread uint3& gl_NumWorkGroups
     {
         float2 param_var_pixel_7 = p_1;
         float _distance = shape_sdf(param_var_pixel_7, pc);
-        float shortSide = precise::min(pc.rect.z, pc.rect.w);
+        float2 param_var_pixel_8 = p_1;
+        float3 lens = liquid_lens_shape(param_var_pixel_8, pc);
+        float opticalScale = precise::max(pc.effect0.z, 0.5);
+        float param_var_blurRadius = diffusionRadius;
+        float clarity = glass_clarity(param_var_blurRadius);
+        float shortSide = precise::min(lens.x, lens.y);
         bool paintedGlass = (pc.data.y & 524288u) != 0u;
         bool preserveColour = (pc.data.y & 268435456u) != 0u;
         bool compactLens = (pc.data.y & 134217728u) != 0u;
-        bool temp_var_logical_11 = false;
+        bool temp_var_logical_13 = false;
         if (compactLens)
         {
-            temp_var_logical_11 = (pc.data.y & 1024u) != 0u;
+            temp_var_logical_13 = (pc.data.y & 1024u) != 0u;
         }
-        bool sliderLens = temp_var_logical_11;
-        float temp_var_ternary_3;
-        if (compactLens)
-        {
-            temp_var_ternary_3 = float((pc.data.z >> (21u & 31u)) & 255u) / 255.0;
-        }
-        else
-        {
-            temp_var_ternary_3 = 1.0;
-        }
-        float lensPresence = temp_var_ternary_3;
+        bool sliderLens = temp_var_logical_13;
         float temp_var_ternary_4;
         if (compactLens)
         {
-            temp_var_ternary_4 = precise::max(shortSide * 0.4199999868869781494140625, 1.0);
+            temp_var_ternary_4 = float((pc.data.z >> (21u & 31u)) & 255u) / 255.0;
         }
         else
         {
-            float param_var_width = pc.rect.z;
-            float param_var_height = pc.rect.w;
-            float param_var_radius_2 = pc.effect0.y;
-            temp_var_ternary_4 = glass_edge_thickness(param_var_width, param_var_height, param_var_radius_2);
+            temp_var_ternary_4 = 1.0;
         }
-        float edge = temp_var_ternary_4;
-        float param_var_shortSide = shortSide;
-        float rimWidth = glass_rim_width(param_var_shortSide);
+        float lensPresence = temp_var_ternary_4;
+        float temp_var_ternary_5;
+        if (compactLens)
+        {
+            temp_var_ternary_5 = (shortSide * 0.5) + 1.0;
+        }
+        else
+        {
+            float param_var_width = lens.x;
+            float param_var_height = lens.y;
+            float param_var_clarity = clarity;
+            float param_var_scale = opticalScale;
+            temp_var_ternary_5 = glass_edge_thickness(param_var_width, param_var_height, param_var_clarity, param_var_scale);
+        }
+        float edge = temp_var_ternary_5;
+        float temp_var_ternary_6;
+        if (paintedGlass)
+        {
+            float param_var_shortSide = shortSide;
+            temp_var_ternary_6 = glass_rim_width(param_var_shortSide);
+        }
+        else
+        {
+            temp_var_ternary_6 = opticalScale;
+        }
+        float rimWidth = temp_var_ternary_6;
+        float temp_var_ternary_7;
+        if (paintedGlass)
+        {
+            temp_var_ternary_7 = 5.0;
+        }
+        else
+        {
+            temp_var_ternary_7 = 8.0;
+        }
+        float rimReach = temp_var_ternary_7;
         float2 normal = float2(0.0);
         float param_var_distance = _distance;
         float param_var_edge = edge;
         float param_var_width_1 = pc.rect.z;
         float param_var_height_1 = pc.rect.w;
         float param_var_normalX = 1.0;
-        bool temp_var_logical_12 = true;
+        bool temp_var_logical_14 = true;
         if (!(glass_lens_band(param_var_distance, param_var_edge, param_var_width_1, param_var_height_1, param_var_normalX) > 0.0))
         {
-            temp_var_logical_12 = _distance > ((-5.0) * rimWidth);
+            temp_var_logical_14 = _distance > ((-rimReach) * rimWidth);
         }
-        if (temp_var_logical_12)
+        if (temp_var_logical_14)
         {
-            float2 param_var_pixel_8 = p_1 + float2(0.5, 0.0);
-            float2 param_var_pixel_9 = p_1 - float2(0.5, 0.0);
-            float2 param_var_pixel_10 = p_1 + float2(0.0, 0.5);
-            float2 param_var_pixel_11 = p_1 - float2(0.0, 0.5);
-            normal = float2(shape_sdf(param_var_pixel_8, pc) - shape_sdf(param_var_pixel_9, pc), shape_sdf(param_var_pixel_10, pc) - shape_sdf(param_var_pixel_11, pc));
+            float2 param_var_pixel_9 = p_1 + float2(0.5, 0.0);
+            float2 param_var_pixel_10 = p_1 - float2(0.5, 0.0);
+            float2 param_var_pixel_11 = p_1 + float2(0.0, 0.5);
+            float2 param_var_pixel_12 = p_1 - float2(0.0, 0.5);
+            normal = float2(shape_sdf(param_var_pixel_9, pc) - shape_sdf(param_var_pixel_10, pc), shape_sdf(param_var_pixel_11, pc) - shape_sdf(param_var_pixel_12, pc));
             normal /= float2(precise::max(length(normal), 9.9999997473787516355514526367188e-05));
         }
         float param_var_distance_1 = _distance;
@@ -1505,381 +1725,602 @@ void src_main(thread const uint3& dispatchThread, thread uint3& gl_NumWorkGroups
         float param_var_height_2 = pc.rect.w;
         float param_var_normalX_1 = normal.x;
         float band = glass_lens_band(param_var_distance_1, param_var_edge_1, param_var_width_2, param_var_height_2, param_var_normalX_1);
-        float temp_var_ternary_5;
-        if (compactLens)
+        float2 lensNormal = normal;
+        uint primitive = pc.data.x & 255u;
+        bool temp_var_logical_15 = false;
+        if (!compactLens)
         {
-            temp_var_ternary_5 = smoothstep(0.0, precise::max(shortSide * 0.119999997317790985107421875, 1.5), -_distance);
+            temp_var_logical_15 = band > 0.0;
         }
-        else
+        bool temp_var_logical_16 = false;
+        if (temp_var_logical_15)
         {
-            temp_var_ternary_5 = 1.0;
+            bool temp_var_logical_17 = true;
+            if (!(primitive == 1u))
+            {
+                temp_var_logical_17 = primitive == 2u;
+            }
+            bool temp_var_logical_18 = true;
+            if (!temp_var_logical_17)
+            {
+                temp_var_logical_18 = primitive == 6u;
+            }
+            temp_var_logical_16 = temp_var_logical_18;
         }
-        float rimTaper = temp_var_ternary_5;
+        if (temp_var_logical_16)
+        {
+            float param_var_localX = p_1.x - pc.rect.x;
+            float param_var_localY = p_1.y - pc.rect.y;
+            float param_var_width_3 = pc.rect.z;
+            float param_var_height_3 = pc.rect.w;
+            float temp_var_ternary_8;
+            if (primitive == 1u)
+            {
+                temp_var_ternary_8 = 0.0;
+            }
+            else
+            {
+                temp_var_ternary_8 = lens.z;
+            }
+            float param_var_radius_3 = temp_var_ternary_8;
+            float param_var_contourX = normal.x;
+            float param_var_contourY = normal.y;
+            float normalX;
+            float normalY;
+            glass_corner_normal(param_var_localX, param_var_localY, param_var_width_3, param_var_height_3, param_var_radius_3, param_var_contourX, param_var_contourY, normalX, normalY);
+            lensNormal = float2(normalX, normalY);
+        }
         float strength = float(pc.data.z & 127u) / 127.0;
-        float param_var_width_3 = pc.rect.z;
-        float param_var_height_3 = pc.rect.w;
+        float param_var_width_4 = lens.x;
+        float param_var_height_4 = lens.y;
         float param_var_amount = strength;
-        float param_var_radius_3 = pc.effect0.y;
-        float _1215 = glass_refraction_strength(param_var_width_3, param_var_height_3, param_var_amount, param_var_radius_3);
-        float bend = _1215;
+        float param_var_clarity_1 = clarity;
+        float param_var_scale_1 = opticalScale;
+        float bend = glass_refraction_strength(param_var_width_4, param_var_height_4, param_var_amount, param_var_clarity_1, param_var_scale_1);
         if (paintedGlass)
         {
             bend *= 0.1500000059604644775390625;
         }
         float2 local = p_1 - pc.rect.xy;
+        float lensPower = (lensPresence * strength) / 0.699999988079071044921875;
         float2 lensOffset;
         if (compactLens)
         {
-            float2 fromCentre = local - (pc.rect.zw * 0.5);
-            float axial = (abs(fromCentre.x) * 2.0) / precise::max(pc.rect.z, 1.0);
-            float temp_var_ternary_6;
-            if (sliderLens)
-            {
-                temp_var_ternary_6 = smoothstep(0.300000011920928955078125, 0.85000002384185791015625, axial);
-            }
-            else
-            {
-                temp_var_ternary_6 = 0.0;
-            }
-            float ends = temp_var_ternary_6;
-            float temp_var_ternary_7;
-            if (sliderLens)
-            {
-                temp_var_ternary_7 = mix(0.959999978542327880859375, -0.519999980926513671875, ends);
-            }
-            else
-            {
-                temp_var_ternary_7 = 0.579999983310699462890625;
-            }
-            float crossSection = temp_var_ternary_7;
-            float2 reduction = (fromCentre * float2(0.07999999821186065673828125, crossSection)) * fast::clamp(strength * 5.0, 0.0, 1.0);
-            float temp_var_ternary_8;
-            if (sliderLens)
-            {
-                temp_var_ternary_8 = mix(abs(normal.x), 1.0, ends);
-            }
-            else
-            {
-                temp_var_ternary_8 = abs(normal.x);
-            }
-            float2 bevel = normal * float2(1.0, temp_var_ternary_8);
             float temp_var_ternary_9;
             if (sliderLens)
             {
-                temp_var_ternary_9 = 1.7999999523162841796875;
+                float param_var_distance_2 = _distance;
+                float param_var_shortSide_1 = shortSide;
+                temp_var_ternary_9 = glass_knob_offset(param_var_distance_2, param_var_shortSide_1);
             }
             else
             {
-                temp_var_ternary_9 = 1.2999999523162841796875;
+                float param_var_distance_3 = _distance;
+                float param_var_shortSide_2 = shortSide;
+                float param_var_channel = 0.0;
+                temp_var_ternary_9 = glass_magnifier_offset(param_var_distance_3, param_var_shortSide_2, param_var_channel);
             }
-            float bevelDepth = precise::min(bend * temp_var_ternary_9, edge * 0.3400000035762786865234375);
-            lensOffset = (reduction - (bevel * (((bevelDepth * band) * band) * mix(0.25, 1.0, rimTaper)))) * lensPresence;
+            lensOffset = (normal * lensPower) * temp_var_ternary_9;
         }
         else
         {
-            float param_var_distance_2 = _distance;
+            float param_var_distance_4 = _distance;
             float param_var_edge_2 = edge;
             float param_var_strength = bend;
-            float param_var_normalX_2 = normal.x;
-            float param_var_normalY = normal.y;
-            float param_var_localX = local.x;
-            float param_var_localY = local.y;
-            float param_var_width_4 = pc.rect.z;
-            float param_var_height_4 = pc.rect.w;
-            float offsetX;
-            float offsetY;
-            glass_lens_offset(param_var_distance_2, param_var_edge_2, param_var_strength, param_var_normalX_2, param_var_normalY, param_var_localX, param_var_localY, param_var_width_4, param_var_height_4, offsetX, offsetY);
-            lensOffset = float2(offsetX, offsetY);
-        }
-        float2 samplePoint = float2(pixel) + lensOffset;
-        bool temp_var_logical_13 = false;
-        if (!compactLens)
-        {
-            temp_var_logical_13 = dot(lensOffset, lensOffset) > 9.9999997473787516355514526367188e-05;
-        }
-        float2 temp_var_ternary_10;
-        if (temp_var_logical_13)
-        {
-            temp_var_ternary_10 = -fast::normalize(lensOffset);
-        }
-        else
-        {
-            temp_var_ternary_10 = normal;
-        }
-        float2 opticalNormal = temp_var_ternary_10;
-        bool temp_var_logical_14 = false;
-        if (diffusionRadius > 0.0)
-        {
-            temp_var_logical_14 = band > 0.0;
-        }
-        float temp_var_ternary_11;
-        if (temp_var_logical_14)
-        {
-            float param_var_distance_3 = _distance;
-            float param_var_edge_3 = edge;
-            float param_var_strength_1 = bend;
-            float param_var_normalX_3 = normal.x;
-            float param_var_normalY_1 = normal.y;
+            float param_var_normalX_2 = lensNormal.x;
+            float param_var_normalY = lensNormal.y;
             float param_var_localX_1 = local.x;
             float param_var_localY_1 = local.y;
             float param_var_width_5 = pc.rect.z;
             float param_var_height_5 = pc.rect.w;
-            temp_var_ternary_11 = glass_lens_footprint(param_var_distance_3, param_var_edge_3, param_var_strength_1, param_var_normalX_3, param_var_normalY_1, param_var_localX_1, param_var_localY_1, param_var_width_5, param_var_height_5);
+            float offsetX;
+            float offsetY;
+            glass_lens_offset(param_var_distance_4, param_var_edge_2, param_var_strength, param_var_normalX_2, param_var_normalY, param_var_localX_1, param_var_localY_1, param_var_width_5, param_var_height_5, offsetX, offsetY);
+            lensOffset = float2(offsetX, offsetY);
+        }
+        float2 samplePoint = float2(pixel) + lensOffset;
+        float2 opticalNormal = lensNormal;
+        float temp_var_ternary_10;
+        if (compactLens)
+        {
+            float temp_var_ternary_11;
+            if (sliderLens)
+            {
+                float param_var_distance_5 = _distance + 0.5;
+                float param_var_shortSide_3 = shortSide;
+                float param_var_distance_6 = _distance - 0.5;
+                float param_var_shortSide_4 = shortSide;
+                temp_var_ternary_11 = glass_knob_offset(param_var_distance_5, param_var_shortSide_3) - glass_knob_offset(param_var_distance_6, param_var_shortSide_4);
+            }
+            else
+            {
+                float param_var_distance_7 = _distance + 0.5;
+                float param_var_shortSide_5 = shortSide;
+                float param_var_channel_1 = 0.0;
+                float param_var_distance_8 = _distance - 0.5;
+                float param_var_shortSide_6 = shortSide;
+                float param_var_channel_2 = 0.0;
+                temp_var_ternary_11 = glass_magnifier_offset(param_var_distance_7, param_var_shortSide_5, param_var_channel_1) - glass_magnifier_offset(param_var_distance_8, param_var_shortSide_6, param_var_channel_2);
+            }
+            temp_var_ternary_10 = fast::clamp(abs(1.0 + (lensPower * temp_var_ternary_11)), 1.0, 8.0);
         }
         else
         {
-            temp_var_ternary_11 = 1.0;
+            bool temp_var_logical_19 = false;
+            if (!paintedGlass)
+            {
+                temp_var_logical_19 = bend > 0.0;
+            }
+            bool temp_var_logical_20 = false;
+            if (temp_var_logical_19)
+            {
+                temp_var_logical_20 = band > 0.0;
+            }
+            float temp_var_ternary_12;
+            if (temp_var_logical_20)
+            {
+                float param_var_distance_9 = _distance;
+                float param_var_edge_3 = edge;
+                float param_var_strength_1 = bend;
+                float param_var_normalX_3 = lensNormal.x;
+                float param_var_normalY_1 = lensNormal.y;
+                float param_var_localX_2 = local.x;
+                float param_var_localY_2 = local.y;
+                float param_var_width_6 = pc.rect.z;
+                float param_var_height_6 = pc.rect.w;
+                temp_var_ternary_12 = glass_lens_footprint(param_var_distance_9, param_var_edge_3, param_var_strength_1, param_var_normalX_3, param_var_normalY_1, param_var_localX_2, param_var_localY_2, param_var_width_6, param_var_height_6);
+            }
+            else
+            {
+                temp_var_ternary_12 = 1.0;
+            }
+            temp_var_ternary_10 = temp_var_ternary_12;
         }
-        float footprint = temp_var_ternary_11;
-        float param_var_blurRadius = diffusionRadius;
-        float param_var_band = band;
-        float diffusion = glass_rim_diffusion(param_var_blurRadius, param_var_band);
-        bool temp_var_logical_15 = true;
+        float footprint = temp_var_ternary_10;
+        bool temp_var_logical_21 = true;
+        if (!compactLens)
+        {
+            temp_var_logical_21 = paintedGlass;
+        }
+        float temp_var_ternary_13;
+        if (temp_var_logical_21)
+        {
+            float param_var_blurRadius_1 = diffusionRadius;
+            float param_var_band = band;
+            temp_var_ternary_13 = glass_rim_diffusion(param_var_blurRadius_1, param_var_band);
+        }
+        else
+        {
+            float param_var_blurRadius_2 = diffusionRadius;
+            float param_var_band_1 = band;
+            float param_var_shortSide_7 = shortSide;
+            float param_var_scale_2 = opticalScale;
+            temp_var_ternary_13 = glass_panel_diffusion(param_var_blurRadius_2, param_var_band_1, param_var_shortSide_7, param_var_scale_2);
+        }
+        float diffusion = temp_var_ternary_13;
+        bool temp_var_logical_22 = true;
         if (!(strength > 0.0))
         {
-            temp_var_logical_15 = diffusionRadius > 0.5;
+            temp_var_logical_22 = diffusionRadius > 0.5;
         }
-        bool opticalTone = temp_var_logical_15;
-        bool temp_var_logical_16 = false;
-        if (!opticalTone)
+        bool opticalTone = temp_var_logical_22;
+        bool temp_var_logical_23 = false;
+        if (!paintedGlass)
         {
-            temp_var_logical_16 = !paintedGlass;
+            temp_var_logical_23 = diffusion > 0.0;
         }
-        float4 temp_var_ternary_12;
-        if (temp_var_logical_16)
+        float4 temp_var_ternary_14;
+        if (temp_var_logical_23)
         {
-            float2 param_var_coord = samplePoint;
-            bool param_var_readScratch_2 = false;
-            temp_var_ternary_12 = blur_input_color_at(param_var_coord, param_var_readScratch_2, sceneColorBuffer, tempSurface, uiBlurSurface, uiStaticSurface, uiExternalBackdropSurface, pc);
+            float2 param_var_samplePoint_1 = samplePoint;
+            float param_var_radius_4 = radius;
+            float2 param_var_axis_3 = float2(0.0, 1.0);
+            bool param_var_readScratch_3 = true;
+            temp_var_ternary_14 = liquid_diffuse(param_var_samplePoint_1, param_var_radius_4, param_var_axis_3, param_var_readScratch_3, sceneColorBuffer, tempSurface, uiBlurSurface, uiStaticSurface, uiExternalBackdropSurface, pc);
         }
         else
         {
-            float2 param_var_samplePoint = samplePoint;
-            float param_var_radius_4 = radius;
+            temp_var_ternary_14 = float4(0.0);
+        }
+        float4 wide = temp_var_ternary_14;
+        bool temp_var_logical_24 = false;
+        if (!opticalTone)
+        {
+            temp_var_logical_24 = !paintedGlass;
+        }
+        float4 temp_var_ternary_15;
+        if (temp_var_logical_24)
+        {
+            float2 param_var_coord = samplePoint;
+            bool param_var_readScratch_4 = false;
+            temp_var_ternary_15 = blur_input_color_at(param_var_coord, param_var_readScratch_4, sceneColorBuffer, tempSurface, uiBlurSurface, uiStaticSurface, uiExternalBackdropSurface, pc);
+        }
+        else
+        {
+            float2 param_var_samplePoint_2 = samplePoint;
+            float param_var_radius_5 = radius;
             float param_var_diffusion = diffusion;
             bool param_var_painted = paintedGlass;
             bool param_var_preserveColour = preserveColour;
             float2 param_var_normal = opticalNormal;
             float param_var_footprint = footprint;
-            temp_var_ternary_12 = liquid_backdrop(param_var_samplePoint, param_var_radius_4, param_var_diffusion, param_var_painted, param_var_preserveColour, param_var_normal, param_var_footprint, glassBlurOffsets, glassBlurWeights, glassForegroundBlurOffsets, glassForegroundBlurWeights, sceneColorBuffer, tempSurface, uiBlurSurface, uiStaticSurface, uiExternalBackdropSurface, pc);
+            float4 param_var_wide = wide;
+            temp_var_ternary_15 = liquid_backdrop(param_var_samplePoint_2, param_var_radius_5, param_var_diffusion, param_var_painted, param_var_preserveColour, param_var_normal, param_var_footprint, param_var_wide, glassBlurOffsets, glassBlurWeights, glassForegroundBlurOffsets, glassForegroundBlurWeights, sceneColorBuffer, tempSurface, uiBlurSurface, uiStaticSurface, uiExternalBackdropSurface, pc);
         }
-        source = temp_var_ternary_12;
+        source = temp_var_ternary_15;
         float spread = float((pc.data.z >> (7u & 31u)) & 127u) / 127.0;
-        float temp_var_ternary_13;
+        float temp_var_ternary_16;
         if (compactLens)
         {
-            float temp_var_ternary_14;
-            if (sliderLens)
-            {
-                temp_var_ternary_14 = 1.25;
-            }
-            else
-            {
-                temp_var_ternary_14 = 1.0;
-            }
-            temp_var_ternary_13 = (((((lensPresence * spread) * fast::clamp(shortSide * 0.07500000298023223876953125, 1.39999997615814208984375, 3.0)) * band) * sqrt(band)) * mix(0.449999988079071044921875, 1.0, rimTaper)) * temp_var_ternary_14;
+            temp_var_ternary_16 = 0.0;
         }
         else
         {
             float param_var_amount_1 = spread;
-            temp_var_ternary_13 = (glass_dispersion_strength(param_var_amount_1) * band) * (1.0 - (diffusion * 0.75));
+            temp_var_ternary_16 = (glass_dispersion_strength(param_var_amount_1) * band) * (1.0 - (diffusion * 0.75));
         }
-        float dispersion = temp_var_ternary_13;
+        float dispersion = temp_var_ternary_16;
         if (dispersion > 0.0)
         {
-            float2 param_var_samplePoint_1 = samplePoint + (opticalNormal * dispersion);
-            float param_var_radius_5 = radius;
+            float2 param_var_samplePoint_3 = samplePoint + (opticalNormal * dispersion);
+            float param_var_radius_6 = radius;
             float param_var_diffusion_1 = diffusion;
             bool param_var_painted_1 = paintedGlass;
             bool param_var_preserveColour_1 = preserveColour;
             float2 param_var_normal_1 = opticalNormal;
             float param_var_footprint_1 = footprint;
-            source.x = liquid_backdrop(param_var_samplePoint_1, param_var_radius_5, param_var_diffusion_1, param_var_painted_1, param_var_preserveColour_1, param_var_normal_1, param_var_footprint_1, glassBlurOffsets, glassBlurWeights, glassForegroundBlurOffsets, glassForegroundBlurWeights, sceneColorBuffer, tempSurface, uiBlurSurface, uiStaticSurface, uiExternalBackdropSurface, pc).x;
-            float2 param_var_samplePoint_2 = samplePoint - (opticalNormal * dispersion);
-            float param_var_radius_6 = radius;
+            float4 param_var_wide_1 = wide;
+            source.x = liquid_backdrop(param_var_samplePoint_3, param_var_radius_6, param_var_diffusion_1, param_var_painted_1, param_var_preserveColour_1, param_var_normal_1, param_var_footprint_1, param_var_wide_1, glassBlurOffsets, glassBlurWeights, glassForegroundBlurOffsets, glassForegroundBlurWeights, sceneColorBuffer, tempSurface, uiBlurSurface, uiStaticSurface, uiExternalBackdropSurface, pc).x;
+            float2 param_var_samplePoint_4 = samplePoint - (opticalNormal * dispersion);
+            float param_var_radius_7 = radius;
             float param_var_diffusion_2 = diffusion;
             bool param_var_painted_2 = paintedGlass;
             bool param_var_preserveColour_2 = preserveColour;
             float2 param_var_normal_2 = opticalNormal;
             float param_var_footprint_2 = footprint;
-            source.z = liquid_backdrop(param_var_samplePoint_2, param_var_radius_6, param_var_diffusion_2, param_var_painted_2, param_var_preserveColour_2, param_var_normal_2, param_var_footprint_2, glassBlurOffsets, glassBlurWeights, glassForegroundBlurOffsets, glassForegroundBlurWeights, sceneColorBuffer, tempSurface, uiBlurSurface, uiStaticSurface, uiExternalBackdropSurface, pc).z;
+            float4 param_var_wide_2 = wide;
+            source.z = liquid_backdrop(param_var_samplePoint_4, param_var_radius_7, param_var_diffusion_2, param_var_painted_2, param_var_preserveColour_2, param_var_normal_2, param_var_footprint_2, param_var_wide_2, glassBlurOffsets, glassBlurWeights, glassForegroundBlurOffsets, glassForegroundBlurWeights, sceneColorBuffer, tempSurface, uiBlurSurface, uiStaticSurface, uiExternalBackdropSurface, pc).z;
         }
-        bool temp_var_logical_17 = false;
-        if (!paintedGlass)
-        {
-            temp_var_logical_17 = !preserveColour;
-        }
-        bool temp_var_logical_18 = false;
-        if (temp_var_logical_17)
-        {
-            temp_var_logical_18 = opticalTone;
-        }
-        if (temp_var_logical_18)
-        {
-            float3 param_var_colour = source.xyz;
-            float3 _1516 = mix(source.xyz, liquid_tone(param_var_colour), float3(1.0 - ((0.5 * band) * band)));
-            source = float4(_1516.x, _1516.y, _1516.z, source.w);
-        }
-        bool temp_var_logical_19 = false;
+        bool temp_var_logical_25 = false;
         if (compactLens)
         {
-            temp_var_logical_19 = _distance > ((-5.0) * rimWidth);
+            temp_var_logical_25 = !sliderLens;
         }
-        if (temp_var_logical_19)
+        float temp_var_ternary_17;
+        if (temp_var_logical_25)
         {
-            float rim = (lensPresence * float((pc.data.z >> (14u & 31u)) & 127u)) / 127.0;
-            float param_var_distance_4 = _distance;
-            float param_var_width_6 = rimWidth;
-            float param_var_normalX_4 = normal.x;
-            float param_var_normalY_2 = normal.y;
-            float param_var_strength_2 = rim;
-            float param_var_light = 1.0;
-            bool param_var_painted_3 = false;
-            float highlight;
-            float shade;
-            glass_rim_response(param_var_distance_4, param_var_width_6, param_var_normalX_4, param_var_normalY_2, param_var_strength_2, param_var_light, param_var_painted_3, highlight, shade);
-            float luminance = dot(source.xyz, float3(0.2125999927520751953125, 0.715200006961822509765625, 0.072200000286102294921875));
-            float3 _1559 = source.xyz * (1.0 - (shade * mix(0.3499999940395355224609375, 0.85000002384185791015625, luminance)));
-            source = float4(_1559.x, _1559.y, _1559.z, source.w);
-            float3 _1573 = source.xyz + (precise::max(float3(1.0) - source.xyz, float3(0.0)) * (highlight * mix(1.25, 0.85000002384185791015625, luminance)));
-            source = float4(_1573.x, _1573.y, _1573.z, source.w);
+            float param_var_distance_10 = _distance;
+            float param_var_shortSide_8 = shortSide;
+            temp_var_ternary_17 = glass_magnifier_spread(param_var_distance_10, param_var_shortSide_8) * lensPower;
         }
         else
         {
-            if (_distance > ((-5.0) * rimWidth))
+            temp_var_ternary_17 = 0.0;
+        }
+        float magnifierSpread = temp_var_ternary_17;
+        if (magnifierSpread > 0.0199999995529651641845703125)
+        {
+            float2 along = float2(-normal.y, -normal.x);
+            float3 spectrum = source.xyz * float3(0.0, 0.3333333432674407958984375, 0.0);
+            float temp_var_ternary_18;
+            float temp_var_ternary_19;
+            float temp_var_ternary_20;
+            float temp_var_ternary_21;
+            for (int tapIndex = 0; tapIndex < 6; tapIndex++)
             {
-                float phase = (float((pc.data.z >> (21u & 31u)) & 255u) / 255.0) * 6.283185482025146484375;
-                float temp_var_ternary_15;
-                if ((pc.data.y & 8192u) != 0u)
+                float shift = (float(tapIndex) - 2.5) * 0.5;
+                if (shift > 0.0)
                 {
-                    temp_var_ternary_15 = 1.0;
+                    temp_var_ternary_18 = 0.25;
                 }
                 else
                 {
-                    temp_var_ternary_15 = 0.699999988079071044921875 + (0.300000011920928955078125 * cos((phase + (((p_1.x - pc.rect.x) / precise::max(pc.rect.z, 1.0)) * 3.1415927410125732421875)) + (normal.y * 0.800000011920928955078125)));
+                    temp_var_ternary_18 = -0.25;
                 }
-                float light = temp_var_ternary_15;
-                float rim_1 = float((pc.data.z >> (14u & 31u)) & 127u) / 127.0;
-                float param_var_distance_5 = _distance;
-                float param_var_width_7 = rimWidth;
-                float param_var_normalX_5 = normal.x;
-                float param_var_normalY_3 = normal.y;
-                float param_var_strength_3 = rim_1;
-                float param_var_light_1 = light;
-                bool param_var_painted_4 = paintedGlass;
-                float highlight_1;
-                float shade_1;
-                glass_rim_response(param_var_distance_5, param_var_width_7, param_var_normalX_5, param_var_normalY_3, param_var_strength_3, param_var_light_1, param_var_painted_4, highlight_1, shade_1);
-                float3 _1643 = source.xyz * (1.0 - shade_1);
-                source = float4(_1643.x, _1643.y, _1643.z, source.w);
-                if (highlight_1 > 0.001000000047497451305389404296875)
+                shift += temp_var_ternary_18;
+                float param_var_distance_11 = _distance;
+                float param_var_shortSide_9 = shortSide;
+                float param_var_channel_3 = shift * ((normal.y * normal.y) - (normal.x * normal.x));
+                float2 tapPoint = (float2(pixel) + ((normal * lensPower) * glass_magnifier_offset(param_var_distance_11, param_var_shortSide_9, param_var_channel_3))) + ((along * shift) * magnifierSpread);
+                float2 param_var_samplePoint_5 = tapPoint;
+                float param_var_radius_8 = radius;
+                float param_var_diffusion_3 = diffusion;
+                bool param_var_painted_3 = paintedGlass;
+                bool param_var_preserveColour_3 = preserveColour;
+                float2 param_var_normal_3 = opticalNormal;
+                float param_var_footprint_3 = footprint;
+                float4 param_var_wide_3 = wide;
+                float3 tap = liquid_backdrop(param_var_samplePoint_5, param_var_radius_8, param_var_diffusion_3, param_var_painted_3, param_var_preserveColour_3, param_var_normal_3, param_var_footprint_3, param_var_wide_3, glassBlurOffsets, glassBlurWeights, glassForegroundBlurOffsets, glassForegroundBlurWeights, sceneColorBuffer, tempSurface, uiBlurSurface, uiStaticSurface, uiExternalBackdropSurface, pc).xyz;
+                if (shift > 0.25)
                 {
-                    float reach = precise::min(shortSide * 1.60000002384185791015625, 120.0);
-                    float spread_1 = precise::min(shortSide * 0.4000000059604644775390625, 24.0);
-                    float2 tangent = float2(-normal.y, normal.x);
-                    float3 nearby = float3(0.0);
-                    float temp_var_ternary_16;
-                    float temp_var_ternary_17;
-                    for (int row = 0; row < 3; row++)
+                    temp_var_ternary_19 = 1.0;
+                }
+                else
+                {
+                    temp_var_ternary_19 = 0.0;
+                }
+                if (abs(shift) < 0.75)
+                {
+                    temp_var_ternary_20 = 1.0;
+                }
+                else
+                {
+                    temp_var_ternary_20 = 0.0;
+                }
+                if (shift < (-0.25))
+                {
+                    temp_var_ternary_21 = 1.0;
+                }
+                else
+                {
+                    temp_var_ternary_21 = 0.0;
+                }
+                spectrum += ((tap * float3(temp_var_ternary_19, temp_var_ternary_20, temp_var_ternary_21)) / float3(3.0));
+            }
+            source = float4(spectrum.x, spectrum.y, spectrum.z, source.w);
+        }
+        float rimStrength = float((pc.data.z >> (14u & 31u)) & 127u) / 127.0;
+        bool temp_var_logical_26 = true;
+        if (!compactLens)
+        {
+            temp_var_logical_26 = paintedGlass;
+        }
+        float temp_var_ternary_22;
+        if (temp_var_logical_26)
+        {
+            temp_var_ternary_22 = 0.0;
+        }
+        else
+        {
+            float param_var_distance_12 = _distance;
+            float param_var_rim = rimStrength;
+            float param_var_clarity_2 = clarity;
+            temp_var_ternary_22 = liquid_surround(param_var_distance_12, param_var_rim, param_var_clarity_2);
+        }
+        float surround = temp_var_ternary_22;
+        if (surround > 0.0)
+        {
+            float4 nearby = float4(0.0);
+            float2 tangent = float2(-normal.y, normal.x);
+            float outward = precise::min(20.0, shortSide * 0.5);
+            float temp_var_ternary_23;
+            for (int tap_1 = 0; tap_1 < 6; tap_1++)
+            {
+                if (tap_1 < 3)
+                {
+                    temp_var_ternary_23 = 0.599999964237213134765625;
+                }
+                else
+                {
+                    temp_var_ternary_23 = 1.39999997615814208984375;
+                }
+                float2 param_var_coord_1 = (float2(pixel) + ((normal * outward) * temp_var_ternary_23)) + (((tangent * outward) * 0.60000002384185791015625) * float((tap_1 - 3 * (tap_1 / 3)) - 1));
+                bool param_var_readScratch_5 = false;
+                float4 value = blur_input_color_at(param_var_coord_1, param_var_readScratch_5, sceneColorBuffer, tempSurface, uiBlurSurface, uiStaticSurface, uiExternalBackdropSurface, pc);
+                nearby += float4(value.xyz * value.w, value.w);
+            }
+            float3 _1890 = mix(source.xyz, nearby.xyz / float3(precise::max(nearby.w, 9.9999997473787516355514526367188e-05)), float3((surround * nearby.w) / 6.0));
+            source = float4(_1890.x, _1890.y, _1890.z, source.w);
+        }
+        bool temp_var_logical_27 = false;
+        if (!paintedGlass)
+        {
+            temp_var_logical_27 = !preserveColour;
+        }
+        bool temp_var_logical_28 = false;
+        if (temp_var_logical_27)
+        {
+            temp_var_logical_28 = opticalTone;
+        }
+        if (temp_var_logical_28)
+        {
+            float3 param_var_colour = source.xyz;
+            float param_var_clarity_3 = clarity;
+            float temp_var_ternary_24;
+            if (compactLens)
+            {
+                temp_var_ternary_24 = 0.0;
+            }
+            else
+            {
+                float param_var_shortSide_10 = shortSide;
+                float param_var_scale_3 = opticalScale;
+                temp_var_ternary_24 = glass_panel_tone(param_var_shortSide_10, param_var_scale_3);
+            }
+            float param_var_panel = temp_var_ternary_24;
+            float3 _1918 = liquid_tone(param_var_colour, param_var_clarity_3, param_var_panel);
+            source = float4(_1918.x, _1918.y, _1918.z, source.w);
+        }
+        if (sliderLens)
+        {
+            float3 _1933 = mix(source.xyz, (source.xyz * 0.90600001811981201171875) + float3(0.09399999678134918212890625), float3(lensPresence));
+            source = float4(_1933.x, _1933.y, _1933.z, source.w);
+        }
+        if (_distance > ((-rimReach) * rimWidth))
+        {
+            float phase = (float((pc.data.z >> (21u & 31u)) & 255u) / 255.0) * 6.283185482025146484375;
+            float temp_var_ternary_25;
+            if (compactLens)
+            {
+                float temp_var_ternary_26;
+                if (sliderLens)
+                {
+                    temp_var_ternary_26 = 0.5499999523162841796875;
+                }
+                else
+                {
+                    temp_var_ternary_26 = 0.75;
+                }
+                temp_var_ternary_25 = lensPresence * temp_var_ternary_26;
+            }
+            else
+            {
+                float temp_var_ternary_27;
+                if ((pc.data.y & 8192u) != 0u)
+                {
+                    temp_var_ternary_27 = 1.0;
+                }
+                else
+                {
+                    temp_var_ternary_27 = 0.699999988079071044921875 + (0.300000011920928955078125 * cos((phase + (((p_1.x - pc.rect.x) / precise::max(pc.rect.z, 1.0)) * 3.1415927410125732421875)) + (normal.y * 0.800000011920928955078125)));
+                }
+                temp_var_ternary_25 = temp_var_ternary_27;
+            }
+            float light = temp_var_ternary_25;
+            float rim = float((pc.data.z >> (14u & 31u)) & 127u) / 127.0;
+            float param_var_distance_13 = _distance;
+            float param_var_width_7 = rimWidth;
+            float param_var_normalX_4 = normal.x;
+            float param_var_normalY_2 = normal.y;
+            float param_var_strength_2 = rim;
+            float param_var_light = light;
+            bool param_var_painted_4 = paintedGlass;
+            float highlight;
+            float shade;
+            glass_rim_response(param_var_distance_13, param_var_width_7, param_var_normalX_4, param_var_normalY_2, param_var_strength_2, param_var_light, param_var_painted_4, highlight, shade);
+            if (compactLens)
+            {
+                float param_var_distance_14 = _distance;
+                float param_var_width_8 = rimWidth;
+                float param_var_normalX_5 = normal.x;
+                float param_var_strength_3 = rim;
+                float3 _2031 = precise::max(source.xyz - float3(glass_thumb_shade(param_var_distance_14, param_var_width_8, param_var_normalX_5, param_var_strength_3) * lensPresence), float3(0.0));
+                source = float4(_2031.x, _2031.y, _2031.z, source.w);
+            }
+            else
+            {
+                float3 _2038 = source.xyz * (1.0 - shade);
+                source = float4(_2038.x, _2038.y, _2038.z, source.w);
+            }
+            if (compactLens)
+            {
+                float3 param_var_colour_1 = float3(0.0);
+                float param_var_amount_2 = highlight;
+                float param_var_clarity_4 = clarity;
+                float3 _2051 = source.xyz + liquid_highlight(param_var_colour_1, param_var_amount_2, param_var_clarity_4);
+                source = float4(_2051.x, _2051.y, _2051.z, source.w);
+            }
+            else
+            {
+                if (!paintedGlass)
+                {
+                    float3 param_var_colour_2 = source.xyz;
+                    float param_var_amount_3 = highlight;
+                    float param_var_clarity_5 = clarity;
+                    float3 _2063 = liquid_highlight(param_var_colour_2, param_var_amount_3, param_var_clarity_5);
+                    source = float4(_2063.x, _2063.y, _2063.z, source.w);
+                }
+                else
+                {
+                    if (highlight > 0.001000000047497451305389404296875)
                     {
-                        if (row == 1)
+                        float reach = precise::min(shortSide * 1.60000002384185791015625, 120.0);
+                        float spread_1 = precise::min(shortSide * 0.4000000059604644775390625, 24.0);
+                        float2 tangent_1 = float2(-normal.y, normal.x);
+                        float3 nearby_1 = float3(0.0);
+                        float temp_var_ternary_28;
+                        float temp_var_ternary_29;
+                        for (int row = 0; row < 3; row++)
                         {
-                            temp_var_ternary_16 = 0.5;
-                        }
-                        else
-                        {
-                            temp_var_ternary_16 = 0.25;
-                        }
-                        float radialWeight = temp_var_ternary_16;
-                        float2 centre = float2(pixel) + ((normal * reach) * (0.1500000059604644775390625 + (0.3499999940395355224609375 * float(row))));
-                        for (int column = 0; column < 3; column++)
-                        {
-                            if (column == 1)
+                            if (row == 1)
                             {
-                                temp_var_ternary_17 = 0.5;
+                                temp_var_ternary_28 = 0.5;
                             }
                             else
                             {
-                                temp_var_ternary_17 = 0.25;
+                                temp_var_ternary_28 = 0.25;
                             }
-                            float weight = radialWeight * temp_var_ternary_17;
-                            float2 param_var_coord_1 = centre + ((tangent * spread_1) * float(column - 1));
-                            bool param_var_readScratch_3 = false;
-                            nearby += (blur_input_color_at(param_var_coord_1, param_var_readScratch_3, sceneColorBuffer, tempSurface, uiBlurSurface, uiStaticSurface, uiExternalBackdropSurface, pc).xyz * weight);
+                            float radialWeight = temp_var_ternary_28;
+                            float2 centre = float2(pixel) + ((normal * reach) * (0.1500000059604644775390625 + (0.3499999940395355224609375 * float(row))));
+                            for (int column = 0; column < 3; column++)
+                            {
+                                if (column == 1)
+                                {
+                                    temp_var_ternary_29 = 0.5;
+                                }
+                                else
+                                {
+                                    temp_var_ternary_29 = 0.25;
+                                }
+                                float weight = radialWeight * temp_var_ternary_29;
+                                float2 param_var_coord_2 = centre + ((tangent_1 * spread_1) * float(column - 1));
+                                bool param_var_readScratch_6 = false;
+                                nearby_1 += (blur_input_color_at(param_var_coord_2, param_var_readScratch_6, sceneColorBuffer, tempSurface, uiBlurSurface, uiStaticSurface, uiExternalBackdropSurface, pc).xyz * weight);
+                            }
                         }
+                        float energy = precise::max(nearby_1.x, precise::max(nearby_1.y, nearby_1.z));
+                        float3 rimColour = mix(float3(1.0), nearby_1 / float3(precise::max(energy, 9.9999997473787516355514526367188e-05)), float3(smoothstep(0.0, 0.180000007152557373046875, energy) * 0.949999988079071044921875)) * mix(0.85000002384185791015625, 1.0, smoothstep(0.0, 0.64999997615814208984375, energy));
+                        if (paintedGlass)
+                        {
+                            rimColour = mix(rimColour, precise::min((source.xyz * 1.12000000476837158203125) + float3(0.07999999821186065673828125), float3(1.0)), float3(0.819999992847442626953125));
+                        }
+                        float chroma = precise::max(source.x, precise::max(source.y, source.z)) - precise::min(source.x, precise::min(source.y, source.z));
+                        float temp_var_ternary_30;
+                        if (paintedGlass)
+                        {
+                            temp_var_ternary_30 = smoothstep(0.64999997615814208984375, 0.87999999523162841796875, dot(source.xyz, float3(0.2125999927520751953125, 0.715200006961822509765625, 0.072200000286102294921875))) * (1.0 - smoothstep(0.07999999821186065673828125, 0.180000007152557373046875, chroma));
+                        }
+                        else
+                        {
+                            temp_var_ternary_30 = 0.0;
+                        }
+                        float lightFinish = temp_var_ternary_30;
+                        float temp_var_ternary_31;
+                        if (paintedGlass)
+                        {
+                            temp_var_ternary_31 = mix(1.0, 1.17999994754791259765625, lightFinish);
+                        }
+                        else
+                        {
+                            temp_var_ternary_31 = 2.2000000476837158203125;
+                        }
+                        float reflectionWhite = temp_var_ternary_31;
+                        float3 _2219 = source.xyz + ((precise::max(float3(reflectionWhite) - source.xyz, float3(0.0)) * rimColour) * highlight);
+                        source = float4(_2219.x, _2219.y, _2219.z, source.w);
                     }
-                    float energy = precise::max(nearby.x, precise::max(nearby.y, nearby.z));
-                    float3 rimColour = mix(float3(1.0), nearby / float3(precise::max(energy, 9.9999997473787516355514526367188e-05)), float3(smoothstep(0.0, 0.180000007152557373046875, energy) * 0.949999988079071044921875)) * mix(0.85000002384185791015625, 1.0, smoothstep(0.0, 0.64999997615814208984375, energy));
-                    if (paintedGlass)
-                    {
-                        rimColour = mix(rimColour, precise::min((source.xyz * 1.12000000476837158203125) + float3(0.07999999821186065673828125), float3(1.0)), float3(0.819999992847442626953125));
-                    }
-                    float chroma = precise::max(source.x, precise::max(source.y, source.z)) - precise::min(source.x, precise::min(source.y, source.z));
-                    float temp_var_ternary_18;
-                    if (paintedGlass)
-                    {
-                        temp_var_ternary_18 = smoothstep(0.64999997615814208984375, 0.87999999523162841796875, dot(source.xyz, float3(0.2125999927520751953125, 0.715200006961822509765625, 0.072200000286102294921875))) * (1.0 - smoothstep(0.07999999821186065673828125, 0.180000007152557373046875, chroma));
-                    }
-                    else
-                    {
-                        temp_var_ternary_18 = 0.0;
-                    }
-                    float lightFinish = temp_var_ternary_18;
-                    float temp_var_ternary_19;
-                    if (paintedGlass)
-                    {
-                        temp_var_ternary_19 = mix(1.0, 1.17999994754791259765625, lightFinish);
-                    }
-                    else
-                    {
-                        temp_var_ternary_19 = 2.2000000476837158203125;
-                    }
-                    float reflectionWhite = temp_var_ternary_19;
-                    float3 _1799 = source.xyz + ((precise::max(float3(reflectionWhite) - source.xyz, float3(0.0)) * rimColour) * highlight_1);
-                    source = float4(_1799.x, _1799.y, _1799.z, source.w);
                 }
             }
         }
     }
     else
     {
-        int2 param_var_pixel_12 = pixel;
+        int2 param_var_pixel_13 = pixel;
         uint param_var_passIndex_2 = passIndex;
         bool param_var_perpendicular_2 = true;
-        float2 param_var_axis_2 = blur_axis(param_var_passIndex_2, param_var_perpendicular_2);
-        float param_var_radius_7 = radius;
-        bool param_var_readScratch_4 = true;
-        source = sample_axis_blur(param_var_pixel_12, param_var_axis_2, param_var_radius_7, param_var_readScratch_4, glassBlurOffsets, glassBlurWeights, glassForegroundBlurOffsets, glassForegroundBlurWeights, sceneColorBuffer, tempSurface, uiBlurSurface, uiStaticSurface, uiExternalBackdropSurface, pc);
+        float2 param_var_axis_4 = blur_axis(param_var_passIndex_2, param_var_perpendicular_2);
+        float param_var_radius_9 = radius;
+        bool param_var_readScratch_7 = true;
+        source = sample_axis_blur(param_var_pixel_13, param_var_axis_4, param_var_radius_9, param_var_readScratch_7, glassBlurOffsets, glassBlurWeights, glassForegroundBlurOffsets, glassForegroundBlurWeights, sceneColorBuffer, tempSurface, uiBlurSurface, uiStaticSurface, uiExternalBackdropSurface, pc);
     }
-    float2 param_var_pixel_13 = p_1;
-    float gradientAlpha = blur_gradient_alpha_factor(param_var_pixel_13, pc);
+    float2 param_var_pixel_14 = p_1;
+    float gradientAlpha = blur_gradient_alpha_factor(param_var_pixel_14, pc);
     if (pc.effect0.z > 0.5)
     {
         uiBlurSurface.write(source, uint2(uint2(pixel)));
         return;
     }
-    float4 blurred_2 = float4(source.xyz, fast::clamp(((source.w * pc.effect0.w) * mask) * gradientAlpha, 0.0, 1.0));
-    if (blurred_2.w <= 0.001000000047497451305389404296875)
+    float4 blurred_1 = float4(source.xyz, fast::clamp(((source.w * pc.effect0.w) * mask) * gradientAlpha, 0.0, 1.0));
+    if (blurred_1.w <= 0.001000000047497451305389404296875)
     {
         return;
     }
     spvImageFence(uiBlurSurface);
     float4 dst_2 = uiBlurSurface.read(uint2(uint2(pixel)));
     float4 param_var_dst_2 = dst_2;
-    float4 param_var_src_2 = blurred_2;
+    float4 param_var_src_2 = blurred_1;
     uiBlurSurface.write(blend_over(param_var_dst_2, param_var_src_2), uint2(uint2(pixel)));
 }
 
 kernel void blur_2d_comp(constant type_ConstantBuffer_Renderer2DConstants& pc [[buffer(0)]], texture2d<float, access::read_write> sceneColorBuffer [[texture(0)]], texture2d<float> uiStaticSurface [[texture(1)]], texture2d<float> uiExternalBackdropSurface [[texture(2)]], texture2d<float, access::read_write> tempSurface [[texture(3)]], texture2d<float, access::read_write> uiBlurSurface [[texture(4)]], uint3 gl_NumWorkGroups [[threadgroups_per_grid]], uint3 gl_GlobalInvocationID [[thread_position_in_grid]])
 {
-    spvUnsafeArray<float, 21> _253 = spvUnsafeArray<float, 21>({ -1.0, -0.89999997615814208984375, -0.800000011920928955078125, -0.699999988079071044921875, -0.60000002384185791015625, -0.5, -0.4000000059604644775390625, -0.300000011920928955078125, -0.20000000298023223876953125, -0.100000001490116119384765625, 0.0, 0.100000001490116119384765625, 0.20000000298023223876953125, 0.300000011920928955078125, 0.4000000059604644775390625, 0.5, 0.60000002384185791015625, 0.699999988079071044921875, 0.800000011920928955078125, 0.89999997615814208984375, 1.0 });
-    spvUnsafeArray<float, 21> glassBlurOffsets = _253;
-    spvUnsafeArray<float, 21> _254 = spvUnsafeArray<float, 21>({ 0.0199999995529651641845703125, 0.0390000008046627044677734375, 0.07400000095367431640625, 0.13500000536441802978515625, 0.236000001430511474609375, 0.3860000073909759521484375, 0.60699999332427978515625, 0.800000011920928955078125, 0.94599997997283935546875, 0.986000001430511474609375, 1.0, 0.986000001430511474609375, 0.94599997997283935546875, 0.800000011920928955078125, 0.60699999332427978515625, 0.3860000073909759521484375, 0.236000001430511474609375, 0.13500000536441802978515625, 0.07400000095367431640625, 0.0390000008046627044677734375, 0.0199999995529651641845703125 });
-    spvUnsafeArray<float, 21> glassBlurWeights = _254;
-    spvUnsafeArray<float, 41> _255 = spvUnsafeArray<float, 41>({ -1.0, -0.949999988079071044921875, -0.89999997615814208984375, -0.85000002384185791015625, -0.800000011920928955078125, -0.75, -0.699999988079071044921875, -0.64999997615814208984375, -0.60000002384185791015625, -0.550000011920928955078125, -0.5, -0.449999988079071044921875, -0.4000000059604644775390625, -0.3499999940395355224609375, -0.300000011920928955078125, -0.25, -0.20000000298023223876953125, -0.1500000059604644775390625, -0.100000001490116119384765625, -0.0500000007450580596923828125, 0.0, 0.0500000007450580596923828125, 0.100000001490116119384765625, 0.1500000059604644775390625, 0.20000000298023223876953125, 0.25, 0.300000011920928955078125, 0.3499999940395355224609375, 0.4000000059604644775390625, 0.449999988079071044921875, 0.5, 0.550000011920928955078125, 0.60000002384185791015625, 0.64999997615814208984375, 0.699999988079071044921875, 0.75, 0.800000011920928955078125, 0.85000002384185791015625, 0.89999997615814208984375, 0.949999988079071044921875, 1.0 });
-    spvUnsafeArray<float, 41> glassForegroundBlurOffsets = _255;
-    spvUnsafeArray<float, 41> _256 = spvUnsafeArray<float, 41>({ 0.017999999225139617919921875, 0.02700000070035457611083984375, 0.0390000008046627044677734375, 0.056000001728534698486328125, 0.076999999582767486572265625, 0.104999996721744537353515625, 0.1410000026226043701171875, 0.185000002384185791015625, 0.23700000345706939697265625, 0.2980000078678131103515625, 0.3680000007152557373046875, 0.444999992847442626953125, 0.527000010013580322265625, 0.612999975681304931640625, 0.698000013828277587890625, 0.778999984264373779296875, 0.8519999980926513671875, 0.913999974727630615234375, 0.961000025272369384765625, 0.9900000095367431640625, 1.0, 0.9900000095367431640625, 0.961000025272369384765625, 0.913999974727630615234375, 0.8519999980926513671875, 0.778999984264373779296875, 0.698000013828277587890625, 0.612999975681304931640625, 0.527000010013580322265625, 0.444999992847442626953125, 0.3680000007152557373046875, 0.2980000078678131103515625, 0.23700000345706939697265625, 0.185000002384185791015625, 0.1410000026226043701171875, 0.104999996721744537353515625, 0.076999999582767486572265625, 0.056000001728534698486328125, 0.0390000008046627044677734375, 0.02700000070035457611083984375, 0.017999999225139617919921875 });
-    spvUnsafeArray<float, 41> glassForegroundBlurWeights = _256;
+    spvUnsafeArray<float, 21> _278 = spvUnsafeArray<float, 21>({ -1.0, -0.89999997615814208984375, -0.800000011920928955078125, -0.699999988079071044921875, -0.60000002384185791015625, -0.5, -0.4000000059604644775390625, -0.300000011920928955078125, -0.20000000298023223876953125, -0.100000001490116119384765625, 0.0, 0.100000001490116119384765625, 0.20000000298023223876953125, 0.300000011920928955078125, 0.4000000059604644775390625, 0.5, 0.60000002384185791015625, 0.699999988079071044921875, 0.800000011920928955078125, 0.89999997615814208984375, 1.0 });
+    spvUnsafeArray<float, 21> glassBlurOffsets = _278;
+    spvUnsafeArray<float, 21> _279 = spvUnsafeArray<float, 21>({ 0.0199999995529651641845703125, 0.0390000008046627044677734375, 0.07400000095367431640625, 0.13500000536441802978515625, 0.236000001430511474609375, 0.3860000073909759521484375, 0.60699999332427978515625, 0.800000011920928955078125, 0.94599997997283935546875, 0.986000001430511474609375, 1.0, 0.986000001430511474609375, 0.94599997997283935546875, 0.800000011920928955078125, 0.60699999332427978515625, 0.3860000073909759521484375, 0.236000001430511474609375, 0.13500000536441802978515625, 0.07400000095367431640625, 0.0390000008046627044677734375, 0.0199999995529651641845703125 });
+    spvUnsafeArray<float, 21> glassBlurWeights = _279;
+    spvUnsafeArray<float, 41> _280 = spvUnsafeArray<float, 41>({ -1.0, -0.949999988079071044921875, -0.89999997615814208984375, -0.85000002384185791015625, -0.800000011920928955078125, -0.75, -0.699999988079071044921875, -0.64999997615814208984375, -0.60000002384185791015625, -0.550000011920928955078125, -0.5, -0.449999988079071044921875, -0.4000000059604644775390625, -0.3499999940395355224609375, -0.300000011920928955078125, -0.25, -0.20000000298023223876953125, -0.1500000059604644775390625, -0.100000001490116119384765625, -0.0500000007450580596923828125, 0.0, 0.0500000007450580596923828125, 0.100000001490116119384765625, 0.1500000059604644775390625, 0.20000000298023223876953125, 0.25, 0.300000011920928955078125, 0.3499999940395355224609375, 0.4000000059604644775390625, 0.449999988079071044921875, 0.5, 0.550000011920928955078125, 0.60000002384185791015625, 0.64999997615814208984375, 0.699999988079071044921875, 0.75, 0.800000011920928955078125, 0.85000002384185791015625, 0.89999997615814208984375, 0.949999988079071044921875, 1.0 });
+    spvUnsafeArray<float, 41> glassForegroundBlurOffsets = _280;
+    spvUnsafeArray<float, 41> _281 = spvUnsafeArray<float, 41>({ 0.017999999225139617919921875, 0.02700000070035457611083984375, 0.0390000008046627044677734375, 0.056000001728534698486328125, 0.076999999582767486572265625, 0.104999996721744537353515625, 0.1410000026226043701171875, 0.185000002384185791015625, 0.23700000345706939697265625, 0.2980000078678131103515625, 0.3680000007152557373046875, 0.444999992847442626953125, 0.527000010013580322265625, 0.612999975681304931640625, 0.698000013828277587890625, 0.778999984264373779296875, 0.8519999980926513671875, 0.913999974727630615234375, 0.961000025272369384765625, 0.9900000095367431640625, 1.0, 0.9900000095367431640625, 0.961000025272369384765625, 0.913999974727630615234375, 0.8519999980926513671875, 0.778999984264373779296875, 0.698000013828277587890625, 0.612999975681304931640625, 0.527000010013580322265625, 0.444999992847442626953125, 0.3680000007152557373046875, 0.2980000078678131103515625, 0.23700000345706939697265625, 0.185000002384185791015625, 0.1410000026226043701171875, 0.104999996721744537353515625, 0.076999999582767486572265625, 0.056000001728534698486328125, 0.0390000008046627044677734375, 0.02700000070035457611083984375, 0.017999999225139617919921875 });
+    spvUnsafeArray<float, 41> glassForegroundBlurWeights = _281;
     uint3 param_var_dispatchThread = gl_GlobalInvocationID;
     src_main(param_var_dispatchThread, gl_NumWorkGroups, glassBlurOffsets, glassBlurWeights, glassForegroundBlurOffsets, glassForegroundBlurWeights, sceneColorBuffer, tempSurface, uiBlurSurface, uiStaticSurface, uiExternalBackdropSurface, pc);
 }

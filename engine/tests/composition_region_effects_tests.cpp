@@ -30,6 +30,55 @@ int main()
         !liquid_glass_cap_fully_opaque(true, 1.0f, translucent) &&
         !liquid_glass_cap_fully_opaque(true, std::numeric_limits<float>::quiet_NaN(), 1.0f),
         "Absent or even slightly translucent cap paint must retain its optical material");
+    check(composition_supported_material_flags(7u, liquidDwmPreserveBackdropColour) == 3u &&
+        composition_supported_material_flags(5u, 0u) == 1u,
+        "The content-cap flag must stay inside the application process");
+    {
+        VibranceCompositionRegion covered {};
+        covered.width = 470.0f;
+        covered.height = 260.0f;
+        float rect[4] {}, fade[4] {};
+        check(composition_hide_glass_under_content(covered, 0.0f, 0.0f, rect, fade) == 1.0f &&
+            fade[3] == 0.0f, "Glass without solid content must keep its whole rim");
+        covered.paintCapGradient = 4u;
+        covered.capGradient[0] = covered.capGradient[1] = 1.0f;
+        check(composition_hide_glass_under_content(covered, 0.0f, 12.0f, rect, fade) == 0.0f &&
+            rect[0] == -12.0f && rect[2] == 494.0f && rect[3] > 0.0f && fade[3] == 1.0f,
+            "A solid surface must hide every row of the glass behind it");
+        check(rect[1] >= 32768.0f,
+            "Hidden glass must stay hidden while the compositor still holds a taller surface");
+        check(!composition_liquid_rim_clock_required(covered),
+            "A hidden rim must not keep an animation clock running");
+        covered.capGradient[1] = 0.0f;
+        covered.capGradient[2] = 0.5f;
+        covered.capGradient[3] = 1.0f;
+        fade[3] = 0.0f;
+        check(composition_hide_glass_under_content(covered, 0.0f, 0.0f, rect, fade) == 1.0f &&
+            rect[1] == 130.0f && rect[3] == 130.0f && fade[0] > 16.0f && fade[0] < 32.0f &&
+            fade[2] == 0.0f && fade[3] == 1.0f,
+            "Glass must fade in below the solid part of a gradient");
+        check(composition_liquid_rim_clock_required(covered), "A visible rim must keep its animation");
+        float previous = fade[0];
+        for (const float alpha : { 0.25f, 0.5f, 0.9f, 0.99f, 0.99999f })
+        {
+            covered.capGradient[1] = alpha;
+            fade[3] = 0.0f;
+            const float rim = composition_hide_glass_under_content(covered, 0.0f, 0.0f, rect, fade);
+            check(std::abs(rim - (1.0f - alpha)) < 0.0001f,
+                "The rim must fade with the glass it outlines");
+            check(std::isfinite(fade[0]) && fade[0] > previous,
+                "Glass must withdraw continuously as its surface becomes solid");
+            previous = fade[0];
+        }
+        float scrollRect[4] { 0.0f, 20.0f, 470.0f, 100.0f }, scrollFade[4] { 8.0f, 8.0f, 0.0f, 1.0f };
+        composition_hide_glass_under_content(covered, 0.0f, 0.0f, scrollRect, scrollFade);
+        check(scrollRect[1] == 20.0f && scrollFade[0] == 8.0f,
+            "A translucent surface must keep its scroll viewport");
+        covered.capGradient[0] = 0.9f;
+        fade[3] = 0.0f;
+        composition_hide_glass_under_content(covered, 0.0f, 0.0f, rect, fade);
+        check(fade[3] == 0.0f, "Tinted glass must not be mistaken for a solid surface");
+    }
     VibranceCompositionRegion rawDependency {};
     rawDependency.paintCapGradient = 1u;
     rawDependency.capGradient[0] = rawDependency.capGradient[1] = 1.0f;

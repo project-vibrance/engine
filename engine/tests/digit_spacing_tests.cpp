@@ -109,6 +109,34 @@ int main(int argc, char** argv)
             expect(near(offsets[index], scene.registry().get<Layout2DComponent>(view.characters[index]).offset.x),
                 "Animated timers must keep every digit and colon in the same horizontal cell");
 
+        const auto count_rolls = [&](bool outgoing) {
+            int count = 0;
+            for (const auto entity : scene.registry().view<GlyphRoll2DComponent>())
+                count += scene.registry().get<GlyphRoll2DComponent>(entity).outgoing == outgoing;
+            return count;
+        };
+        ui_roll_animated_character_text(engine, view, "10:59", 2.0, true);
+        expect(view.value == "10:59" && count_rolls(false) == 3 && count_rolls(true) == 3 &&
+            !scene.registry().any_of<GlyphRoll2DComponent>(view.characters[0]) &&
+            !scene.registry().any_of<GlyphRoll2DComponent>(view.characters[2]),
+            "A rolling countdown must replace only its changed digits and keep the leaving ones on screen");
+        float previousDelay = -1.0f;
+        for (const std::size_t index : { 1u, 3u, 4u })
+        {
+            const auto* transition = scene.registry().try_get<DisplayTransition2DComponent>(view.characters[index]);
+            expect(transition && transition->delaySeconds > previousDelay,
+                "Rolling digits must start in order from the leftmost change");
+            if (transition) previousDelay = transition->delaySeconds;
+        }
+        for (std::size_t index = 0; index < offsets.size(); ++index)
+            expect(near(offsets[index], scene.registry().get<Layout2DComponent>(view.characters[index]).offset.x),
+                "Rolling digits must stay in their horizontal cells");
+        for (int frame = 0; frame <= 120; ++frame) scene.build_render_plan(2.0 + frame / 60.0, 0);
+        expect(count_rolls(true) == 0 && count_rolls(false) == 0,
+            "Finished rolls must release their leaving digits");
+        ui_roll_animated_character_text(engine, view, "10:58", 5.0, false);
+        expect(view.value == "10:58" && count_rolls(true) == 0 && count_rolls(false) == 0,
+            "A scrubbed value must change without rolling");
 
 
         for (const float dpi : { 1.0f, 1.5f, 2.0f })

@@ -40,6 +40,16 @@ int main()
         const auto source = make_blur_dispatch_bounds(largeSurface, largeLens);
         expect(contains(source, 160.0f, 650.0f) && contains(source, 2220.0f, 650.0f),
             "Large display scales must reserve the complete refraction source halo alongside rim reflections");
+        for (const std::uint32_t refraction : { 89u, 127u })
+        {
+            largeLens.packedData = refraction;
+            largeLens.effect0.z = 2.0f;
+            const float reach = vibrance::glass::glass_refraction_strength(
+                1400.0f, 1000.0f, refraction / 127.0f, 1.0f, 2.0f);
+            const auto filtered = make_blur_dispatch_bounds(largeSurface, largeLens, true, false);
+            expect(contains(filtered, 1912.0f + reach, 1000.0f),
+                "Filtered backdrop pixels must cover the deepest refraction the lens can sample");
+        }
     }
     Renderer2DBatch lens {};
     lens.rect = { 40.0f, 24.0f, 120.0f, 36.0f };

@@ -276,6 +276,17 @@ float shape_sdf(float2 pixel) {
     return sd_rounded_box(p, halfSize, radius);
 }
 
+float3 liquid_lens_shape(float2 pixel) {
+    return (pc.data.x & 255u) == PRIMITIVE_LIQUID_UNION ?
+        liquid_union_lens(pixel, pc.rect, pc.uvRect, pc.effect1) : float3(pc.rect.zw, pc.effect0.y);
+}
+
+float liquid_short_side() {
+    if ((pc.data.x & 255u) != PRIMITIVE_LIQUID_UNION) return min(pc.rect.z, pc.rect.w);
+    return max(min(pc.uvRect.z * pc.rect.z, pc.uvRect.w * pc.rect.w),
+        min(liquid_union_width(pc.effect1.z) * pc.rect.z, pc.effect1.w * pc.rect.w));
+}
+
 float shape_softness() {
     return (pc.data.y & STYLE_BLUR_INHERITED_SHAPE_MASK) != 0u ? 0.75 : max(pc.effect1.y, 0.75);
 }
@@ -394,28 +405,38 @@ float4 sample_axis_blur(int2 pixel, float2 axis, float radius, bool readScratch)
     return sample_axis_blur_at((float2)(pixel), axis, radius, readScratch);
 }
 
-float4 liquid_backdrop(float2 samplePoint, float radius, float diffusion, bool painted, bool preserveColour, float2 normal, float footprint) {
-
-    if (!painted && diffusion <= 0.0) return blur_input_color_at(samplePoint, false);
-    float4 wide = sample_axis_blur_at(samplePoint, float2(0.0, 1.0), radius, true);
-    if (painted || diffusion >= 0.999) return wide;
-    float2 n = length(normal) > 0.1 ? normal : float2(0.0, 1.0);
-    float2 across = n * (0.5 * footprint), along = float2(-n.y, n.x) * 0.5;
-#if defined(VIBRANCE_VULKAN_SAMPLE_LOOPS)
-    float4 detail = (float4)(0.0);
-    [loop] for (int tap = 0; tap < 4; ++tap) {
-        float acrossDirection = tap < 2 ? 1.0 : -1.0;
-        float alongDirection = tap % 2 == 0 ? 1.0 : -1.0;
-        detail += blur_input_color_at(samplePoint + across * acrossDirection + along * alongDirection, false);
+float4 liquid_diffuse(float2 samplePoint, float radius, float2 axis, bool readScratch) {
+    int reach = int(ceil(radius * 0.40));
+    float falloff = -3.125 / (radius * radius);
+    float4 centre = blur_input_color_at(samplePoint, readScratch);
+    float3 colour = centre.rgb * centre.a;
+    float alpha = centre.a, total = 1.0;
+    [loop] for (int tap = 1; tap <= reach; ++tap) {
+        float offset = float(tap) * 2.0 - 0.5;
+        float weight = 2.0 * exp(falloff * offset * offset);
+        for (int direction = -1; direction <= 1; direction += 2) {
+            float4 value = blur_input_color_at(samplePoint + axis * (offset * float(direction)), readScratch);
+            colour += value.rgb * (value.a * weight);
+            alpha += value.a * weight;
+            total += weight;
+        }
     }
+    return float4(colour / max(alpha, 0.0001), alpha / total);
+}
+
+float4 liquid_backdrop(float2 samplePoint, float radius, float diffusion, bool painted, bool preserveColour, float2 normal, float footprint, float4 wide) {
+    if (!painted && diffusion <= 0.0 && footprint <= 1.0) return blur_input_color_at(samplePoint, false);
+    if (painted) return sample_axis_blur_at(samplePoint, float2(0.0, 1.0), radius, true);
+    if (diffusion >= 0.999) return wide;
+    float2 across = dot(normal, normal) > 0.01 ? normal : float2(0.0, 1.0);
+    float2 along = diffusion > 0.0 ? float2(-across.y, across.x) * 0.5 : (float2)(0.0);
+    float4 detail = (float4)(0.0);
+    [loop] for (int tap = 0; tap < 4; ++tap)
+        detail += blur_input_color_at(samplePoint + across * ((float(tap) - 1.5) * 0.25 * footprint) +
+            along * float(tap % 2 * 2 - 1), false);
     detail *= 0.25;
-#else
-    float4 detail = (blur_input_color_at(samplePoint + across + along, false) +
-        blur_input_color_at(samplePoint + across - along, false) +
-        blur_input_color_at(samplePoint - across + along, false) +
-        blur_input_color_at(samplePoint - across - along, false)) * 0.25;
-#endif
-    if (!preserveColour) detail.rgb = lerp(detail.rgb, min(detail.rgb, wide.rgb), lerp(0.16, 0.70, diffusion));
+    if (diffusion <= 0.0) return detail;
+    if (!preserveColour) detail.rgb = lerp(detail.rgb, min(detail.rgb, wide.rgb), 0.70);
     return lerp(detail, wide, diffusion);
 }
 
@@ -492,11 +513,12 @@ void main(uint3 dispatchThread : SV_DispatchThreadID) {
     bool liquidMaterial = (pc.data.y & STYLE_LIQUID_GLASS) != 0u;
     bool paintedMaterial = (pc.data.y & STYLE_LIQUID_PAINTED_SURFACE) != 0u;
     if (liquidMaterial && !paintedMaterial && diffusionRadius > 0.5)
-        radius = max(radius, min(min(pc.rect.z, pc.rect.w) * 0.5, 28.5));
+        radius = max(radius, min(liquid_short_side() * 0.5, 28.5));
     uint passIndex = blur_pass_index();
     if ((pc.data.y & STYLE_BLUR_HORIZONTAL) != 0u) {
-        float4 blurred = sample_axis_blur(pixel, blur_axis(passIndex, false), radius, false);
-        tempSurface[pixel] = blurred;
+        tempSurface[pixel] = liquidMaterial && !paintedMaterial && diffusionRadius > 0.5 ?
+            liquid_diffuse((float2)(pixel), radius, float2(1.0, 0.0), false) :
+            sample_axis_blur(pixel, blur_axis(passIndex, false), radius, false);
         return;
     }
 
@@ -531,17 +553,21 @@ void main(uint3 dispatchThread : SV_DispatchThreadID) {
     float4 source;
     if ((pc.data.y & STYLE_LIQUID_GLASS) != 0u) {
         float distance = shape_sdf(p);
-        float shortSide = min(pc.rect.z, pc.rect.w);
+        float3 lens = liquid_lens_shape(p);
+        float opticalScale = max(pc.effect0.z, 0.5);
+        float clarity = glass_clarity(diffusionRadius);
+        float shortSide = min(lens.x, lens.y);
         bool paintedGlass = (pc.data.y & STYLE_LIQUID_PAINTED_SURFACE) != 0u;
         bool preserveColour = (pc.data.y & STYLE_LIQUID_PRESERVE_BACKDROP_COLOUR) != 0u;
         bool compactLens = (pc.data.y & STYLE_LIQUID_COMPACT_LENS) != 0u;
         bool sliderLens = compactLens && (pc.data.y & STYLE_LIQUID_SLIDER_LENS) != 0u;
         float lensPresence = compactLens ? float((pc.data.z >> 21u) & 255u) / 255.0 : 1.0;
-        float edge = compactLens ? max(shortSide * 0.42, 1.0) :
-            glass_edge_thickness(pc.rect.z, pc.rect.w, pc.effect0.y);
-        float rimWidth = glass_rim_width(shortSide);
+        float edge = compactLens ? shortSide * 0.5 + 1.0 :
+            glass_edge_thickness(lens.x, lens.y, clarity, opticalScale);
+        float rimWidth = paintedGlass ? glass_rim_width(shortSide) : opticalScale;
+        float rimReach = paintedGlass ? 5.0 : 8.0;
         float2 normal = (float2)(0.0);
-        if (glass_lens_band(distance, edge, pc.rect.z, pc.rect.w, 1.0) > 0.0 || distance > -5.0 * rimWidth) {
+        if (glass_lens_band(distance, edge, pc.rect.z, pc.rect.w, 1.0) > 0.0 || distance > -rimReach * rimWidth) {
 #if defined(VIBRANCE_DIRECTX12) || defined(VIBRANCE_VULKAN_SAMPLE_LOOPS)
             const float2 glassBlurOffsets[4] = { float2(0.5, 0.0), float2(-0.5, 0.0),
                 float2(0.0, 0.5), float2(0.0, -0.5) };
@@ -556,42 +582,50 @@ void main(uint3 dispatchThread : SV_DispatchThreadID) {
             normal /= max(length(normal), 0.0001);
         }
         float band = glass_lens_band(distance, edge, pc.rect.z, pc.rect.w, normal.x);
-        float rimTaper = compactLens ? smoothstep(0.0, max(shortSide * 0.12, 1.5), -distance) : 1.0;
+        float2 lensNormal = normal;
+        uint primitive = pc.data.x & 255u;
+        if (!compactLens && band > 0.0 && (primitive == PRIMITIVE_RECTANGLE ||
+            primitive == PRIMITIVE_ROUNDED_RECTANGLE || primitive == PRIMITIVE_SQUIRCLE)) {
+            float normalX, normalY;
+            glass_corner_normal(p.x - pc.rect.x, p.y - pc.rect.y, pc.rect.z, pc.rect.w,
+                primitive == PRIMITIVE_RECTANGLE ? 0.0 : lens.z,
+                normal.x, normal.y, normalX, normalY);
+            lensNormal = float2(normalX, normalY);
+        }
         float strength = float(pc.data.z & 127u) / 127.0;
-        float bend = glass_refraction_strength(pc.rect.z, pc.rect.w, strength, pc.effect0.y);
+        float bend = glass_refraction_strength(lens.x, lens.y, strength, clarity, opticalScale);
         if (paintedGlass) bend *= 0.15;
         float2 lensOffset;
         float2 local = p - pc.rect.xy;
+        float lensPower = lensPresence * strength / 0.70;
         if (compactLens) {
-            float2 fromCentre = local - pc.rect.zw * 0.5;
-            float axial = abs(fromCentre.x) * 2.0 / max(pc.rect.z, 1.0);
-            float ends = sliderLens ? smoothstep(0.30, 0.85, axial) : 0.0;
-            float crossSection = sliderLens ? lerp(0.96, -0.52, ends) : 0.58;
-            float2 reduction = fromCentre * float2(0.08, crossSection) * clamp(strength * 5.0, 0.0, 1.0);
-            float2 bevel = normal * float2(1.0, sliderLens ? lerp(abs(normal.x), 1.0, ends) : abs(normal.x));
-            float bevelDepth = min(bend * (sliderLens ? 1.8 : 1.3), edge * 0.34);
-            lensOffset = lensPresence * (reduction - bevel * (bevelDepth * band * band * lerp(0.25, 1.0, rimTaper)));
+            lensOffset = normal * lensPower * (sliderLens ? glass_knob_offset(distance, shortSide) :
+                glass_magnifier_offset(distance, shortSide, 0.0));
         } else {
             float offsetX, offsetY;
-            glass_lens_offset(distance, edge, bend, normal.x, normal.y,
+            glass_lens_offset(distance, edge, bend, lensNormal.x, lensNormal.y,
                 local.x, local.y, pc.rect.z, pc.rect.w, offsetX, offsetY);
             lensOffset = float2(offsetX, offsetY);
         }
         float2 samplePoint = (float2)(pixel) + lensOffset;
-        float2 opticalNormal = !compactLens && dot(lensOffset, lensOffset) > 0.0001 ?
-            -normalize(lensOffset) : normal;
-        float footprint = diffusionRadius > 0.0 && band > 0.0 ? glass_lens_footprint(
-            distance, edge, bend, normal.x, normal.y, local.x, local.y, pc.rect.z, pc.rect.w) : 1.0;
-        float diffusion = glass_rim_diffusion(diffusionRadius, band);
+        float2 opticalNormal = lensNormal;
+        float footprint = compactLens ? clamp(abs(1.0 + lensPower * (sliderLens ?
+            glass_knob_offset(distance + 0.5, shortSide) - glass_knob_offset(distance - 0.5, shortSide) :
+            glass_magnifier_offset(distance + 0.5, shortSide, 0.0) -
+                glass_magnifier_offset(distance - 0.5, shortSide, 0.0))), 1.0, 8.0) :
+            !paintedGlass && bend > 0.0 && band > 0.0 ? glass_lens_footprint(
+            distance, edge, bend, lensNormal.x, lensNormal.y, local.x, local.y, pc.rect.z, pc.rect.w) : 1.0;
+        float diffusion = compactLens || paintedGlass ? glass_rim_diffusion(diffusionRadius, band) :
+            glass_panel_diffusion(diffusionRadius, band, shortSide, opticalScale);
         bool opticalTone = strength > 0.0 || diffusionRadius > 0.5;
+        float4 wide = !paintedGlass && diffusion > 0.0 ?
+            liquid_diffuse(samplePoint, radius, float2(0.0, 1.0), true) : (float4)(0.0);
 #if !defined(VIBRANCE_VULKAN_SAMPLE_LOOPS)
         source = !opticalTone && !paintedGlass ? blur_input_color_at(samplePoint, false) :
-            liquid_backdrop(samplePoint, radius, diffusion, paintedGlass, preserveColour, opticalNormal, footprint);
+            liquid_backdrop(samplePoint, radius, diffusion, paintedGlass, preserveColour, opticalNormal, footprint, wide);
 #endif
         float spread = float((pc.data.z >> 7u) & 127u) / 127.0;
-        float dispersion = compactLens ?
-            lensPresence * spread * clamp(shortSide * 0.075, 1.4, 3.0) * band * sqrt(band) *
-                lerp(0.45, 1.0, rimTaper) * (sliderLens ? 1.25 : 1.0) :
+        float dispersion = compactLens ? 0.0 :
             glass_dispersion_strength(spread) * band * (1.0 - diffusion * 0.75);
 
 #if defined(VIBRANCE_VULKAN_SAMPLE_LOOPS)
@@ -601,7 +635,7 @@ void main(uint3 dispatchThread : SV_DispatchThreadID) {
             float2 opticalPoint = sampleIndex == 0 ? samplePoint : samplePoint + opticalNormal * (dispersion * direction);
             float sampleDiffusion = sampleIndex == 0 && !opticalTone && !paintedGlass ? 0.0 : diffusion;
             float4 backdrop = liquid_backdrop(opticalPoint, radius, sampleDiffusion, paintedGlass, preserveColour,
-                opticalNormal, footprint);
+                opticalNormal, footprint, wide);
             if (sampleIndex == 0) source = backdrop;
             else if (sampleIndex == 1) source.r = backdrop.r;
             else source.b = backdrop.b;
@@ -612,34 +646,62 @@ void main(uint3 dispatchThread : SV_DispatchThreadID) {
             [loop] for (int channel = 0; channel <= 2; channel += 2) {
                 float direction = channel == 0 ? 1.0 : -1.0;
                 float4 dispersed = liquid_backdrop(samplePoint + opticalNormal * (dispersion * direction),
-                    radius, diffusion, paintedGlass, preserveColour, opticalNormal, footprint);
+                    radius, diffusion, paintedGlass, preserveColour, opticalNormal, footprint, wide);
                 source[channel] = dispersed[channel];
             }
 #else
-            source.r = liquid_backdrop(samplePoint + opticalNormal * dispersion, radius, diffusion, paintedGlass, preserveColour, opticalNormal, footprint).r;
-            source.b = liquid_backdrop(samplePoint - opticalNormal * dispersion, radius, diffusion, paintedGlass, preserveColour, opticalNormal, footprint).b;
+            source.r = liquid_backdrop(samplePoint + opticalNormal * dispersion, radius, diffusion, paintedGlass, preserveColour, opticalNormal, footprint, wide).r;
+            source.b = liquid_backdrop(samplePoint - opticalNormal * dispersion, radius, diffusion, paintedGlass, preserveColour, opticalNormal, footprint, wide).b;
 #endif
         }
 #endif
+        float magnifierSpread = compactLens && !sliderLens ? glass_magnifier_spread(distance, shortSide) * lensPower : 0.0;
+        if (magnifierSpread > 0.02) {
+            float2 along = float2(-normal.y, -normal.x);
+            float3 spectrum = source.rgb * float3(0.0, 1.0 / 3.0, 0.0);
+            [loop] for (int tapIndex = 0; tapIndex < 6; ++tapIndex) {
+                float shift = (float(tapIndex) - 2.5) * 0.5;
+                shift += shift > 0.0 ? 0.25 : -0.25;
+                float2 tapPoint = (float2)(pixel) + normal * lensPower * glass_magnifier_offset(distance, shortSide, shift * (normal.y * normal.y - normal.x * normal.x)) +
+                    along * shift * magnifierSpread;
+                float3 tap = liquid_backdrop(tapPoint, radius, diffusion, paintedGlass, preserveColour,
+                    opticalNormal, footprint, wide).rgb;
+                spectrum += tap * float3(shift > 0.25 ? 1.0 : 0.0, abs(shift) < 0.75 ? 1.0 : 0.0, shift < -0.25 ? 1.0 : 0.0) / 3.0;
+            }
+            source.rgb = spectrum;
+        }
+        float rimStrength = float((pc.data.z >> 14u) & 127u) / 127.0;
+        float surround = compactLens || paintedGlass ? 0.0 : liquid_surround(distance, rimStrength, clarity);
+        if (surround > 0.0) {
+            float4 nearby = (float4)(0.0);
+            float2 tangent = float2(-normal.y, normal.x);
+            float outward = min(20.0, shortSide * 0.5);
+            [loop] for (int tap = 0; tap < 6; ++tap) {
+                float4 value = blur_input_color_at((float2)(pixel) + normal * outward * (tap < 3 ? 0.6 : 1.4) +
+                    tangent * outward * 0.6 * float(tap % 3 - 1), false);
+                nearby += float4(value.rgb * value.a, value.a);
+            }
+            source.rgb = lerp(source.rgb, nearby.rgb / max(nearby.a, 0.0001), surround * nearby.a / 6.0);
+        }
         if (!paintedGlass && !preserveColour && opticalTone)
-            source.rgb = lerp(source.rgb, liquid_tone(source.rgb), 1.0 - 0.5 * band * band);
-        if (compactLens && distance > -5.0 * rimWidth) {
-            float rim = lensPresence * float((pc.data.z >> 14u) & 127u) / 127.0;
-            float highlight, shade;
-            glass_rim_response(distance, rimWidth, normal.x, normal.y, rim, 1.0, false, highlight, shade);
-            float luminance = dot(source.rgb, float3(0.2126, 0.7152, 0.0722));
-            source.rgb *= 1.0 - shade * lerp(0.35, 0.85, luminance);
-            source.rgb += max((float3)(1.0) - source.rgb, (float3)(0.0)) *
-                (highlight * lerp(1.25, 0.85, luminance));
-        } else if (distance > -5.0 * rimWidth) {
+            source.rgb = liquid_tone(source.rgb, clarity,
+                compactLens ? 0.0 : glass_panel_tone(shortSide, opticalScale));
+        if (sliderLens) source.rgb = lerp(source.rgb, source.rgb * 0.906 + 0.094, lensPresence);
+        if (distance > -rimReach * rimWidth) {
             float phase = float((pc.data.z >> 21u) & 255u) / 255.0 * 6.2831853;
-            float light = (pc.data.y & STYLE_LIQUID_STATIC_RIM) != 0u ? 1.0 :
+            float light = compactLens ? lensPresence * (sliderLens ? 0.55 : 0.75) :
+                (pc.data.y & STYLE_LIQUID_STATIC_RIM) != 0u ? 1.0 :
                 0.7 + 0.3 * cos(phase + (p.x - pc.rect.x) / max(pc.rect.z, 1.0) * 3.14159265 + normal.y * 0.8);
             float rim = float((pc.data.z >> 14u) & 127u) / 127.0;
             float highlight, shade;
             glass_rim_response(distance, rimWidth, normal.x, normal.y, rim, light, paintedGlass, highlight, shade);
-            source.rgb *= 1.0 - shade;
-            if (highlight > 0.001) {
+            if (compactLens) source.rgb = max(source.rgb - glass_thumb_shade(distance, rimWidth, normal.x, rim) * lensPresence, (float3)(0.0));
+            else source.rgb *= 1.0 - shade;
+            if (compactLens) {
+                source.rgb += liquid_highlight((float3)(0.0), highlight, clarity);
+            } else if (!paintedGlass) {
+                source.rgb = liquid_highlight(source.rgb, highlight, clarity);
+            } else if (highlight > 0.001) {
 
                 float reach = min(shortSide * 1.6, 120.0);
                 float spread = min(shortSide * 0.40, 24.0);

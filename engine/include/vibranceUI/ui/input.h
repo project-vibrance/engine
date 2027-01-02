@@ -101,6 +101,11 @@ struct StretchDynamicsOptions
     float dragResistance = 0.06f;
     float maximumStretch = 0.035f;
     float maximumCompression = 0.02f;
+    glm::vec2 verticalLimits { 0.0f };
+    float compressionResistance = 0.0f;
+    float compressionLift = 0.0f;
+    float crossCompression = 0.0f;
+    float crossDistance = 0.0f;
     float dragDeadZone = 2.0f;
     float grabScale = 1.0f;
     float returnResponse = 0.26f;
@@ -152,6 +157,7 @@ struct StretchDynamicsComponent
     float blurVelocity = 0.0f;
     float inwardProgress = 0.0f;
     double lastUpdateSeconds = 0.0;
+    float flash = 0.0f;
 };
 
 struct StretchDynamicsBlockerComponent
@@ -335,15 +341,38 @@ struct UiLiquidInteractionState
     float velocity = 0.0f;
     std::optional<glm::vec2> point;
     bool pressed = false;
+    float origin = 0.0f;
+    float elapsedSeconds = 1.0f;
 };
 
-struct UiLiquidDragState
+struct UiLiquidThumbMotion
 {
-    float stretch = 0.0f;
-    float velocity = 0.0f;
-    float position = 0.0f;
-    bool tracking = false;
+    float pressSeconds;
+    float releaseSeconds;
+    glm::vec4 curve;
 };
+
+inline constexpr glm::vec4 ui_standard_ease { 0.25f, 0.1f, 0.25f, 1.0f };
+inline constexpr glm::vec4 ui_ease_in_ease_out { 0.42f, 0.0f, 0.58f, 1.0f };
+inline constexpr UiLiquidThumbMotion ui_switch_thumb_motion { 0.20f, 0.20f, ui_ease_in_ease_out };
+inline constexpr UiLiquidThumbMotion ui_slider_thumb_motion { 0.15f, 0.18f, ui_standard_ease };
+
+inline float ui_timing_curve(float progress, glm::vec4 curve)
+{
+    if (progress <= 0.0f) return 0.0f;
+    if (progress >= 1.0f) return 1.0f;
+    const auto axis = [](float t, float first, float second) {
+        const float u = 1.0f - t;
+        return 3.0f * u * u * t * first + 3.0f * u * t * t * second + t * t * t;
+    };
+    float low = 0.0f, high = 1.0f;
+    for (unsigned step = 0u; step < 20u; ++step)
+    {
+        const float middle = (low + high) * 0.5f;
+        (axis(middle, curve.x, curve.z) < progress ? low : high) = middle;
+    }
+    return axis((low + high) * 0.5f, curve.y, curve.w);
+}
 
 inline glm::vec2 ui_expanded_capsule_size(glm::vec2 size, float bodyScale, float diameterScale)
 {
@@ -352,29 +381,14 @@ inline glm::vec2 ui_expanded_capsule_size(glm::vec2 size, float bodyScale, float
         glm::max(size - glm::vec2(diameter), glm::vec2(0.0f)) * bodyScale;
 }
 
-inline constexpr float ui_capsule_disk_ratio = std::numbers::pi_v<float> / 4.0f;
-
-inline float ui_capsule_area(glm::vec2 size)
+inline glm::vec2 ui_switch_thumb_lift(glm::vec2 size, float formation)
 {
-    const float diameter = std::min(size.x, size.y);
-    return diameter * (std::max(size.x, size.y) - (1.0f - ui_capsule_disk_ratio) * diameter);
+    return size + glm::vec2(0.91f, 0.55f) * std::min(size.x, size.y) * formation;
 }
 
-inline glm::vec2 ui_stretch_capsule(glm::vec2 size, float width)
+inline glm::vec2 ui_slider_thumb_lift(glm::vec2 size, float formation)
 {
-    if (width == size.x || width <= 0.0f || size.x <= 0.0f || size.y <= 0.0f) return size;
-    const float area = ui_capsule_area(size);
-    const float missingCornerArea = 1.0f - ui_capsule_disk_ratio;
-    const float height = width * width * ui_capsule_disk_ratio >= area ?
-        2.0f * area / (width + std::sqrt(width * width - 4.0f * missingCornerArea * area)) :
-        area / width + missingCornerArea * width;
-    return { width, height };
-}
-
-inline glm::vec2 ui_stretch_liquid_thumb(glm::vec2 size, float stretch, float formation)
-{
-    const float strain = std::clamp(stretch, 0.0f, 1.0f) * std::clamp(formation, 0.0f, 1.0f);
-    return ui_stretch_capsule(size, size.x * (1.0f + 0.30f * strain));
+    return size * (1.0f + 0.30f * formation);
 }
 
 struct SliderInputComponent
@@ -409,9 +423,6 @@ struct SliderInputComponent
     float liquidThumbScale = 1.0f;
     float liquidThumbVelocity = 0.0f;
     UiLiquidInteractionState liquidInteraction;
-    UiLiquidDragState liquidDrag;
-    glm::vec2 liquidPressPoint {};
-    bool liquidDragMoved = false;
 
     bool smoothScrubbing = false;
     float visualSmoothingRate = 24.0f;
@@ -469,30 +480,28 @@ inline void ui_damped_spring_step(float& value, float& velocity, float target,
 }
 
 inline void ui_update_liquid_interaction(UiLiquidInteractionState& state, bool pressed,
-    bool moved, double deltaSeconds)
+    const UiLiquidThumbMotion& motion, double deltaSeconds)
 {
-    const double delta = std::clamp(deltaSeconds, 0.0, state.pressed == pressed ? 0.1 : 1.0 / 60.0);
-    state.pressed = pressed;
-    ui_damped_spring_step(state.formation, state.velocity, pressed ? 1.0f : 0.0f,
-        delta, pressed ? (moved ? 38.0f : 34.0f) : 28.0f, pressed ? 0.72f : 1.0f);
-    if (!pressed && state.formation < 0.0f)
+    const float target = pressed ? 1.0f : 0.0f;
+    if (state.pressed != pressed)
     {
-        state.formation = 0.0f;
-        state.velocity = 0.0f;
+        state.pressed = pressed;
+        state.origin = state.formation;
+        state.elapsedSeconds = 0.0f;
+        deltaSeconds = std::min(deltaSeconds, 1.0 / 60.0);
     }
-}
-
-inline void ui_update_liquid_drag(UiLiquidDragState& state, bool dragging,
-    float position, double deltaSeconds)
-{
-    const double delta = std::clamp(deltaSeconds, 0.0, 0.1);
-    if (delta <= 0.0) return;
-    const float speed = dragging && state.tracking ?
-        std::abs(position - state.position) / static_cast<float>(delta) : 0.0f;
-    state.position = position;
-    state.tracking = dragging;
-    const float target = dragging ? std::tanh(speed / 24.0f) : 0.0f;
-    ui_damped_spring_step(state.stretch, state.velocity, target, delta, 44.0f, 0.9f);
+    if (state.formation == target)
+    {
+        state.velocity = 0.0f;
+        return;
+    }
+    const float delta = static_cast<float>(std::clamp(deltaSeconds, 0.0, 0.1));
+    if (delta <= 0.0f) return;
+    state.elapsedSeconds += delta;
+    const float duration = pressed ? motion.pressSeconds : motion.releaseSeconds;
+    const float previous = state.formation;
+    state.formation = glm::mix(state.origin, target, ui_timing_curve(state.elapsedSeconds / duration, motion.curve));
+    state.velocity = state.formation == target ? 0.0f : (state.formation - previous) / delta;
 }
 
 struct DisabledVisualComponent
@@ -857,7 +866,24 @@ inline float ui_stretch_scale_for_axis(
         std::max(maximumStretch, 0.0f));
 }
 
-inline void ui_target_liquid_stretch(StretchDynamicsComponent& dynamics, bool legacy = false)
+inline void ui_target_cross_compression(StretchDynamicsComponent& dynamics)
+{
+    const auto& options = dynamics.options;
+    dynamics.targetOffset = {};
+    if (options.compressionLift > 0.0f && options.verticalLimits.y > 0.0f)
+        dynamics.targetOffset.y = -options.compressionLift * std::clamp(
+            (1.0f - dynamics.targetScale.y) / options.verticalLimits.y, 0.0f, 1.0f);
+    if (options.crossCompression <= 0.0f || options.crossDistance <= 0.0f) return;
+    const float pull = std::max(dynamics.displacement.y * dynamics.grabSide.y -
+        std::max(options.dragDeadZone, 0.0f), 0.0f);
+    const float held = std::max(options.grabScale, 1.0f);
+    const float across = held * (1.0f - options.crossCompression * std::tanh(pull / options.crossDistance));
+    const float centre = dynamics.baseRect.x + dynamics.baseRect.z * 0.5f;
+    dynamics.targetScale.x *= across / held;
+    dynamics.targetOffset.x = (1.0f - across) * (centre - dynamics.targetScaleOrigin.x);
+}
+
+inline void ui_target_liquid_stretch(StretchDynamicsComponent& dynamics, bool legacy = false, float point = 1.0f)
 {
     const auto& options = dynamics.options;
     const glm::vec2 size = glm::max(glm::vec2(dynamics.baseRect.z, dynamics.baseRect.w), glm::vec2(1.0f));
@@ -876,9 +902,8 @@ inline void ui_target_liquid_stretch(StretchDynamicsComponent& dynamics, bool le
     dynamics.targetOffset = resisted / (1.0f + resistedLength / pullLimit);
     const float strain = 1.0f - std::exp(-resistedLength / (diameter * (legacy ? 0.7f : 0.24f)));
     const bool elasticPress = !legacy && options.grabScale <= 1.0f;
-    const glm::vec2 lift = ui_expanded_capsule_size(size,
-        std::max(options.grabScale, elasticPress ? 1.02f : 1.01f),
-        std::max(options.grabScale, elasticPress ? 1.06f : 1.04f)) / size;
+    const glm::vec2 lift = elasticPress ? glm::vec2(1.0f + 3.0f * point / std::max({ size.x, size.y, 24.0f * point })) :
+        ui_expanded_capsule_size(size, std::max(options.grabScale, 1.01f), std::max(options.grabScale, 1.04f)) / size;
     dynamics.targetScale = lift;
     dynamics.targetScaleOrigin = centre;
     for (int axis = 0; axis < 2; ++axis)

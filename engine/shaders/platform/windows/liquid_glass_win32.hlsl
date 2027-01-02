@@ -202,6 +202,32 @@ float rounded_box_distance(float2 pixelPosition)
     return distance;
 }
 
+float4 local_lens(float2 pixelPosition)
+{
+    if (contourCount == 0)
+        return float4(panelSize, edgeThickness, refractionStrength);
+    float2 size = 0.0;
+    float edge = 0.0;
+    float depth = 0.0;
+    float total = 0.0;
+    float nearest = rounded_box_distance(pixelPosition);
+    [unroll]
+    for (uint index = 0; index < 3; ++index)
+    {
+        if (index < contourCount)
+        {
+            ContourParameters contour = contours[index];
+            float weight = exp((nearest - contour_distance(pixelPosition, contour)) * 0.125);
+            size += contour.rect.zw * weight;
+            edge += contour.kind.z * weight;
+            depth += contour.kind.w * weight;
+            total += weight;
+        }
+    }
+    total = max(total, 0.0001);
+    return float4(size, edge, depth) / total;
+}
+
 float2 surface_normal(float2 pixelPosition)
 {
 
@@ -222,24 +248,25 @@ float2 surface_normal(float2 pixelPosition)
 float3 sample_glass(float2 uv, float2 normal, float footprint, float diffusion)
 {
     float3 result = 0.0;
-
-
-    [branch] if (diffusion <= 0.0)
+    [branch] if (diffusion <= 0.0 && footprint <= 1.0)
         result = sharpBackdrop.SampleLevel(backdropSampler, uv, 0.0).rgb;
     else
     {
-        float3 wide = blurredBackdrop.SampleLevel(backdropSampler, uv, 0.0).rgb;
+        float3 wide = 0.0;
+        [branch] if (diffusion > 0.0)
+            wide = blurredBackdrop.SampleLevel(backdropSampler, uv, 0.0).rgb;
         result = wide;
         [branch] if (diffusion < 0.999)
         {
-            float2 across = normal * (0.5 * footprint) * backdropTexelSize;
-            float2 along = float2(-normal.y, normal.x) * 0.5 * backdropTexelSize;
-            float3 detail = (sharpBackdrop.SampleLevel(backdropSampler, uv + across + along, 0.0).rgb +
-                sharpBackdrop.SampleLevel(backdropSampler, uv + across - along, 0.0).rgb +
-                sharpBackdrop.SampleLevel(backdropSampler, uv - across + along, 0.0).rgb +
-                sharpBackdrop.SampleLevel(backdropSampler, uv - across - along, 0.0).rgb) * 0.25;
-            if ((paintCapGradient & 2u) == 0u)
-                detail = lerp(detail, min(detail, wide), lerp(0.16, 0.70, diffusion));
+            float2 along = diffusion > 0.0 ? float2(-normal.y, normal.x) * 0.5 : float2(0.0, 0.0);
+            float3 detail = 0.0;
+            [unroll] for (int tap = 0; tap < 4; ++tap)
+                detail += sharpBackdrop.SampleLevel(backdropSampler,
+                    uv + (normal * ((float(tap) - 1.5) * 0.25 * footprint) +
+                        along * float(tap % 2 * 2 - 1)) * backdropTexelSize, 0.0).rgb;
+            detail *= 0.25;
+            if (diffusion > 0.0 && (paintCapGradient & 2u) == 0u)
+                detail = lerp(detail, min(detail, wide), 0.70);
             result = lerp(detail, wide, diffusion);
         }
     }
@@ -286,28 +313,41 @@ float4 main(PixelInput input) : SV_Target
         }
     }
     float rimVisibility = 1.0 - capOpacity;
-    float shortSide = min(panelSize.x, panelSize.y);
-    float rimWidth = glass_rim_width(shortSide);
+    float4 lens = local_lens(pixelPosition);
+    float2 lensSize = lens.xy;
+    float lensEdge = lens.z;
+    float lensStrength = lens.w;
+    float shortSide = min(lensSize.x, lensSize.y);
+    float rimWidth = exclusion.kind.z > 0.0 ? exclusion.kind.z : 1.0;
+    float clarity = glass_clarity(blurRadius);
 
 
     float2 normal = float2(0.0, -1.0);
     [branch]
-    if ((glass_lens_band(distance, edgeThickness, panelSize.x, panelSize.y, 1.0) > 0.0 &&
-            (refractionStrength != 0.0 || dispersionStrength != 0.0 || blurRadius > 0.5)) ||
-        (distance > -5.0 * rimWidth && rimStrength > 0.0 && rimVisibility > 0.001))
+    if ((glass_lens_band(distance, lensEdge, lensSize.x, lensSize.y, 1.0) > 0.0 &&
+            (lensStrength != 0.0 || dispersionStrength != 0.0 || blurRadius > 0.5)) ||
+        (distance > -8.0 * rimWidth && rimStrength > 0.0 && rimVisibility > 0.001))
         normal = surface_normal(pixelPosition);
-    float band = glass_lens_band(distance, edgeThickness, panelSize.x, panelSize.y, normal.x);
-    float diffusion = glass_rim_diffusion(blurRadius, band);
+    float band = glass_lens_band(distance, lensEdge, lensSize.x, lensSize.y, normal.x);
+    float diffusion = glass_panel_diffusion(blurRadius, band, shortSide, rimWidth);
+    float2 lensNormal = normal;
+    if (band > 0.0 && contourCount == 0 && (shape < 1.5 || (shape > 2.5 && shape < 3.5) ||
+        (shape > 3.5 && shape < 4.5 && notchAmount <= 0.01)))
+        glass_corner_normal(pixelPosition.x, pixelPosition.y, panelSize.x, panelSize.y, shape < 0.5 ? 0.0 :
+            pixelPosition.x < panelSize.x * 0.5 ?
+                (pixelPosition.y < panelSize.y * 0.5 ? cornerRadii.x : cornerRadii.w) :
+                (pixelPosition.y < panelSize.y * 0.5 ? cornerRadii.y : cornerRadii.z),
+            normal.x, normal.y, lensNormal.x, lensNormal.y);
     float2 lensOffset;
-    glass_lens_offset(distance, edgeThickness, refractionStrength,
-        normal.x, normal.y, pixelPosition.x, pixelPosition.y, panelSize.x, panelSize.y,
+    glass_lens_offset(distance, lensEdge, lensStrength,
+        lensNormal.x, lensNormal.y, pixelPosition.x, pixelPosition.y, lensSize.x, lensSize.y,
         lensOffset.x, lensOffset.y);
     float2 backdropUv = backdropUvOrigin + input.uv * backdropUvScale;
     float2 refractedUv = backdropUv + lensOffset * backdropTexelSize;
-    float2 opticalNormal = dot(lensOffset, lensOffset) > 0.0001 ? -normalize(lensOffset) : normal;
-    float footprint = blurRadius > 0.0 && band > 0.0 ? glass_lens_footprint(
-        distance, edgeThickness, refractionStrength, normal.x, normal.y,
-        pixelPosition.x, pixelPosition.y, panelSize.x, panelSize.y) : 1.0;
+    float2 opticalNormal = lensNormal;
+    float footprint = lensStrength > 0.0 && band > 0.0 ? glass_lens_footprint(
+        distance, lensEdge, lensStrength, lensNormal.x, lensNormal.y,
+        pixelPosition.x, pixelPosition.y, lensSize.x, lensSize.y) : 1.0;
     float2 dispersion = opticalNormal * min(dispersionStrength, 0.65) * band *
         (1.0 - diffusion * 0.75) * backdropTexelSize;
 
@@ -323,51 +363,34 @@ float4 main(PixelInput input) : SV_Target
     }
 
 
-    float3 colour = (paintCapGradient & 2u) == 0u && (refractionStrength > 0.0 || blurRadius > 0.5) ?
-        lerp(refracted, liquid_tone(refracted), 1.0 - 0.5 * band * band) : refracted;
+    float surround = liquid_surround(distance, rimStrength, clarity) * rimVisibility;
+    [branch]
+    if (surround > 0.0)
+    {
+        float4 nearby = 0.0;
+        float2 tangent = float2(-normal.y, normal.x);
+        float outward = min(20.0, shortSide * 0.5);
+        [unroll] for (int tap = 0; tap < 6; ++tap)
+            nearby += sharpBackdrop.SampleLevel(backdropSampler, backdropUv +
+                (normal * outward * (tap < 3 ? 0.6 : 1.4) + tangent * outward * 0.6 * float(tap % 3 - 1)) *
+                backdropTexelSize, 0.0);
+        refracted = lerp(refracted, nearby.rgb / max(nearby.a, 0.0001), surround * nearby.a / 6.0);
+    }
+    float3 colour = (paintCapGradient & 2u) == 0u && (lensStrength > 0.0 || blurRadius > 0.5) ?
+        liquid_tone(refracted, clarity, glass_panel_tone(shortSide, rimWidth)) : refracted;
     float tintAmount = saturate(tintStrength);
 
 
 
     float rimHighlight = 0.0;
     float rimShade = 0.0;
-    float3 rimColour = 1.0;
     [branch]
-    if (distance > -5.0 * rimWidth && rimStrength > 0.0 && rimVisibility > 0.001)
+    if (distance > -8.0 * rimWidth && rimStrength > 0.0 && rimVisibility > 0.001)
     {
         float light = lightPhase < 0.0 ? 1.0 : 0.7 + 0.3 *
             cos(lightPhase + pixelPosition.x / max(panelSize.x, 1.0) * 3.14159265 + normal.y * 0.8);
         glass_rim_response(distance, rimWidth, normal.x, normal.y, rimStrength, light,
             false, rimHighlight, rimShade);
-        [branch]
-        if (rimHighlight > 0.001)
-        {
-            float reach = min(shortSide * 1.6, 120.0);
-            float spread = min(shortSide * 0.65, 40.0);
-            float2 tangent = float2(-normal.y, normal.x);
-            float3 nearby = 0.0;
-            [unroll] for (int row = 0; row < 3; ++row)
-            {
-                float radialWeight = row == 1 ? 0.5 : 0.25;
-                float2 centre = backdropUv + normal * reach * (0.15 + 0.35 * row) * backdropTexelSize;
-                [unroll] for (int column = 0; column < 3; ++column)
-                {
-                    float weight = radialWeight * (column == 1 ? 0.5 : 0.25);
-                    nearby += sharpBackdrop.SampleLevel(backdropSampler,
-                        centre + tangent * spread * (column - 1) * backdropTexelSize, 0.0).rgb * weight;
-                }
-            }
-            float energy = max(nearby.r, max(nearby.g, nearby.b));
-            float reflectionBrightness = lerp(0.85, 1.0, smoothstep(0.0, 0.65, energy));
-
-
-            rimColour = lerp(float3(1.0, 1.0, 1.0), nearby / max(energy, 0.0001),
-                smoothstep(0.0, 0.18, energy) * 0.95) * reflectionBrightness;
-            float tintChroma = max(tintColour.r, max(tintColour.g, tintColour.b)) -
-                min(tintColour.r, min(tintColour.g, tintColour.b));
-            rimColour = lerp(rimColour, saturate(tintColour * 1.12 + 0.08),
-                tintAmount * 0.82 * saturate(tintChroma * 1.5));
-        }
     }
     float3 materialColour = lerp(colour, tintColour, tintAmount);
     if ((paintCapGradient & 1u) != 0)
@@ -377,10 +400,8 @@ float4 main(PixelInput input) : SV_Target
         materialColour = lerp(materialColour, capColour, capOpacity);
     }
     materialColour *= 1.0 - rimShade * rimVisibility;
-    float3 highlightTarget = lerp(2.2.xxx, saturate(tintColour * 1.12 + 0.08),
-        tintAmount * saturate((max(tintColour.r, max(tintColour.g, tintColour.b)) -
-            min(tintColour.r, min(tintColour.g, tintColour.b))) * 1.5));
-    materialColour += max(highlightTarget - materialColour, 0.0) * rimColour * rimHighlight * rimVisibility;
+    float environment = lerp(0.80, 1.0, smoothstep(0.0, 0.65, dot(refracted, float3(0.2126, 0.7152, 0.0722))));
+    materialColour = liquid_highlight(materialColour, rimHighlight * rimVisibility * lerp(1.0, environment, tintAmount), clarity);
 
     return float4(max(materialColour, 0.0), coverage * opacity * viewportOpacity);
 }

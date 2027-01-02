@@ -12,10 +12,15 @@ struct UiDropdownControlComponent
     std::vector<std::string> items;
     int selectedIndex = 0;
     bool open = false;
+    bool closing = false;
     std::size_t firstVisibleIndex = 0u;
     uint32_t visibleItemCount = 0u;
     entt::entity label = entt::null;
     entt::entity menuRoot = entt::null;
+    bool pullDown = false;
+    float menuGap = 0.0f;
+    glm::vec2 menuInset { 0.0f };
+    float rowExtent = 0.0f;
     std::vector<entt::entity> itemRows;
     std::vector<entt::entity> itemLabels;
     std::vector<entt::entity> checkIcons;
@@ -68,6 +73,7 @@ struct UiDropdownOptions
     float scrollStepRows = 1.0f;
     std::size_t maxRowCharacters = 0u;
     bool openAbove = false;
+    bool pullDown = false;
     std::function<void(int, std::string_view, const PointerInputEvent&)> onChanged;
     std::string backgroundColor = "rgba(231, 231, 234, 0.94)";
     std::string menuOutlineColor = "rgba(0, 0, 0, 0)";
@@ -95,7 +101,7 @@ inline UiDropdownOptions ui_dropdown_options_from_theme(
     options.buttonHoveredBackgroundColor = options.buttonBackgroundColor;
     options.buttonPressedBackgroundColor = theme.settingsPanel.cardSurface;
     options.backgroundColor = theme.surfaceMuted;
-    options.rowHoveredColor = theme.accentHover;
+    options.rowHoveredColor = theme.accent;
     options.rowPressedColor = theme.accentPressed;
     options.rowTextColor = theme.text;
     options.rowHoveredTextColor = "#FFFFFFFF";
@@ -195,7 +201,8 @@ inline void ui_refresh_dropdown_rows(
             {
                 if (RenderLayer2DComponent* layer = registry.try_get<RenderLayer2DComponent>(check))
                 {
-                    layer->visible = rowVisible && itemIndex == static_cast<std::size_t>(dropdown->selectedIndex);
+                    layer->visible = rowVisible && !dropdown->pullDown &&
+                        itemIndex == static_cast<std::size_t>(dropdown->selectedIndex);
                 }
                 scene.mark_dirty(check);
             }
@@ -246,6 +253,81 @@ inline void ui_set_dropdown_selected(
     scene.mark_dirty(entity);
 }
 
+inline void ui_position_dropdown_menu(Renderer2DScene& scene, entt::entity entity)
+{
+    auto& registry = scene.registry();
+    const auto& dropdown = registry.get<UiDropdownControlComponent>(entity);
+    auto* layout = registry.try_get<Layout2DComponent>(dropdown.menuRoot);
+    if (!layout) return;
+    const auto button = ui_entity_base_framebuffer_rect(registry, entity);
+    glm::vec4 bounds { 0.0f, 0.0f, 0.0f, 0.0f };
+    bool bounded = false;
+    auto ancestor = entity;
+    for (unsigned depth = 0u; depth < 64u; ++depth)
+    {
+        const auto* parent = registry.try_get<Parent2DComponent>(ancestor);
+        if (!parent || !registry.valid(parent->parent) || parent->parent == ancestor) break;
+        ancestor = parent->parent;
+        const auto* mask = registry.try_get<Mask2DComponent>(ancestor);
+        const auto* above = registry.try_get<Parent2DComponent>(ancestor);
+        const bool root = !above || !registry.valid(above->parent);
+        if (!root && (!mask || !mask->enabled)) continue;
+        const auto rect = ui_entity_base_framebuffer_rect(registry, ancestor);
+        if (rect.z <= 1.0f || rect.w <= 1.0f) continue;
+        if (!bounded) bounds = rect;
+        else
+        {
+            const glm::vec2 low = glm::max(glm::vec2(bounds), glm::vec2(rect));
+            const glm::vec2 high = glm::min(glm::vec2(bounds) + glm::vec2(bounds.z, bounds.w),
+                glm::vec2(rect) + glm::vec2(rect.z, rect.w));
+            bounds = glm::vec4(low, glm::max(high - low, glm::vec2(0.0f)));
+        }
+        bounded = true;
+    }
+    const std::size_t selected = static_cast<std::size_t>(std::max(dropdown.selectedIndex, 0));
+    const float slot = static_cast<float>(selected >= dropdown.firstVisibleIndex ? selected - dropdown.firstVisibleIndex : 0u);
+    glm::vec2 offset { -dropdown.menuInset.x,
+        (button.w - dropdown.rowExtent) * 0.5f - dropdown.menuInset.y - slot * dropdown.rowExtent };
+    if (dropdown.pullDown)
+    {
+        const float below = button.w + dropdown.menuGap;
+        const float above = -layout->size.y - dropdown.menuGap;
+        const bool fits = !bounded || button.y + below + layout->size.y <= bounds.y + bounds.w ||
+            button.y + above < bounds.y;
+        offset = { 0.0f, fits ? below : above };
+    }
+    if (bounded)
+    {
+        const float margin = dropdown.menuInset.y;
+        const glm::vec2 size = layout->size;
+        const glm::vec2 room { bounds.z - margin * 2.0f, bounds.w - margin * 2.0f };
+        for (int axis = 0; axis < 2; ++axis)
+        {
+            if (size[axis] > room[axis]) continue;
+            const float low = bounds[axis] + margin - button[axis];
+            offset[axis] = std::clamp(offset[axis], low, low + room[axis] - size[axis]);
+        }
+    }
+    layout->anchorMin = layout->anchorMax = ui_alignment_anchor(UiAlignment::eTopLeft);
+    layout->pivot = ui_alignment_pivot(UiAlignment::eTopLeft);
+    layout->offset = offset;
+}
+
+inline void ui_update_dropdown_animations(Renderer2DScene& scene)
+{
+    auto& registry = scene.registry();
+    for (const auto entity : registry.view<UiDropdownControlComponent>())
+    {
+        auto& dropdown = registry.get<UiDropdownControlComponent>(entity);
+        if (!dropdown.closing || !registry.valid(dropdown.menuRoot) ||
+            !scene.display_transition_finished(dropdown.menuRoot)) continue;
+        dropdown.closing = false;
+        if (auto* layer = registry.try_get<RenderLayer2DComponent>(dropdown.menuRoot)) layer->visible = false;
+        scene.clear_display_transition(dropdown.menuRoot);
+        scene.mark_dirty(dropdown.menuRoot);
+    }
+}
+
 inline void ui_set_dropdown_open(Renderer2DScene& scene, entt::entity entity, bool open)
 {
 
@@ -256,16 +338,42 @@ inline void ui_set_dropdown_open(Renderer2DScene& scene, entt::entity entity, bo
         return;
     }
 
+    const bool fade = dropdown->open && !open;
     dropdown->open = open;
+    const auto accept_input = [&](entt::entity target) {
+        if (target == entt::null || !registry.valid(target)) return;
+        if (open) registry.remove<InputTransparent2DComponent>(target);
+        else registry.emplace_or_replace<InputTransparent2DComponent>(target);
+    };
+    accept_input(dropdown->menuRoot);
     if (auto* outside = registry.try_get<OutsidePointerInputComponent>(entity))
         outside->enabled = open;
     if (dropdown->menuRoot != entt::null && registry.valid(dropdown->menuRoot))
     {
         if (RenderLayer2DComponent* layer = registry.try_get<RenderLayer2DComponent>(dropdown->menuRoot))
         {
-            layer->visible = open;
+            layer->visible = open || fade || dropdown->closing;
         }
-        scene.activate_dynamic(dropdown->menuRoot, 0.12f);
+        if (open)
+        {
+            dropdown->closing = false;
+            scene.clear_display_transition(dropdown->menuRoot);
+            ui_position_dropdown_menu(scene, entity);
+        }
+        else if (fade)
+        {
+            DisplayTransition2DComponent transition;
+            transition.fromOpacity = 1.0f;
+            transition.toOpacity = 0.0f;
+            transition.durationSeconds = UiControlAppearance::menuFadeSeconds;
+            transition.curve = DisplayTransitionCurve2D::eTimingCurve;
+            transition.timingCurve = { 1.0f / 3.0f, 2.0f / 3.0f, 2.0f / 3.0f, 1.0f };
+            transition.removeWhenComplete = false;
+            dropdown->closing = true;
+            scene.play_display_transition(dropdown->menuRoot, transition, 0.0);
+        }
+        if (auto* menu = registry.try_get<ButtonInputComponent>(dropdown->menuRoot)) menu->enabled = open;
+        scene.activate_dynamic(dropdown->menuRoot, 0.25f);
         scene.mark_dirty(dropdown->menuRoot);
     }
     auto refresh_entity = [&](entt::entity child) {
@@ -273,7 +381,8 @@ inline void ui_set_dropdown_open(Renderer2DScene& scene, entt::entity entity, bo
         {
             return;
         }
-        scene.activate_dynamic(child, 0.12f);
+        accept_input(child);
+        scene.activate_dynamic(child, 0.25f);
         scene.mark_dirty(child);
     };
     for (entt::entity row : dropdown->itemRows)
@@ -333,13 +442,16 @@ inline UiControlHandle ui_create_dropdown(
     const int safeIndex = items.empty() ?
         0 :
         std::clamp(options.selectedIndex, 0, static_cast<int>(items.size()) - 1);
-    const float menuWidth = options.menuWidth > 0.0f ? options.menuWidth : size.x;
+    const float menuPadding = UiControlAppearance::menuPadding;
+    const float rowTextInset = options.checkIcon.valid() ? 26.0f : 10.0f;
+    const float menuLead = std::max(menuPadding + rowTextInset - options.buttonLabelOffset.x, 0.0f);
+    const float menuWidth = std::max(options.menuWidth, size.x + menuLead);
     const uint32_t visibleItemCount = items.empty() ?
         0u :
         std::min<uint32_t>(
             static_cast<uint32_t>(items.size()),
             std::max(options.maxVisibleItems, 1u));
-    const float menuHeight = options.rowHeight * static_cast<float>(visibleItemCount) + 8.0f;
+    const float menuHeight = options.rowHeight * static_cast<float>(visibleItemCount) + menuPadding * 2.0f;
     UiButtonOptions buttonOptions = {};
     buttonOptions.trailingIcon = options.chevronIcon;
     buttonOptions.enabled = options.enabled;
@@ -432,6 +544,7 @@ inline UiControlHandle ui_create_dropdown(
         ui_tint_icon_media(scene, handle.trailingIcon, options.buttonIconTint);
         scene.mark_dirty(handle.trailingIcon);
     }
+    ui_align_text_cap_height(scene, fontAtlas, handle.label);
     UiDropdownControlComponent dropdown = {};
     dropdown.items = std::move(items);
     dropdown.selectedIndex = safeIndex;
@@ -440,10 +553,14 @@ inline UiControlHandle ui_create_dropdown(
     dropdown.maxSelectedCharacters = options.maxSelectedCharacters;
     dropdown.maxRowCharacters = options.maxRowCharacters;
     dropdown.selectedFontSize = scaled_scalar(options.buttonFontSize, ui.scale());
-    dropdown.rowFontSize = scaled_scalar(12.5f, ui.scale());
+    dropdown.rowFontSize = scaled_scalar(13.0f, ui.scale());
+    dropdown.menuInset = scaled_offset(menuLead, menuPadding, ui.scale());
+    dropdown.rowExtent = scaled_scalar(options.rowHeight, ui.scale());
+    dropdown.pullDown = options.pullDown;
+    dropdown.menuGap = scaled_scalar(options.menuGap, ui.scale());
     dropdown.rowTextAvailableWidth = scaled_scalar(
         std::max(
-            menuWidth - 8.0f - (options.checkIcon.valid() ? 26.0f : 10.0f) - 8.0f,
+            menuWidth - menuPadding * 2.0f - rowTextInset - 8.0f,
             1.0f),
         ui.scale());
     if (const Layout2DComponent* labelLayout = registry.try_get<Layout2DComponent>(handle.label))
@@ -465,8 +582,8 @@ inline UiControlHandle ui_create_dropdown(
             { 0.0f, 0.0f },
             scaled_size(menuWidth, menuHeight, ui.scale()),
             ui_macos26_control_style(ui, options.backgroundColor, options.menuOutlineColor, options.menuOutlineWidth, 1.0f),
-            Renderer2DPrimitive::eSquircle);
-        ui.set_shape(handle.menu, 20.0f);
+            Renderer2DPrimitive::eRoundedRectangle);
+        ui.set_shape(handle.menu, UiControlAppearance::menuCornerRadius);
         ui.set_layer(handle.menu, layer + 30, order + 300u, true);
         ui.attach_aligned(
             handle.menu,
@@ -476,7 +593,8 @@ inline UiControlHandle ui_create_dropdown(
                 scaled_offset(-options.buttonPadding.x, -options.menuGap, ui.scale()) :
                 scaled_offset(-options.buttonPadding.x, size.y + options.menuGap, ui.scale()),
             scaled_size(menuWidth, menuHeight, ui.scale()));
-        ui.add_shadow(handle.menu, { 0.0f, 8.0f }, 18.0f, 0.24f);
+        ui.add_shadow(handle.menu, { 0.0f, 8.0f }, 18.0f, 0.24f).outsideOnly = true;
+        registry.emplace<UiLiquidControlSurface>(handle.menu, UiLiquidControlSurface { .menu = true });
         ui.set_dynamic_cache(handle.menu);
         dropdown.menuRoot = handle.menu;
 
@@ -520,7 +638,7 @@ inline UiControlHandle ui_create_dropdown(
 
             entt::entity row = scene.create_shape(
                 { 0.0f, 0.0f },
-                scaled_size(menuWidth - 8.0f, options.rowHeight, ui.scale()),
+                scaled_size(menuWidth - menuPadding * 2.0f, options.rowHeight, ui.scale()),
                 ui_macos26_control_style(ui, "#FFFFFF01", "#00000000", 0.0f, 1.0f),
                 Renderer2DPrimitive::eRoundedRectangle);
             ui.set_shape(row, UiControlAppearance::menuRowCornerRadius);
@@ -529,8 +647,8 @@ inline UiControlHandle ui_create_dropdown(
                 row,
                 handle.menu,
                 UiAlignment::eTopLeft,
-                scaled_offset(4.0f, 4.0f + static_cast<float>(i) * options.rowHeight, ui.scale()),
-                scaled_size(menuWidth - 8.0f, options.rowHeight, ui.scale()));
+                scaled_offset(menuPadding, menuPadding + static_cast<float>(i) * options.rowHeight, ui.scale()),
+                scaled_size(menuWidth - menuPadding * 2.0f, options.rowHeight, ui.scale()));
 
             ButtonInputComponent rowButton = {};
             rowButton.enabled = options.enabled;
@@ -592,12 +710,13 @@ inline UiControlHandle ui_create_dropdown(
                 fontAtlas,
                 row,
                 UiAlignment::eMiddleLeft,
-                12.5f,
+                13.0f,
                 ui_macos26_text_style(options.rowTextColor),
                 layer + 34,
                 order + 340u + i,
-                { options.checkIcon.valid() ? 26.0f : 10.0f, 0.0f });
+                { rowTextInset, 0.0f });
             ui.set_layer(itemLabel, layer + 34, order + 340u + i, true);
+            ui_align_text_cap_height(scene, fontAtlas, itemLabel);
             ui.set_dynamic_cache(itemLabel);
             if (ButtonInputComponent* rowInput = registry.try_get<ButtonInputComponent>(row))
             {

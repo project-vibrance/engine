@@ -40,6 +40,7 @@
 #include <winrt/Windows.Foundation.Collections.h>
 #include <winrt/Windows.Graphics.Effects.h>
 #include <winrt/Windows.Graphics.h>
+#include <winrt/Windows.Graphics.DirectX.h>
 #include <winrt/Windows.System.h>
 #include <winrt/Windows.UI.h>
 #include <winrt/Windows.UI.Composition.Desktop.h>
@@ -869,6 +870,8 @@ public:
         if (uiCpuMapping_) CloseHandle(uiCpuMapping_);
         release_composition_target();
         content_ = nullptr;
+        drawingSurface_ = nullptr;
+        graphicsDevice_ = nullptr;
         regions_ = nullptr;
         root_ = nullptr;
         rawBackdropEffectFactory_ = nullptr;
@@ -1226,6 +1229,10 @@ public:
 
 
 
+        LARGE_INTEGER prepareTime {};
+        QueryPerformanceCounter(&prepareTime);
+        if (!framePacing_.may_prepare(prepareTime.QuadPart))
+            return VIBRANCE_COMPOSITION_PRESENT_DEFERRED;
         if (frameLatencyWaitableObject_ && !frameLatencyReady_)
         {
             const DWORD waitResult = WaitForSingleObject(
@@ -1627,6 +1634,18 @@ private:
         const bool hasDamage = pendingPresentDamage_.right >
                 pendingPresentDamage_.left &&
             pendingPresentDamage_.bottom > pendingPresentDamage_.top;
+        if (surface_presentation_required())
+        {
+            try
+            {
+                return finish_surface_present(hasDamage);
+            }
+            catch (const winrt::hresult_error& error)
+            {
+                set_last_error("publish composition surface", error);
+                if (!restore_swapchain_presentation()) return VIBRANCE_COMPOSITION_PRESENT_FAILED;
+            }
+        }
         DXGI_PRESENT_PARAMETERS parameters {};
         parameters.DirtyRectsCount = hasDamage ? 1u : 0u;
         parameters.pDirtyRects = hasDamage ? &pendingPresentDamage_ : nullptr;
@@ -1681,6 +1700,92 @@ private:
             std::to_string(static_cast<std::int32_t>(result)) + ")";
         context_->Flush();
         return VIBRANCE_COMPOSITION_PRESENT_FAILED;
+    }
+
+    bool surface_presentation_required() const noexcept
+    {
+        return compositionDevice_ && !surfacePresentationFailed_ &&
+            (drawingSurface_ || (pendingRegionsValid_ ? !pendingRegions_.empty() : !regionVisuals_.empty()));
+    }
+
+    std::uint32_t finish_surface_present(bool hasDamage)
+    {
+        const bool replaceSurface = !drawingSurface_ || drawingSurfaceWidth_ != width_ ||
+            drawingSurfaceHeight_ != height_;
+        if (!graphicsDevice_)
+        {
+            winrt::com_ptr<ABI::Windows::UI::Composition::ICompositionGraphicsDevice> graphicsDevice;
+            winrt::check_hresult(compositor_.as<ABI::Windows::UI::Composition::ICompositorInterop>()->
+                CreateGraphicsDevice(device_.get(), graphicsDevice.put()));
+            graphicsDevice_ = graphicsDevice.as<composition::CompositionGraphicsDevice>();
+        }
+        if (replaceSurface)
+        {
+            drawingSurface_ = graphicsDevice_.CreateDrawingSurface(
+                { static_cast<float>(width_), static_cast<float>(height_) },
+                winrt::Windows::Graphics::DirectX::DirectXPixelFormat::B8G8R8A8UIntNormalized,
+                winrt::Windows::Graphics::DirectX::DirectXAlphaMode::Premultiplied);
+            drawingSurfaceWidth_ = width_;
+            drawingSurfaceHeight_ = height_;
+        }
+        const RECT update = replaceSurface || !hasDamage ?
+            RECT { 0, 0, static_cast<LONG>(width_), static_cast<LONG>(height_) } : pendingPresentDamage_;
+        const auto drawing = drawingSurface_.as<ABI::Windows::UI::Composition::ICompositionDrawingSurfaceInterop>();
+        winrt::com_ptr<ID3D11Texture2D> texture;
+        POINT offset {};
+        winrt::check_hresult(drawing->BeginDraw(&update, __uuidof(ID3D11Texture2D), texture.put_void(), &offset));
+        const D3D11_BOX source { static_cast<UINT>(update.left), static_cast<UINT>(update.top), 0u,
+            static_cast<UINT>(update.right), static_cast<UINT>(update.bottom), 1u };
+        context_->CopySubresourceRegion(texture.get(), 0u, static_cast<UINT>(offset.x),
+            static_cast<UINT>(offset.y), 0u, backBuffers_[pendingPresentBackBuffer_].get(), 0u, &source);
+        winrt::check_hresult(drawing->EndDraw());
+        if (replaceSurface)
+        {
+            root_.Size({ static_cast<float>(width_), static_cast<float>(height_) });
+            regions_.Size(root_.Size());
+            content_.Size(root_.Size());
+            content_.Brush().as<composition::CompositionSurfaceBrush>().Surface(drawingSurface_);
+        }
+        if (pendingRegionsValid_ && !apply_regions(pendingRegions_.data(),
+                static_cast<std::uint32_t>(pendingRegions_.size())))
+            return VIBRANCE_COMPOSITION_PRESENT_FAILED;
+        if (!commit_composition_changes()) return VIBRANCE_COMPOSITION_PRESENT_FAILED;
+        visibleSwapchain_ = swapchain_;
+        pendingSurface_ = nullptr;
+        pendingRegions_.clear();
+        pendingRegionsValid_ = false;
+        DCOMPOSITION_FRAME_STATISTICS statistics {};
+        if (FAILED(compositionDevice_->GetFrameStatistics(&statistics))) statistics = {};
+        LARGE_INTEGER now {}, frequency {};
+        QueryPerformanceCounter(&now);
+        QueryPerformanceFrequency(&frequency);
+        framePacing_.committed(now.QuadPart, statistics.nextEstimatedFrameTime.QuadPart, frequency.QuadPart,
+            statistics.currentCompositionRate.Numerator, statistics.currentCompositionRate.Denominator);
+        presentDamage_.commit(pendingPresentBackBuffer_);
+        copyDiagnostics_.presented(window_);
+        return VIBRANCE_COMPOSITION_PRESENTED;
+    }
+
+    bool restore_swapchain_presentation() noexcept
+    {
+        surfacePresentationFailed_ = true;
+        drawingSurface_ = nullptr;
+        graphicsDevice_ = nullptr;
+        framePacing_ = {};
+        if (pendingSurface_) return true;
+        try
+        {
+            winrt::com_ptr<ABI::Windows::UI::Composition::ICompositionSurface> surface;
+            winrt::check_hresult(compositor_.as<ABI::Windows::UI::Composition::ICompositorInterop>()->
+                CreateCompositionSurfaceForSwapChain(swapchain_.get(), surface.put()));
+            pendingSurface_ = surface.as<composition::ICompositionSurface>();
+            return true;
+        }
+        catch (const winrt::hresult_error& error)
+        {
+            set_last_error("restore composition swapchain", error);
+            return false;
+        }
     }
 
     void reset_liquid_ui_transport()
@@ -2081,16 +2186,32 @@ private:
         return std::ceil(flareTarget * flareT * flareT);
     }
 
-    static float liquid_optical_radius(const VibranceCompositionRegion& region) noexcept
+    float liquid_lens_scale() const noexcept
     {
-        return std::max({ region.cornerRadius, region.topLeftRadius, region.topRightRadius,
-            region.bottomRightRadius, region.bottomLeftRadius });
+        return static_cast<float>(std::max(GetDpiForWindow(window_), 96u)) / 96.0f;
     }
 
-    static float liquid_refraction(const VibranceCompositionRegion& region) noexcept
+    vibrance::glass::NativeLens liquid_lens(const VibranceCompositionRegion& region, bool arcLens) const noexcept
     {
-        return vibrance::glass::glass_refraction_strength(region.width, region.height,
-            region.liquidRefraction, liquid_optical_radius(region));
+        const float scale = liquid_lens_scale();
+        if (region.contourCount == 0u)
+            return arcLens ? vibrance::glass::native_lens(region.width, region.height,
+                region.liquidRefraction, liquid_blur(region), scale) :
+                vibrance::glass::legacy_native_lens(region.width, region.height,
+                    region.liquidRefraction, liquid_blur(region), scale);
+        vibrance::glass::NativeLens result {};
+        for (std::uint32_t index = 0u; index < std::min(region.contourCount, 3u); ++index)
+        {
+            const auto lens = vibrance::glass::contour_native_lens(region.contours[index],
+                region.liquidRefraction, liquid_blur(region), scale, arcLens);
+            if (vibrance::glass::deeper_lens(lens, result)) result = lens;
+        }
+        return result;
+    }
+
+    float liquid_refraction(const VibranceCompositionRegion& region) const noexcept
+    {
+        return std::max(liquid_lens(region, true).depth, liquid_lens(region, false).depth);
     }
 
     static float liquid_blur(const VibranceCompositionRegion& region) noexcept
@@ -2103,7 +2224,7 @@ private:
         return vibrance::glass::glass_dispersion_strength(region.liquidDispersion);
     }
 
-    static float liquid_source_margin(const VibranceCompositionRegion& region) noexcept
+    float liquid_source_margin(const VibranceCompositionRegion& region) const noexcept
     {
         return std::ceil(std::max({ liquid_blur(region) * 5.0f,
             region.liquidRim > 0.0f ? std::min(std::min(region.width, region.height) * 1.6f, 120.0f) + 2.0f : 0.0f,
@@ -2146,9 +2267,11 @@ private:
             next.bottomRightRadius = radius(region->bottomRightRadius, region->cornerRadius);
             next.bottomLeftRadius = radius(region->bottomLeftRadius, region->cornerRadius);
             next.markerInsetX = liquid_marker_padding(*region);
-            next.edgeThickness = vibrance::glass::edge_thickness(region->width, region->height,
-                liquid_optical_radius(*region));
-            next.refractionStrength = liquid_refraction(*region);
+            const auto lens = liquid_lens(*region,
+                (liquid_extension_capabilities() & vibrance::win32::liquidDwmArcLens) != 0u);
+            next.edgeThickness = lens.edge;
+            next.refractionStrength = lens.depth;
+            next.lensScale = liquid_lens_scale();
             next.dispersionStrength = liquid_dispersion(*region);
             next.blurRadius = liquid_blur(*region);
             next.rimStrength = std::clamp(region->liquidRim, 0.0f, 1.0f);
@@ -2171,6 +2294,8 @@ private:
             std::copy_n(region->viewportFade, 4u, next.viewportFade);
             next.viewportRect[0] -= static_cast<float>(next.x);
             next.viewportRect[1] -= static_cast<float>(next.y);
+            next.rimStrength *= vibrance::win32::composition_hide_glass_under_content(*region, top,
+                next.markerInsetX, next.viewportRect, next.viewportFade);
             std::memcpy(next.contours, region->contours, sizeof(next.contours));
             std::memcpy(&next.exclusion, &region->exclusion, sizeof(next.exclusion));
 
@@ -3571,6 +3696,7 @@ private:
     HANDLE frameLatencyWaitableObject_ = nullptr;
     bool frameLatencyReady_ = false;
     vibrance::win32::CompositionLatencyHint latencyHint_;
+    vibrance::win32::CompositionFramePacing framePacing_;
     std::vector<winrt::com_ptr<ID3D11Texture2D>> sharedTextures_;
     std::vector<winrt::com_ptr<IDXGIKeyedMutex>> sharedMutexes_;
     std::vector<HANDLE> sharedHandles_;
@@ -3590,6 +3716,11 @@ private:
     composition::ContainerVisual regions_ { nullptr };
     composition::SpriteVisual content_ { nullptr };
     composition::ICompositionSurface pendingSurface_ { nullptr };
+    composition::CompositionGraphicsDevice graphicsDevice_ { nullptr };
+    composition::CompositionDrawingSurface drawingSurface_ { nullptr };
+    std::uint32_t drawingSurfaceWidth_ = 0u;
+    std::uint32_t drawingSurfaceHeight_ = 0u;
+    bool surfacePresentationFailed_ = false;
     std::vector<VibranceCompositionRegion> pendingRegions_;
     bool pendingRegionsValid_ = false;
     composition::CompositionEffectFactory rawBackdropEffectFactory_ { nullptr };

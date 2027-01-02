@@ -198,7 +198,7 @@
      void repaintDynamicCorners();
      void blur(const RenderTarget &renderTarget, const RenderViewport &viewport, EffectWindow *w, int mask, const BlurRegion &deviceRegion, WindowPaintData &data);
      GLTexture *ensureNoiseTexture(int noiseStrength);
-@@ -165,45 +187,15 @@
+@@ -165,45 +187,16 @@
      {
          std::unique_ptr<GLShader> shader;
          int mvpMatrixLocation;
@@ -246,11 +246,12 @@
 +        int backdropPixelSizeLocation;
 +        int refractionAmountLocation;
 +        int blurAmountLocation;
++        int opticalScaleLocation;
 +        int dispersionAmountLocation;
      } m_roundedOnscreenPass;
  
      struct
-@@ -238,6 +230,7 @@
+@@ -238,6 +231,7 @@
      bool m_valid = false;
  #if KWIN_BUILD_X11
      long net_wm_blur_region = 0;
@@ -329,7 +330,7 @@
  
  BlurEffect::BlurEffect()
  {
-@@ -130,42 +162,15 @@
+@@ -130,42 +162,16 @@
          return;
      } else {
          m_roundedOnscreenPass.mvpMatrixLocation = m_roundedOnscreenPass.shader->uniformLocation("modelViewProjectionMatrix");
@@ -374,11 +375,12 @@
 +        m_roundedOnscreenPass.backdropPixelSizeLocation = m_roundedOnscreenPass.shader->uniformLocation("backdropPixelSize");
 +        m_roundedOnscreenPass.refractionAmountLocation = m_roundedOnscreenPass.shader->uniformLocation("refractionAmount");
 +        m_roundedOnscreenPass.blurAmountLocation = m_roundedOnscreenPass.shader->uniformLocation("blurAmount");
++        m_roundedOnscreenPass.opticalScaleLocation = m_roundedOnscreenPass.shader->uniformLocation("opticalScale");
 +        m_roundedOnscreenPass.dispersionAmountLocation = m_roundedOnscreenPass.shader->uniformLocation("dispersionAmount");
      }
  
      m_downsamplePass.shader = ShaderManager::instance()->generateShaderFromFile(ShaderTrait::MapTexture,
-@@ -209,12 +214,11 @@
+@@ -209,12 +215,11 @@
  #if KWIN_BUILD_X11
      if (effects->xcbConnection()) {
          net_wm_blur_region = effects->announceSupportProperty(s_blurAtomName, this);
@@ -396,7 +398,7 @@
  
      connect(effects, &EffectsHandler::windowAdded, this, &BlurEffect::slotWindowAdded);
      connect(effects, &EffectsHandler::windowDeleted, this, &BlurEffect::slotWindowDeleted);
-@@ -227,6 +231,7 @@
+@@ -227,6 +232,7 @@
      connect(effects, &EffectsHandler::propertyNotify, this, &BlurEffect::slotPropertyNotify);
      connect(effects, &EffectsHandler::xcbConnectionChanged, this, [this]() {
          net_wm_blur_region = effects->announceSupportProperty(s_blurAtomName, this);
@@ -404,7 +406,7 @@
      });
  #endif
  
-@@ -271,6 +276,10 @@
+@@ -271,6 +277,10 @@
  
  BlurEffect::~BlurEffect()
  {
@@ -415,7 +417,7 @@
  #if !defined(GLASS_X11) && !defined(GLASS_KWIN_67)
      // When compositing is restarted, avoid removing the manager immediately.
      if (s_blurManager) {
-@@ -282,9 +291,6 @@
+@@ -282,9 +292,6 @@
      }
  #endif
  
@@ -425,7 +427,7 @@
  }
  
  void BlurEffect::initBlurStrengthValues()
-@@ -364,12 +370,15 @@
+@@ -364,12 +371,15 @@
          m_settings.general.dockBlurStrength,
          m_settings.general.dockNoiseStrength
      );
@@ -441,7 +443,7 @@
          m_contentBlurSettings.expandSize,
          m_decorationBlurSettings.expandSize,
          m_dockBlurSettings.expandSize,
-@@ -387,7 +396,7 @@
+@@ -387,7 +397,7 @@
          m_settings.general.contrast,
          m_settings.general.brightness
      );
@@ -450,7 +452,7 @@
      for (auto &[window, data] : m_windows) {
          data.blurItem->setPixelsToExpandRepaintsBelowOpaqueRegions(m_expandSize);
      }
-@@ -436,150 +445,143 @@
+@@ -436,150 +446,143 @@
      };
  }
  
@@ -731,7 +733,7 @@
  
      windowFrameGeometryChangedConnections[w] = connect(w, &EffectWindow::windowFrameGeometryChanged, this, [this,w]() {
          if (w) {
-@@ -604,6 +606,9 @@
+@@ -604,6 +607,9 @@
  
  void BlurEffect::slotWindowDeleted(EffectWindow *w)
  {
@@ -741,7 +743,7 @@
      if (auto it = m_windows.find(w); it != m_windows.end()) {
          effects->makeOpenGLContextCurrent();
          m_windows.erase(it);
-@@ -636,9 +641,27 @@
+@@ -636,9 +642,27 @@
  }
  
  #if KWIN_BUILD_X11
@@ -770,7 +772,7 @@
          updateBlurRegion(w);
      }
  }
-@@ -1165,29 +1188,29 @@
+@@ -1165,29 +1189,29 @@
          return shape;
      };
  
@@ -823,7 +825,7 @@
  #ifdef GLASS_X11
      const QRect scaledBackgroundRect = snapToPixelGrid(scaledRect(backgroundRect, viewport.scale()));
      const QRect deviceBackgroundRect = scaledBackgroundRect;
-@@ -1241,11 +1264,33 @@
+@@ -1241,11 +1265,33 @@
  #endif
      };
  
@@ -862,7 +864,7 @@
          return;
      }
 
-@@ -1256,7 +1301,10 @@
+@@ -1256,7 +1302,10 @@
          textureFormat = renderTarget.texture()->internalFormat();
      }
  
@@ -874,7 +876,7 @@
          renderInfo.framebuffers.clear();
          renderInfo.textures.clear();
  
-@@ -1290,13 +1338,16 @@
+@@ -1290,13 +1339,16 @@
      }
  
      // Fetch the pixels behind the shape that is going to be blurred.
@@ -893,7 +895,7 @@
      for (const Rect &dirtyRect : dirtyRegion.rects()) {
          renderInfo.framebuffers[0]->blitFromRenderTarget(renderTarget, viewport, dirtyRect, dirtyRect.translated(-backgroundRect.topLeft()));
      }
-@@ -1308,9 +1359,6 @@
+@@ -1308,9 +1360,6 @@
      vbo->reset();
      vbo->setAttribLayout(std::span(GLVertexBuffer::GLVertex2DLayout), sizeof(GLVertex2D));
  
@@ -903,7 +905,7 @@
      if (auto result = vbo->map<GLVertex2D>(6 + vertexCount)) {
          auto map = *result;
  
-@@ -1399,9 +1447,8 @@
+@@ -1399,9 +1448,8 @@
              }
          };
  
@@ -915,7 +917,7 @@
          }
  
          vbo->unmap();
-@@ -1413,6 +1460,8 @@
+@@ -1413,6 +1461,8 @@
      vbo->bindArrays();
  
      auto runBlurPass = [&](const BlurPipelineSettings &settings) -> GLTexture * {
@@ -924,7 +926,7 @@
          glDisable(GL_BLEND);
          ShaderManager::instance()->pushShader(m_downsamplePass.shader.get());
  
-@@ -1442,11 +1491,7 @@
+@@ -1442,11 +1492,7 @@
          ShaderManager::instance()->pushShader(m_upsamplePass.shader.get());
  
          m_upsamplePass.shader->setUniform(m_upsamplePass.mvpMatrixLocation, projectionMatrix);
@@ -937,7 +939,7 @@
  
          for (size_t i = settings.iterationCount; i > 1; --i) {
              GLFramebuffer::popFramebuffer();
-@@ -1455,7 +1500,7 @@
+@@ -1455,7 +1501,7 @@
              const QVector2D halfpixel(0.5 / read->colorAttachment()->width(),
                                        0.5 / read->colorAttachment()->height());
              m_upsamplePass.shader->setUniform(m_upsamplePass.halfpixelLocation, halfpixel);
@@ -946,7 +948,7 @@
  
              glActiveTexture(GL_TEXTURE0);
              read->colorAttachment()->bind();
-@@ -1469,196 +1514,44 @@
+@@ -1469,196 +1515,45 @@
          return renderInfo.framebuffers[1]->colorAttachment();
      };
  
@@ -1123,6 +1125,7 @@
 +        1.0f / scaledBackgroundRect.width(), 1.0f / scaledBackgroundRect.height()));
 +    pass.shader->setUniform(pass.refractionAmountLocation, blurInfo.refraction);
 +    pass.shader->setUniform(pass.blurAmountLocation, blurInfo.blur);
++    pass.shader->setUniform(pass.opticalScaleLocation, static_cast<float>(viewport.scale()));
 +    pass.shader->setUniform(pass.dispersionAmountLocation, blurInfo.dispersion);
 +
 +    glEnable(GL_BLEND);
@@ -1177,7 +1180,7 @@
  
 --- a/src/shaders/onscreen_rounded.glsl
 +++ b/src/shaders/onscreen_rounded.glsl
-@@ -1,49 +1,67 @@
+@@ -1,49 +1,69 @@
 -#include "sdf.glsl"
 +// Copyright 2026 59xa
 +// SPDX-License-Identifier: Apache-2.0
@@ -1195,6 +1198,7 @@
 +uniform float lensRadius;
 +uniform float refractionAmount;
 +uniform float blurAmount;
++uniform float opticalScale;
 +uniform float dispersionAmount;
  uniform float opacity;
 -uniform vec2 blurSize;
@@ -1241,8 +1245,9 @@
 +    vec2 position = vertex - box.xy;
 +    vec2 size = box.zw * 2.0;
 +    float distance = lens_distance(position);
-+    float edge = glass_edge_thickness(size.x, size.y, lensRadius);
-+    float bend = glass_refraction_strength(size.x, size.y, refractionAmount, lensRadius);
++    float clarity = glass_clarity(sqrt(clamp(blurAmount, 0.0, 1.0)) * 30.0);
++    float edge = glass_edge_thickness(size.x, size.y, clarity, opticalScale);
++    float bend = glass_refraction_strength(size.x, size.y, refractionAmount, clarity, opticalScale);
 +    const vec2 stepX = vec2(0.5, 0.0);
 +    const vec2 stepY = vec2(0.0, 0.5);
 +    vec2 normal = vec2(lens_distance(position + stepX) - lens_distance(position - stepX),

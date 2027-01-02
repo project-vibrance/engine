@@ -32,6 +32,12 @@ struct UiAnimatedTextTransition
 
 
 
+struct UiNumericTextTransition
+{
+    bool countsDown = true;
+    float characterStaggerSeconds = 0.13f;
+};
+
 struct VIBRANCE_ENGINE_API UiAnimatedCharacterTextView
 {
     entt::entity root = entt::null;
@@ -96,3 +102,11 @@ VIBRANCE_ENGINE_API void ui_update_animated_character_text(
     bool animated,
     bool animateDigitsOnly = false,
     const UiAnimatedTextTransition& transition = {});
+
+VIBRANCE_ENGINE_API void ui_roll_animated_character_text(
+    Engine& engine,
+    UiAnimatedCharacterTextView& view,
+    std::string value,
+    double currentTimeSeconds,
+    bool animated,
+    const UiNumericTextTransition& transition = {});
